@@ -42,10 +42,16 @@
 ### M2 当前进度
 
 - [x] 在统一和并排 Diff 中按行或按块暂存、取消暂存和丢弃改动
+- [x] 交互式 Rebase：拖拽/键盘编排、六种操作、内置提交信息编辑、冲突与 Edit 暂停恢复
+- [x] Rebase / Merge / Cherry-pick / Revert 仓库操作状态横幅与 Continue / Skip / Abort
 
 在 **Local Changes** 中打开文件，点击行号旁的复选框选择改动，按住 Shift 点击可跨块连续选择。并排视图里的删除行和新增行可以分别选中。切换视图会保留选区。使用 **Stage Selected** 暂存选中行，在暂存区使用 **Unstage Selected** 撤回。每个块的标题栏也提供整块操作。
 
 **Discard** 只作用于工作区，需要确认。丢弃未跟踪文件的全部行会删除该文件。写入前会重新检查当前差异，内容已变化时需要重新选择。行和块操作仅适用于已完整加载的 UTF-8 普通文本差异，历史提交只读。
+
+在 **Commit History** 中选中一个提交作为基准，点击 **Interactive Rebase...** 编辑该提交之后的提交计划。计划编辑器支持拖拽或 `Alt+↑/↓` 调整顺序，并可选择 `pick`、`reword`、`edit`、`squash`、`fixup`、`drop` 六种操作；执行前会校验非法计划、显示改写风险并要求确认。`reword`、`squash` 以及冲突后继续时由内置消息编辑器接管，不依赖系统 Vim/Notepad，也不会调用临时脚本。
+
+Rebase 暂停在冲突或 `edit` 时，顶部状态横幅会显示进度与暂停原因，可打开 **Local Changes** 解决并暂存冲突后继续（Continue），或跳过当前提交（Skip）与中止（Abort）。Merge、Cherry-pick、Revert 也会显示对应横幅，并只提供 Git 实际支持的操作。应用重启后会从 `.git/rebase-merge` 恢复进行中的 Rebase 状态。
 
 ## 快速开始
 

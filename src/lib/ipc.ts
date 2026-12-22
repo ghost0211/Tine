@@ -12,9 +12,13 @@ import type {
   GraphQuery,
   OpenedRepo,
   PatchRequest,
+  RebasePlanItem,
+  RebaseStartResult,
+  RebaseStateResponse,
   RefAction,
   RemoteInfo,
   StatusSummary,
+  SubmitRebaseMessage,
   SyncAction,
   Progress,
   StashEntry,
@@ -168,4 +172,43 @@ export const ipc = {
 
   clearCommandLog: (): Promise<void> =>
     call<void>("clear_command_log"),
+
+  getRebaseState: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("get_rebase_state", { repoId }),
+
+  startInteractiveRebase: (repoId: string, baseCommit: string): Promise<RebaseStartResult> =>
+    call<RebaseStartResult>("start_interactive_rebase", { repoId, baseCommit }),
+
+  submitRebasePlan: (
+    repoId: string,
+    entries: RebasePlanItem[],
+  ): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("submit_rebase_plan", { repoId, submission: { entries } }),
+
+  submitRebaseMessage: (
+    repoId: string,
+    submission: SubmitRebaseMessage,
+  ): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("submit_rebase_message", { repoId, submission }),
+
+  cancelRebase: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("cancel_rebase", { repoId }),
+
+  continueRebase: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("continue_rebase", { repoId }),
+
+  skipRebase: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("skip_rebase", { repoId }),
+
+  abortRebase: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("abort_rebase", { repoId }),
+
+  continueRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("continue_repo_operation", { repoId }),
+
+  skipRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("skip_repo_operation", { repoId }),
+
+  abortRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("abort_repo_operation", { repoId }),
 };

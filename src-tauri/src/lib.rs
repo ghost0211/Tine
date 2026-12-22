@@ -13,8 +13,9 @@ pub fn run() {
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
     let app_state = Arc::new(AppState::new());
+    let exit_state = Arc::clone(&app_state);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(app_state)
@@ -47,7 +48,23 @@ pub fn run() {
             commands::create_commit,
             commands::get_command_log,
             commands::clear_command_log,
+            commands::rebase::get_rebase_state,
+            commands::rebase::start_interactive_rebase,
+            commands::rebase::submit_rebase_plan,
+            commands::rebase::submit_rebase_message,
+            commands::rebase::cancel_rebase,
+            commands::rebase::continue_rebase,
+            commands::rebase::skip_rebase,
+            commands::rebase::abort_rebase,
+            commands::rebase::continue_repo_operation,
+            commands::rebase::skip_repo_operation,
+            commands::rebase::abort_repo_operation,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Tine application");
+        .build(tauri::generate_context!())
+        .expect("error while building Tine application");
+    app.run(move |_app, event| {
+        if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+            exit_state.shutdown_rebases();
+        }
+    });
 }

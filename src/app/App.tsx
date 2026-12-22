@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   Clock,
@@ -12,14 +13,18 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { useRepoWatch } from "@/lib/repoRefresh";
+import { refreshRepo, useRepoWatch } from "@/lib/repoRefresh";
 import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
 import { ChangesPanel } from "@/features/changes/ChangesPanel";
 import { CommandLogDrawer } from "@/features/command-log/CommandLogDrawer";
 import { CommitGraphView } from "@/features/graph/CommitGraphView";
+import { RebaseMessageDialog } from "@/features/rebase/RebaseMessageDialog";
+import { RebasePlanDialog } from "@/features/rebase/RebasePlanDialog";
+import { RepoOperationBanner } from "@/features/rebase/RepoOperationBanner";
 import { repoStateLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import type { RebaseOutcome, RebaseSessionUpdate } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 
 export function App() {
@@ -31,6 +36,7 @@ export function App() {
   const activeView = useUiStore((s) => s.activeView);
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const lastError = useUiStore((s) => s.lastError);
+  const setActiveView = useUiStore((s) => s.setActiveView);
 
   const upsertOpenedRepo = useUiStore((s) => s.upsertOpenedRepo);
   const removeOpenedRepo = useUiStore((s) => s.removeOpenedRepo);
@@ -40,6 +46,7 @@ export function App() {
 
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const isDesktop = ipc.isDesktop();
 
@@ -75,6 +82,53 @@ export function App() {
     enabled: Boolean(activeRepoId) && isDesktop,
     staleTime: 10_000,
   });
+
+  const { data: rebaseState } = useQuery({
+    queryKey: ["repo", activeRepoId, "rebaseState"],
+    queryFn: () => ipc.getRebaseState(activeRepoId!),
+    enabled: Boolean(activeRepoId) && isDesktop,
+    staleTime: 0,
+  });
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    let disposed = false;
+    const unlisten = listen<{ repoId: string; update: RebaseSessionUpdate }>(
+      "repo://rebase",
+      ({ payload }) => {
+        if (disposed) return;
+        const { repoId, update } = payload;
+        queryClient.setQueryData(["repo", repoId, "rebaseState"], update.state);
+        if (update.kind !== "messageRequested") {
+          void refreshRepo(queryClient, repoId, true);
+          void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
+        }
+        const isActiveRepo = useUiStore.getState().activeRepoId === repoId;
+        if (update.error && isActiveRepo) {
+          useUiStore.getState().setLastError(update.error);
+        }
+        if (update.outcome && isActiveRepo) {
+          const labels: Record<RebaseOutcome, string> = {
+            completed: "Rebase completed",
+            cancelled: "Rebase cancelled",
+            aborted: "Rebase aborted",
+            failed: "Rebase failed",
+          };
+          setNotice(labels[update.outcome]);
+        }
+      },
+    );
+    return () => {
+      disposed = true;
+      void unlisten.then((stop) => stop()).catch(() => {});
+    };
+  }, [isDesktop, queryClient]);
 
   const currentRepo = overview ?? activeRepo;
   useRepoWatch(activeRepoId);
@@ -132,6 +186,7 @@ export function App() {
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "remotes"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "graph"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "diff"] });
+    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "rebaseState"] });
     void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
   }, [activeRepoId, queryClient, refetchOverview, refetchStatus]);
 
@@ -245,6 +300,16 @@ export function App() {
           )}
         </div>
       </header>
+
+      {/* Repository operation status banner */}
+      {currentRepo && rebaseState?.operation && (
+        <RepoOperationBanner
+          repoId={currentRepo.repoId}
+          operation={rebaseState.operation}
+          conflictCount={conflictCount}
+          onOpenChanges={() => setActiveView("changes")}
+        />
+      )}
 
       {/* Error banner with copyable command/stderr */}
       {lastError && (
@@ -392,6 +457,36 @@ export function App() {
           </main>
         )}
       </div>
+
+      {/* Interactive rebase dialogs */}
+      {currentRepo && isDesktop && rebaseState?.pendingPlan && (
+        <RebasePlanDialog
+          key={`${rebaseState.pendingPlan.baseOid}:${rebaseState.pendingPlan.headOid}`}
+          repoId={currentRepo.repoId}
+          plan={rebaseState.pendingPlan}
+        />
+      )}
+      {currentRepo && isDesktop && rebaseState?.pendingMessage && (
+        <RebaseMessageDialog
+          key={rebaseState.pendingMessage.id}
+          repoId={currentRepo.repoId}
+          request={rebaseState.pendingMessage}
+        />
+      )}
+
+      {notice && (
+        <div className="fixed right-4 bottom-10 z-40 flex items-center gap-2 rounded-md border border-emerald-500/40 bg-slate-900 px-3 py-2 text-xs text-emerald-100 shadow-xl">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Collapsible Git Command Log drawer */}
       <CommandLogDrawer />

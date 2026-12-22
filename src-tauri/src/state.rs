@@ -6,6 +6,7 @@ use serde::Serialize;
 use tine_git::cli::{CommandLogStore, GitCommandRunner};
 use tine_git::error::{GitError, Result};
 use tine_git::read::{GixRepoHandle, GraphWalkSession};
+use tine_git::rebase::RebaseSession;
 use tine_git::types::{GraphQuery, RefInfo, RepoInfo};
 use uuid::Uuid;
 
@@ -19,13 +20,49 @@ pub struct OpenedRepo {
     pub refs: Vec<RefInfo>,
 }
 
+pub struct RebaseRuntime {
+    pub session_id: String,
+    pub session: RebaseSession,
+    guard: Mutex<Option<tokio::sync::OwnedMutexGuard<()>>>,
+}
+
+impl RebaseRuntime {
+    pub fn new(session: RebaseSession, guard: tokio::sync::OwnedMutexGuard<()>) -> Self {
+        Self {
+            session_id: session.session_id().to_string(),
+            session,
+            guard: Mutex::new(Some(guard)),
+        }
+    }
+
+    pub fn has_guard(&self) -> bool {
+        self.guard
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn set_guard(&self, guard: tokio::sync::OwnedMutexGuard<()>) {
+        if let Ok(mut slot) = self.guard.lock() {
+            *slot = Some(guard);
+        }
+    }
+
+    pub fn release_guard(&self) {
+        if let Ok(mut slot) = self.guard.lock() {
+            slot.take();
+        }
+    }
+}
+
 pub struct RepoContext {
     pub repo_id: String,
     pub canonical_git_dir: PathBuf,
     pub handle: GixRepoHandle,
     pub sync_task: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    rebase: Mutex<Option<Arc<RebaseRuntime>>>,
     /// Reject overlapping writes instead of replaying a stale action after a long pull.
-    write_lock: tokio::sync::Mutex<()>,
+    write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl RepoContext {
@@ -40,6 +77,66 @@ impl RepoContext {
             }
             .to_serializable()
         })
+    }
+
+    pub fn try_write_owned(
+        &self,
+    ) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, tine_git::error::SerializableError>
+    {
+        self.write_lock.clone().try_lock_owned().map_err(|_| {
+            GitError::InvalidInput {
+                message: "A Git operation is running. Wait for it to finish or cancel it first."
+                    .into(),
+            }
+            .to_serializable()
+        })
+    }
+
+    pub fn rebase_runtime(&self) -> Option<Arc<RebaseRuntime>> {
+        self.rebase.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn install_rebase_runtime(
+        &self,
+        runtime: Arc<RebaseRuntime>,
+    ) -> std::result::Result<(), tine_git::error::SerializableError> {
+        let mut slot = self.rebase.lock().map_err(|_| {
+            GitError::Internal("rebase session lock poisoned".into()).to_serializable()
+        })?;
+        if let Some(existing) = slot.as_ref() {
+            return Err(GitError::InvalidInput {
+                message: format!(
+                    "A rebase is already active (session {}).",
+                    existing.session_id
+                ),
+            }
+            .to_serializable());
+        }
+        *slot = Some(runtime);
+        Ok(())
+    }
+
+    pub fn clear_rebase_runtime(&self, session_id: &str) -> Option<Arc<RebaseRuntime>> {
+        let mut slot = self.rebase.lock().ok()?;
+        if slot
+            .as_ref()
+            .is_some_and(|runtime| runtime.session_id == session_id)
+        {
+            slot.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn release_rebase_guard(&self, session_id: &str) -> bool {
+        let runtime = self.rebase_runtime();
+        if let Some(runtime) = runtime
+            && runtime.session_id == session_id
+        {
+            runtime.release_guard();
+            return true;
+        }
+        false
     }
 
     pub fn repo_path(&self) -> PathBuf {
@@ -131,7 +228,8 @@ impl AppState {
             canonical_git_dir,
             handle,
             sync_task: Mutex::new(None),
-            write_lock: tokio::sync::Mutex::new(()),
+            rebase: Mutex::new(None),
+            write_lock: Arc::new(tokio::sync::Mutex::new(())),
         });
 
         if let Ok(mut guard) = self.repos.write() {
@@ -145,6 +243,21 @@ impl AppState {
         })
     }
 
+    pub fn shutdown_rebases(&self) {
+        let repos: Vec<Arc<RepoContext>> = self
+            .repos
+            .read()
+            .map(|guard| guard.values().cloned().collect())
+            .unwrap_or_default();
+        for ctx in repos {
+            if let Some(runtime) = ctx.rebase_runtime() {
+                runtime.session.request_shutdown();
+                runtime.release_guard();
+                ctx.clear_rebase_runtime(&runtime.session_id);
+            }
+        }
+    }
+
     pub fn get_repo(&self, repo_id: &str) -> Result<Arc<RepoContext>> {
         self.repos
             .read()
@@ -156,11 +269,20 @@ impl AppState {
     }
 
     pub fn close_repo(&self, repo_id: &str) {
-        if let Ok(mut guard) = self.repos.write()
-            && let Some(ctx) = guard.remove(repo_id)
-            && let Ok(mut task) = ctx.sync_task.lock()
-        {
-            task.take();
+        let removed = self
+            .repos
+            .write()
+            .ok()
+            .and_then(|mut guard| guard.remove(repo_id));
+        if let Some(ctx) = removed {
+            if let Ok(mut task) = ctx.sync_task.lock() {
+                task.take();
+            }
+            if let Some(runtime) = ctx.rebase_runtime() {
+                runtime.session.request_shutdown();
+                runtime.release_guard();
+                ctx.clear_rebase_runtime(&runtime.session_id);
+            }
         }
         if let (Ok(mut sessions), Ok(mut order)) = (self.sessions.lock(), self.session_order.lock())
         {

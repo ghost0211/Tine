@@ -285,12 +285,26 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
                       key={item.path}
                       className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs"
                     >
-                      <span className="truncate font-mono text-rose-100" title={item.path}>
+                      <span className="min-w-0 flex-1 truncate font-mono text-rose-100" title={item.path}>
                         {item.path}
                       </span>
                       <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200">
                         {conflictLabel(item.kind)}
                       </span>
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void runAction(`stage-conflict:${item.path}`, () =>
+                            ipc.stageFiles(repoId, [item.path]),
+                          );
+                        }}
+                        className="shrink-0 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                        title="Mark resolved by staging the file"
+                      >
+                        Stage
+                      </button>
                     </li>
                   ))}
                 </ul>

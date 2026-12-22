@@ -130,7 +130,7 @@ impl GitCommandRunner {
     /// Runs a read-only git CLI command with `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`,
     /// `GIT_TERMINAL_PROMPT=0`, and `-c core.quotepath=false`.
     pub async fn run_read(&self, repo_path: &Path, args: &[&str]) -> Result<CommandOutput> {
-        self.run_inner(repo_path, args, true, None, DEFAULT_READ_TIMEOUT)
+        self.run_inner(repo_path, args, true, None, DEFAULT_READ_TIMEOUT, &[])
             .await
     }
 
@@ -141,8 +141,27 @@ impl GitCommandRunner {
         args: &[&str],
         stdin_data: Option<&[u8]>,
     ) -> Result<CommandOutput> {
-        self.run_inner(repo_path, args, false, stdin_data, DEFAULT_WRITE_TIMEOUT)
+        self.run_write_with_env(repo_path, args, stdin_data, &[])
             .await
+    }
+
+    /// Runs a mutating command with additional environment variables. Values are never logged.
+    pub async fn run_write_with_env(
+        &self,
+        repo_path: &Path,
+        args: &[&str],
+        stdin_data: Option<&[u8]>,
+        envs: &[(&str, &str)],
+    ) -> Result<CommandOutput> {
+        self.run_inner(
+            repo_path,
+            args,
+            false,
+            stdin_data,
+            DEFAULT_WRITE_TIMEOUT,
+            envs,
+        )
+        .await
     }
 
     async fn run_inner(
@@ -152,6 +171,7 @@ impl GitCommandRunner {
         read_only: bool,
         stdin_data: Option<&[u8]>,
         cmd_timeout: Duration,
+        envs: &[(&str, &str)],
     ) -> Result<CommandOutput> {
         let mut cmd = Command::new(&self.executable);
         cmd.current_dir(repo_path)
@@ -169,6 +189,10 @@ impl GitCommandRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+
+        for (key, value) in envs {
+            cmd.env(key, value);
+        }
 
         if read_only {
             cmd.env("GIT_OPTIONAL_LOCKS", "0");
@@ -360,7 +384,7 @@ pub fn parse_git_version(raw: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-fn classify_stderr(stderr: &str) -> (ErrorCode, bool) {
+pub(crate) fn classify_stderr(stderr: &str) -> (ErrorCode, bool) {
     let lower = stderr.to_ascii_lowercase();
     if lower.contains("index.lock") || lower.contains("unable to create") && lower.contains(".lock")
     {
@@ -379,7 +403,7 @@ fn classify_stderr(stderr: &str) -> (ErrorCode, bool) {
     }
 }
 
-fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
+pub(crate) fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
     let exe_name = exe
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -397,7 +421,7 @@ fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
     parts.join(" ")
 }
 
-fn redact_text(text: &str) -> String {
+pub(crate) fn redact_text(text: &str) -> String {
     text.split_inclusive(char::is_whitespace)
         .map(|part| {
             if part.contains("://")

@@ -1,17 +1,18 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDownWideNarrow,
   GitBranch,
   GitCommitHorizontal,
   Loader2,
+  Play,
   Search,
   Tag,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
-import { ipc } from "@/lib/ipc";
+import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { GraphRow, RefInfo } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import { CommitDetailPane } from "./CommitDetailPane";
@@ -63,6 +64,36 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
   const setGraphSort = useUiStore((s) => s.setGraphSort);
   const setGraphSearch = useUiStore((s) => s.setGraphSearch);
   const setSelectedCommitOid = useUiStore((s) => s.setSelectedCommitOid);
+  const setLastError = useUiStore((s) => s.setLastError);
+  const queryClient = useQueryClient();
+  const [startingRebase, setStartingRebase] = useState(false);
+
+  const { data: rebaseState } = useQuery({
+    queryKey: ["repo", repoId, "rebaseState"],
+    queryFn: () => ipc.getRebaseState(repoId),
+    enabled: ipc.isDesktop(),
+    staleTime: 0,
+  });
+
+  const operationActive =
+    Boolean(rebaseState?.operation) ||
+    Boolean(rebaseState?.pendingPlan) ||
+    Boolean(rebaseState?.pendingMessage) ||
+    Boolean(rebaseState?.sessionActive);
+
+  async function handleStartInteractiveRebase() {
+    if (!selectedCommitOid || startingRebase || operationActive) return;
+    setStartingRebase(true);
+    setLastError(null);
+    try {
+      const result = await ipc.startInteractiveRebase(repoId, selectedCommitOid);
+      queryClient.setQueryData(["repo", repoId, "rebaseState"], result.state);
+    } catch (err) {
+      setLastError(normalizeAppError(err));
+    } finally {
+      setStartingRebase(false);
+    }
+  }
 
   const [debouncedSearch, setDebouncedSearch] = useState(graphSearch);
   useEffect(() => {
@@ -179,6 +210,27 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
             {hasNextPage ? "+" : ""} commits
             {firstPageMs !== null ? ` · first page ${firstPageMs}ms` : ""}
           </span>
+
+          <button
+            type="button"
+            disabled={!selectedCommitOid || startingRebase || operationActive}
+            onClick={() => void handleStartInteractiveRebase()}
+            title={
+              operationActive
+                ? "Finish or abort the current repository operation first"
+                : selectedCommitOid
+                  ? "Interactive rebase the commits after the selected base commit"
+                  : "Select a commit to use as the rebase base"
+            }
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 transition hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {startingRebase ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+            ) : (
+              <Play className="h-3.5 w-3.5 text-emerald-400" />
+            )}
+            <span>Interactive Rebase...</span>
+          </button>
         </div>
 
         <div className="relative w-64">

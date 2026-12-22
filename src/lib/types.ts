@@ -296,3 +296,91 @@ export interface StashEntry {
 export type StashAction =
   | { kind: "save"; message: string; includeUntracked: boolean; keepIndex: boolean }
   | { kind: "apply" | "pop" | "drop"; index: number; oid: string };
+
+export type RebaseTodoAction = "pick" | "reword" | "edit" | "squash" | "fixup" | "drop";
+
+export interface RebasePlanEntry {
+  oid: string;
+  shortOid: string;
+  subject: string;
+  action: RebaseTodoAction;
+}
+
+export interface RebasePlan {
+  baseOid: string;
+  baseShortOid: string;
+  baseSubject: string;
+  headOid: string;
+  headBranch: string;
+  entries: RebasePlanEntry[];
+}
+
+export interface RebasePlanItem {
+  oid: string;
+  action: RebaseTodoAction;
+}
+
+export interface RebasePlanSubmission {
+  entries: RebasePlanItem[];
+}
+
+export type RebaseMessageKind = "reword" | "squash" | "other";
+
+export interface RebaseMessageRequest {
+  id: string;
+  kind: RebaseMessageKind;
+  content: string;
+  commitOid: string | null;
+  commitShortOid: string | null;
+  commitSubject: string | null;
+}
+
+export interface SubmitRebaseMessage {
+  requestId: string;
+  content: string;
+}
+
+export type RepoOperationKind = "rebase" | "merge" | "cherryPick" | "revert";
+export type OperationPauseReason = "conflict" | "edit" | "stopped";
+
+export interface RepoOperationState {
+  kind: RepoOperationKind;
+  interactive: boolean;
+  pauseReason: OperationPauseReason | null;
+  progressCurrent: number | null;
+  progressTotal: number | null;
+  stoppedOid: string | null;
+  stoppedShortOid: string | null;
+  stoppedSubject: string | null;
+  headBranch: string | null;
+  canContinue: boolean;
+  canSkip: boolean;
+  canAbort: boolean;
+  conflictCount: number;
+}
+
+export type RebaseOutcome = "completed" | "cancelled" | "aborted" | "failed";
+
+export interface RebaseStateResponse {
+  operation: RepoOperationState | null;
+  pendingPlan: RebasePlan | null;
+  pendingMessage: RebaseMessageRequest | null;
+  busy: boolean;
+  sessionActive: boolean;
+  outcome: RebaseOutcome | null;
+}
+
+export type RebaseUpdateKind = "messageRequested" | "stateChanged" | "ended";
+
+export interface RebaseSessionUpdate {
+  kind: RebaseUpdateKind;
+  state: RebaseStateResponse;
+  message: RebaseMessageRequest | null;
+  error: AppError | null;
+  outcome: RebaseOutcome | null;
+}
+
+export interface RebaseStartResult {
+  plan: RebasePlan;
+  state: RebaseStateResponse;
+}
