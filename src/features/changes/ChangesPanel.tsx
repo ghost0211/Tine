@@ -88,6 +88,12 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
     setCommitNotice(null);
   }, [repoId]);
 
+  // A checkout changes the commit that Amend and any pending discard would affect.
+  useEffect(() => {
+    setAmend(false);
+    setConfirmDiscardKey(null);
+  }, [status?.branchHead, status?.branchOid]);
+
   const invalidateAfterMutation = useCallback(
     async (refreshGraph: boolean) => {
       await Promise.all([

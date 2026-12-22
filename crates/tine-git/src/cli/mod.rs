@@ -1,4 +1,5 @@
 pub mod diff;
+pub mod refs;
 pub mod status;
 pub mod write;
 
@@ -225,7 +226,10 @@ impl GitCommandRunner {
             }
         };
 
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr)
+            .split_inclusive(char::is_whitespace)
+            .map(redact_url_credentials)
+            .collect::<String>();
         let exit_code = output.status.code();
         let succeeded = output.status.success();
 
@@ -388,15 +392,16 @@ fn redact_url_credentials(arg: &str) -> String {
     // Redact patterns like https://user:pass@host -> https://***@host
     if let Some(scheme_end) = arg.find("://") {
         let after_scheme = &arg[scheme_end + 3..];
-        if let Some(at_pos) = after_scheme.find('@') {
-            let before_at = &after_scheme[..at_pos];
-            if !before_at.contains('/') {
-                return format!(
-                    "{}://***@{}",
-                    &arg[..scheme_end],
-                    &after_scheme[at_pos + 1..]
-                );
-            }
+        let authority = after_scheme
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        if let Some(at_pos) = authority.rfind('@') {
+            return format!(
+                "{}://***@{}",
+                &arg[..scheme_end],
+                &after_scheme[at_pos + 1..]
+            );
         }
     }
     arg.to_string()

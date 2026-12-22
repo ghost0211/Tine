@@ -11,6 +11,8 @@ import type {
   GraphPage,
   GraphQuery,
   OpenedRepo,
+  RefAction,
+  RemoteInfo,
   StatusSummary,
 } from "./types";
 
@@ -75,6 +77,12 @@ export const ipc = {
 
   getRepoOverview: (repoId: string): Promise<OpenedRepo> =>
     call<OpenedRepo>("get_repo_overview", { repoId }),
+
+  listRemotes: (repoId: string): Promise<RemoteInfo[]> =>
+    call<RemoteInfo[]>("list_remotes", { repoId }),
+
+  applyRefAction: (repoId: string, action: RefAction): Promise<void> =>
+    call<void>("apply_ref_action", { repoId, action }),
 
   getStatus: (repoId: string): Promise<StatusSummary> =>
     call<StatusSummary>("get_status", { repoId }),

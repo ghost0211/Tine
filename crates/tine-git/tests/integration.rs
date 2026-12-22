@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use tine_git::cli::diff::{get_commit_detail, get_file_diff};
+use tine_git::cli::refs::{RefAction::*, apply_ref_action, list_remotes};
 use tine_git::cli::status::get_status;
 use tine_git::cli::write::{
     create_commit, discard_files, stage_all, stage_files, unstage_all, unstage_files,
@@ -486,4 +487,257 @@ async fn discard_rejects_directories_and_restores_only_the_literal_tracked_file(
         );
     }
     assert!(p.join("folder/child").exists());
+}
+
+fn test_runner() -> GitCommandRunner {
+    GitCommandRunner::new("git".into(), Arc::new(CommandLogStore::new()))
+}
+
+#[tokio::test]
+async fn branch_lifecycle_respects_unmerged_work_and_local_edits() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let r = test_runner();
+    let repo = GixRepoHandle::discover(p).unwrap();
+    let head = git(p, &["rev-parse", "HEAD"]).trim().to_owned();
+    apply_ref_action(
+        &r,
+        p,
+        &CreateBranch {
+            name: "topic".into(),
+            target: head,
+            switch: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.repo_info().unwrap().head_branch.as_deref(),
+        Some("topic")
+    );
+    apply_ref_action(
+        &r,
+        p,
+        &RenameBranch {
+            name: "topic".into(),
+            new_name: "feature/edits".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.repo_info().unwrap().head_branch.as_deref(),
+        Some("feature/edits")
+    );
+    let delete = DeleteBranch {
+        name: "feature/edits".into(),
+    };
+    assert!(apply_ref_action(&r, p, &delete).await.is_err());
+    fs::write(p.join("README.md"), "topic").unwrap();
+    git(p, &["commit", "-am", "unmerged"]);
+    let switch = SwitchBranch {
+        name: "main".into(),
+    };
+    fs::write(p.join("README.md"), "keep my work").unwrap();
+    assert!(apply_ref_action(&r, p, &switch).await.is_err());
+    assert_eq!(
+        fs::read_to_string(p.join("README.md")).unwrap(),
+        "keep my work"
+    );
+    git(p, &["restore", "README.md"]);
+    apply_ref_action(&r, p, &switch).await.unwrap();
+    assert!(apply_ref_action(&r, p, &delete).await.is_err());
+    git(p, &["merge", "--ff-only", "feature/edits"]);
+    apply_ref_action(&r, p, &delete).await.unwrap();
+    assert!(
+        !repo
+            .list_refs()
+            .unwrap()
+            .iter()
+            .any(|r| r.name == "feature/edits")
+    );
+    apply_ref_action(
+        &r,
+        p,
+        &CreateBranch {
+            name: "side".into(),
+            target: "HEAD".into(),
+            switch: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.repo_info().unwrap().head_branch.as_deref(),
+        Some("main")
+    );
+}
+
+#[tokio::test]
+async fn tag_rename_preserves_annotation_and_rejects_collisions() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let r = test_runner();
+    for (name, message, kind) in [
+        ("light", "", "commit"),
+        ("release", "First release\n\n说明", "tag"),
+    ] {
+        apply_ref_action(
+            &r,
+            p,
+            &CreateTag {
+                name: name.into(),
+                target: "HEAD".into(),
+                message: message.into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(git(p, &["cat-file", "-t", name]).trim(), kind);
+    }
+    let oid = git(p, &["rev-parse", "refs/tags/release"]);
+    let rename = |dest: &str| RenameTag {
+        name: "release".into(),
+        new_name: dest.into(),
+    };
+    assert!(apply_ref_action(&r, p, &rename("light")).await.is_err());
+    apply_ref_action(&r, p, &rename("v1")).await.unwrap();
+    assert_eq!(git(p, &["rev-parse", "refs/tags/v1"]), oid);
+    assert!(git(p, &["tag", "-l", "release"]).is_empty());
+    apply_ref_action(&r, p, &DeleteTag { name: "v1".into() })
+        .await
+        .unwrap();
+    assert!(git(p, &["tag", "-l", "v1"]).is_empty());
+}
+
+#[tokio::test]
+async fn configure_and_track_remote_without_network_access() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let r = test_runner();
+    apply_ref_action(
+        &r,
+        p,
+        &AddRemote {
+            name: "origin".into(),
+            url: "git@example.com:owner/repo.git".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(list_remotes(&r, p).await.unwrap()[0].name, "origin");
+    apply_ref_action(
+        &r,
+        p,
+        &RenameRemote {
+            name: "origin".into(),
+            new_name: "upstream".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let url = "https://example.com/repo.git";
+    apply_ref_action(
+        &r,
+        p,
+        &SetRemoteUrl {
+            name: "upstream".into(),
+            url: url.into(),
+        },
+    )
+    .await
+    .unwrap();
+    git(
+        p,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "upstream",
+            "https://user:secret@example.com/push?key=private",
+        ],
+    );
+    let remotes = list_remotes(&r, p).await.unwrap();
+    assert_eq!(remotes[0].fetch_url, url);
+    assert_eq!(remotes[0].push_urls, ["https://***@example.com/push?…"]);
+    git(p, &["update-ref", "refs/remotes/upstream/topic", "HEAD"]);
+    apply_ref_action(
+        &r,
+        p,
+        &TrackBranch {
+            name: "topic".into(),
+            upstream: "upstream/topic".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        git(p, &["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(),
+        "upstream/topic"
+    );
+    apply_ref_action(
+        &r,
+        p,
+        &RemoveRemote {
+            name: "upstream".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(list_remotes(&r, p).await.unwrap().is_empty());
+    assert_eq!(git(p, &["branch", "--show-current"]).trim(), "topic");
+}
+
+#[tokio::test]
+async fn reject_invalid_ref_names_targets_and_sensitive_urls() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let r = test_runner();
+    for name in [
+        "--force",
+        "x\ndelete refs/heads/main",
+        "@{-1}",
+        "bad..name",
+        "HEAD",
+    ] {
+        assert!(
+            apply_ref_action(&r, p, &DeleteBranch { name: name.into() })
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        apply_ref_action(
+            &r,
+            p,
+            &CreateTag {
+                name: "ok".into(),
+                target: "--help".into(),
+                message: String::new()
+            }
+        )
+        .await
+        .is_err()
+    );
+    for url in [
+        "-f",
+        "https://user:secret@example.com",
+        "https://example.com?key=secret",
+        "ext::example",
+    ] {
+        assert!(
+            apply_ref_action(
+                &r,
+                p,
+                &AddRemote {
+                    name: "origin".into(),
+                    url: url.into()
+                }
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert!(!format!("{:?}", r.log_store().list()).contains("secret"));
+    assert!(list_remotes(&r, p).await.unwrap().is_empty());
 }

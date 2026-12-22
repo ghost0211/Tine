@@ -125,6 +125,7 @@ export function App() {
     if (!activeRepoId) return;
     void refetchOverview();
     void refetchStatus();
+    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "remotes"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "graph"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "diff"] });
     void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
@@ -286,7 +287,8 @@ export function App() {
         {currentRepo ? (
           <>
             <Sidebar
-              refs={currentRepo.refs}
+              key={currentRepo.repoId}
+              repo={currentRepo}
               changesCount={changesCount}
               conflictCount={conflictCount}
             />

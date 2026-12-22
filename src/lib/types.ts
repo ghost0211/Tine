@@ -52,13 +52,7 @@ export interface RepoInfo {
   state: RepoState;
 }
 
-export type RefKind =
-  | "head"
-  | "localBranch"
-  | "remoteBranch"
-  | "tag"
-  | "stash"
-  | "other";
+export type RefKind = "head" | "localBranch" | "remoteBranch" | "tag" | "stash" | "other";
 
 export interface RefInfo {
   name: string;
@@ -254,3 +248,17 @@ export interface CommitResult {
 }
 
 export type DiffViewMode = "unified" | "split";
+
+export interface RemoteInfo {
+  name: string;
+  fetchUrl: string;
+  pushUrls: string[];
+}
+
+export type RefAction =
+  | { kind: "createBranch"; name: string; target: string; switch: boolean }
+  | { kind: "trackBranch"; name: string; upstream: string }
+  | { kind: "switchBranch" | "deleteBranch" | "deleteTag" | "removeRemote"; name: string }
+  | { kind: "renameBranch" | "renameTag" | "renameRemote"; name: string; newName: string }
+  | { kind: "createTag"; name: string; target: string; message: string }
+  | { kind: "addRemote" | "setRemoteUrl"; name: string; url: string };

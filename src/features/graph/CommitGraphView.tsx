@@ -113,7 +113,7 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
   }, [data]);
 
   const firstPageMs = data?.pages[0]?.elapsedMs ?? null;
-  const graphColWidth = graphWidthForColumns(maxColumns);
+  const graphColWidth = Math.max(60, graphWidthForColumns(maxColumns));
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({

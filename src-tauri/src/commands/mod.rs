@@ -6,6 +6,7 @@ use tine_git::cli::detect_git;
 use tine_git::cli::diff::{
     get_commit_detail as cli_get_commit_detail, get_file_diff as cli_get_file_diff,
 };
+use tine_git::cli::refs::{self, RefAction, RemoteInfo};
 use tine_git::cli::status::get_status as cli_get_status;
 use tine_git::cli::write::{
     create_commit as cli_create_commit, discard_files as cli_discard_files,
@@ -277,4 +278,28 @@ pub fn get_command_log(state: State<'_, Arc<AppState>>) -> Vec<CommandLogEntry> 
 #[tauri::command]
 pub fn clear_command_log(state: State<'_, Arc<AppState>>) {
     state.log_store().clear();
+}
+
+#[tauri::command]
+pub async fn list_remotes(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+) -> Result<Vec<RemoteInfo>, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    refs::list_remotes(&state.runner(), &ctx.repo_path())
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn apply_ref_action(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    action: RefAction,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    refs::apply_ref_action(&state.runner(), &ctx.repo_path(), &action)
+        .await
+        .map_err(|e| e.to_serializable())
 }

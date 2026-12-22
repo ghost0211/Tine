@@ -1,97 +1,189 @@
+import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowRightLeft,
   ChevronDown,
   ChevronRight,
   Cloud,
   FileDiff,
   GitBranch,
   History,
+  Link2,
+  Pencil,
+  Plus,
   Tag,
+  Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
-import type { RefInfo } from "@/lib/types";
+import { useMemo, useState, type ReactNode } from "react";
+import { ipc } from "@/lib/ipc";
+import type { OpenedRepo, RefAction } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+import { titles, trackingName } from "./actions";
+import { RefDialog } from "./RefDialog";
 
 interface SidebarProps {
-  refs: RefInfo[];
+  repo: OpenedRepo;
   changesCount: number;
   conflictCount: number;
 }
 
-function CollapsibleRefGroup({
+function Group({
   title,
-  icon,
-  items,
-  defaultOpen = true,
+  count,
+  add,
+  onAction,
+  children,
 }: {
   title: string;
-  icon: React.ReactNode;
-  items: RefInfo[];
-  defaultOpen?: boolean;
+  count: number;
+  add: RefAction | null;
+  onAction: (action: RefAction) => void;
+  children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-
+  const [open, setOpen] = useState(count <= 50);
   return (
-    <div className="mb-2">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase hover:text-slate-200"
-      >
-        {open ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+    <section className="mb-2">
+      <div className="flex items-center px-2 text-slate-400">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+        >
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {title}
+          <span className="ml-auto mr-2 text-[10px] font-normal text-slate-500">{count}</span>
+        </button>
+        {add && (
+          <button
+            type="button"
+            aria-label={titles[add.kind]}
+            title={titles[add.kind]}
+            onClick={() => {
+              setOpen(true);
+              onAction(add);
+            }}
+            className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300"
+          >
+            <Plus size={14} />
+          </button>
         )}
-        <span className="truncate">{title}</span>
-        <span className="ml-auto text-[10px] font-normal text-slate-500">{items.length}</span>
-      </button>
-
+      </div>
       {open && (
-        <ul className="mt-0.5 space-y-0.5 px-1.5">
-          {items.length === 0 ? (
-            <li className="px-3 py-1 text-[11px] text-slate-600 italic">None</li>
-          ) : (
-            items.map((item) => (
-              <li
-                key={item.fullName}
-                className={`flex items-center gap-2 rounded px-2 py-1 text-xs ${
-                  item.isHead
-                    ? "bg-emerald-500/15 font-medium text-emerald-200"
-                    : "text-slate-300 hover:bg-slate-800/60"
-                }`}
-                title={`${item.fullName} → ${item.targetOid.slice(0, 7)}`}
-              >
-                <span className="shrink-0 text-slate-500">{icon}</span>
-                <span className="truncate">{item.name}</span>
-                {item.isHead && (
-                  <span className="ml-auto shrink-0 rounded bg-emerald-500/25 px-1 py-0.2 text-[9px] font-semibold text-emerald-200 uppercase">
-                    HEAD
-                  </span>
-                )}
-              </li>
-            ))
-          )}
+        <ul className="space-y-0.5 px-1.5">
+          {!count && <li className="px-3 py-1 text-[11px] text-slate-500 italic">None</li>}
+          {children}
         </ul>
       )}
-    </div>
+    </section>
   );
 }
 
-export function Sidebar({ refs, changesCount, conflictCount }: SidebarProps) {
+function Row({
+  name,
+  title,
+  icon,
+  current,
+  actions,
+  onAction,
+  onSelect,
+  detail,
+}: {
+  name: string;
+  title: string;
+  icon: ReactNode;
+  current?: boolean;
+  actions: RefAction[];
+  onAction: (action: RefAction) => void;
+  onSelect?: () => void;
+  detail?: string;
+}) {
+  return (
+    <li
+      className={`group flex items-center gap-1 rounded px-2 py-1 text-xs focus-within:bg-slate-800 hover:bg-slate-800 ${
+        current ? "bg-emerald-500/15 text-emerald-200" : "text-slate-300"
+      }`}
+      title={title}
+    >
+      <span className="mr-1 shrink-0">{icon}</span>
+      {onSelect ? (
+        <button
+          type="button"
+          onClick={onSelect}
+          className="min-w-0 flex-1 truncate py-0.5 text-left hover:text-white"
+        >
+          {name}
+        </button>
+      ) : (
+        <div className="min-w-0 flex-1">
+          <p className="truncate">{name}</p>
+          {detail && <p className="mt-0.5 truncate text-[10px] text-slate-500">{detail}</p>}
+        </div>
+      )}
+      {current && (
+        <span className="text-[9px] font-semibold text-emerald-300 group-hover:hidden group-focus-within:hidden">
+          HEAD
+        </span>
+      )}
+      <div className="flex w-0 shrink-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
+        {actions.map((action) => {
+          const label = titles[action.kind] + " · " + name;
+          const remove =
+            action.kind === "deleteBranch" ||
+            action.kind === "deleteTag" ||
+            action.kind === "removeRemote";
+          const Icon = remove
+            ? Trash2
+            : action.kind === "switchBranch"
+              ? ArrowRightLeft
+              : action.kind === "trackBranch"
+                ? GitBranch
+                : action.kind === "setRemoteUrl"
+                  ? Link2
+                  : Pencil;
+          return (
+            <button
+              key={action.kind}
+              type="button"
+              title={label}
+              aria-label={label}
+              className={`rounded p-1 text-slate-400 hover:bg-slate-700 ${remove ? "hover:text-rose-300" : "hover:text-white"}`}
+              onClick={() => onAction(action)}
+            >
+              <Icon size={13} />
+            </button>
+          );
+        })}
+      </div>
+    </li>
+  );
+}
+
+export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
+  const { repoId, info, refs } = repo;
   const activeView = useUiStore((s) => s.activeView);
   const setActiveView = useUiStore((s) => s.setActiveView);
-
-  const grouped = useMemo(() => {
-    const local: RefInfo[] = [];
-    const remote: RefInfo[] = [];
-    const tags: RefInfo[] = [];
-    for (const r of refs) {
-      if (r.kind === "localBranch") local.push(r);
-      else if (r.kind === "remoteBranch") remote.push(r);
-      else if (r.kind === "tag") tags.push(r);
-    }
-    return { local, remote, tags };
-  }, [refs]);
+  const selected = useUiStore((s) => s.selectedCommitOid);
+  const setSelected = useUiStore((s) => s.setSelectedCommitOid);
+  const [action, setAction] = useState<RefAction | null>(null);
+  const { data: remotes = [], error } = useQuery({
+    queryKey: ["repo", repoId, "remotes"],
+    queryFn: () => ipc.listRemotes(repoId),
+    enabled: ipc.isDesktop(),
+    staleTime: 15_000,
+  });
+  const { local, remote, tags } = useMemo(
+    () => ({
+      local: refs.filter((r) => r.kind === "localBranch"),
+      remote: refs.filter((r) => r.kind === "remoteBranch"),
+      tags: refs.filter((r) => r.kind === "tag"),
+    }),
+    [refs],
+  );
+  const target = activeView === "graph" && selected ? selected : info.headOid ? "HEAD" : null;
+  function inspect(oid: string) {
+    setSelected(oid);
+    setActiveView("graph");
+  }
 
   return (
     <aside className="flex h-full w-60 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)] select-none">
@@ -133,26 +225,105 @@ export function Sidebar({ refs, changesCount, conflictCount }: SidebarProps) {
         </button>
       </div>
 
-      {/* Ref tree */}
       <div className="min-h-0 flex-1 overflow-y-auto py-2">
-        <CollapsibleRefGroup
+        <Group
           title="Branches"
-          icon={<GitBranch className="h-3.5 w-3.5" />}
-          items={grouped.local}
-        />
-        <CollapsibleRefGroup
+          count={local.length}
+          onAction={setAction}
+          add={target ? { kind: "createBranch", name: "", target, switch: !info.isBare } : null}
+        >
+          {local.map(({ fullName, name, targetOid, isHead }) => {
+            const actions: RefAction[] = [];
+            if (!isHead && !info.isBare) actions.push({ kind: "switchBranch", name });
+            actions.push({ kind: "renameBranch", name, newName: "" });
+            if (!isHead) actions.push({ kind: "deleteBranch", name });
+            return (
+              <Row
+                key={fullName}
+                name={name}
+                current={isHead}
+                title={fullName + " · " + targetOid.slice(0, 8)}
+                icon={<GitBranch size={14} className="text-emerald-400" />}
+                onSelect={() => inspect(targetOid)}
+                actions={actions}
+                onAction={setAction}
+              />
+            );
+          })}
+        </Group>
+        <Group
           title="Remotes"
-          icon={<Cloud className="h-3.5 w-3.5" />}
-          items={grouped.remote}
-          defaultOpen={grouped.remote.length <= 20}
-        />
-        <CollapsibleRefGroup
+          count={remotes.length}
+          onAction={setAction}
+          add={{ kind: "addRemote", name: "", url: "" }}
+        >
+          {error && (
+            <li className="px-3 py-1 text-xs text-rose-300">
+              Unable to load remotes. Press F5 to retry.
+            </li>
+          )}
+          {remotes.map(({ name, fetchUrl, pushUrls }) => (
+            <Row
+              key={name}
+              name={name}
+              detail={fetchUrl}
+              title={["Fetch · " + fetchUrl, ...pushUrls.map((url) => "Push · " + url)].join("\n")}
+              icon={<Cloud size={14} className="text-sky-400" />}
+              onAction={setAction}
+              actions={[
+                {
+                  kind: "setRemoteUrl",
+                  name,
+                  url: fetchUrl.includes("***@") || fetchUrl.endsWith("?…") ? "" : fetchUrl,
+                },
+                { kind: "renameRemote", name, newName: "" },
+                { kind: "removeRemote", name },
+              ]}
+            />
+          ))}
+        </Group>
+        {remote.length > 0 && (
+          <Group title="Remote branches" count={remote.length} onAction={setAction} add={null}>
+            {remote.map(({ fullName, name, targetOid }) => (
+              <Row
+                key={fullName}
+                name={name}
+                title={fullName + " · " + targetOid.slice(0, 8)}
+                icon={<GitBranch size={14} className="text-sky-400" />}
+                onSelect={() => inspect(targetOid)}
+                onAction={setAction}
+                actions={
+                  info.isBare
+                    ? []
+                    : [{ kind: "trackBranch", name: trackingName(name, remotes), upstream: name }]
+                }
+              />
+            ))}
+          </Group>
+        )}
+        <Group
           title="Tags"
-          icon={<Tag className="h-3.5 w-3.5" />}
-          items={grouped.tags}
-          defaultOpen={false}
-        />
+          count={tags.length}
+          onAction={setAction}
+          add={target ? { kind: "createTag", name: "", target, message: "" } : null}
+        >
+          {tags.map(({ fullName, name, targetOid }) => (
+            <Row
+              key={fullName}
+              name={name}
+              title={fullName + " · " + targetOid.slice(0, 8)}
+              icon={<Tag size={14} className="text-amber-400" />}
+              onSelect={() => inspect(targetOid)}
+              onAction={setAction}
+              actions={[
+                { kind: "renameTag", name, newName: "" },
+                { kind: "deleteTag", name },
+              ]}
+            />
+          ))}
+        </Group>
       </div>
+      {action && <RefDialog repo={repo} action={action} onClose={() => setAction(null)} />}
     </aside>
   );
 }

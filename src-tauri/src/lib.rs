@@ -22,6 +22,8 @@ pub fn run() {
             commands::close_repo,
             commands::get_repo_overview,
             commands::get_status,
+            commands::list_remotes,
+            commands::apply_ref_action,
             commands::start_graph_session,
             commands::get_graph_next_page,
             commands::get_file_diff,
