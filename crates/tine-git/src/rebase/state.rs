@@ -188,8 +188,18 @@ async fn inspect_other_operation(
 ) -> Result<RepoOperationState> {
     let status = get_status(runner, workdir).await?;
     let conflict_count = status.conflicted.len();
+    let no_tracked_changes =
+        status.staged.is_empty() && status.unstaged.is_empty() && status.conflicted.is_empty();
+    let empty_pause = conflict_count == 0
+        && no_tracked_changes
+        && matches!(
+            kind,
+            RepoOperationKind::CherryPick | RepoOperationKind::Revert
+        );
     let pause_reason = if conflict_count > 0 {
         Some(OperationPauseReason::Conflict)
+    } else if empty_pause {
+        Some(OperationPauseReason::Empty)
     } else {
         Some(OperationPauseReason::Stopped)
     };
@@ -203,7 +213,7 @@ async fn inspect_other_operation(
         stopped_short_oid: None,
         stopped_subject: None,
         head_branch: current_branch_from_head_file(git_dir),
-        can_continue: true,
+        can_continue: !empty_pause,
         can_skip: matches!(
             kind,
             RepoOperationKind::CherryPick | RepoOperationKind::Revert
@@ -314,6 +324,22 @@ pub async fn apply_operation_action(
             message: "Resolve all conflicts and stage the files before continuing.".into(),
         });
     }
+    if action == OperationAction::Continue
+        && state.pause_reason == Some(OperationPauseReason::Empty)
+    {
+        return Err(GitError::InvalidInput {
+            message: match state.kind {
+                RepoOperationKind::CherryPick => {
+                    "This cherry-pick produced no changes. Use Skip to discard it or Abort to cancel the operation."
+                }
+                RepoOperationKind::Revert => {
+                    "This revert produced no changes. Use Skip to discard it or Abort to cancel the operation."
+                }
+                _ => "This operation produced no changes. Use Skip or Abort instead.",
+            }
+            .into(),
+        });
+    }
     if action == OperationAction::Skip && !state.can_skip {
         return Err(GitError::InvalidInput {
             message: "This operation does not support skipping.".into(),
@@ -349,16 +375,21 @@ pub async fn apply_operation_action(
     let after = inspect_repo_operation(runner, workdir, git_dir, handle).await?;
     match result {
         Ok(_) => Ok(after),
-        Err(GitError::CommandFailed { stderr, .. })
-            if action != OperationAction::Abort
-                && after
-                    .as_ref()
-                    .is_some_and(|op| op.pause_reason == Some(OperationPauseReason::Conflict))
-                && stderr.to_ascii_lowercase().contains("conflict") =>
-        {
-            Ok(after)
+        Err(err) => {
+            if action == OperationAction::Continue
+                && after.as_ref().is_some_and(|op| {
+                    op.kind == state.kind
+                        && matches!(
+                            op.pause_reason,
+                            Some(OperationPauseReason::Conflict | OperationPauseReason::Empty)
+                        )
+                })
+            {
+                Ok(after)
+            } else {
+                Err(err)
+            }
         }
-        Err(err) => Err(err),
     }
 }
 

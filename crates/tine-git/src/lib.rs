@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod commit_operation;
 pub mod conflict;
 pub mod error;
 pub mod graph;

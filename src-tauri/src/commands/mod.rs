@@ -1,3 +1,4 @@
+pub mod commit_operation;
 pub mod conflict;
 pub mod rebase;
 

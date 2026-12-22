@@ -13,14 +13,29 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import type { GraphRow, RefInfo } from "@/lib/types";
+import type {
+  CommitOperationKind,
+  CommitOperationResult,
+  GraphRow,
+  RefInfo,
+} from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+import { CommitOperationDialog } from "@/features/commit-operation/CommitOperationDialog";
+import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
 import { CommitDetailPane } from "./CommitDetailPane";
+import { CommitContextMenu, type CommitContextTarget } from "./CommitContextMenu";
 import { GraphLaneCell } from "./GraphLaneCell";
 import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
 
 interface CommitGraphViewProps {
   repoId: string;
+  onNotice?: (message: string, tone?: "success" | "warning") => void;
+}
+
+interface OperationDialogTarget {
+  repoId: string;
+  kind: CommitOperationKind;
+  sourceOid: string;
 }
 
 function RefBadge({ item }: { item: RefInfo }) {
@@ -55,7 +70,7 @@ function RefBadge({ item }: { item: RefInfo }) {
   );
 }
 
-export function CommitGraphView({ repoId }: CommitGraphViewProps) {
+export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   const graphScope = useUiStore((s) => s.graphScope);
   const graphSort = useUiStore((s) => s.graphSort);
   const graphSearch = useUiStore((s) => s.graphSearch);
@@ -67,6 +82,45 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
   const setLastError = useUiStore((s) => s.setLastError);
   const queryClient = useQueryClient();
   const [startingRebase, setStartingRebase] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    target: CommitContextTarget;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [operationDialog, setOperationDialog] =
+    useState<OperationDialogTarget | null>(null);
+  const [revealOid, setRevealOid] = useState<string | null>(null);
+
+  useEffect(() => {
+    setContextMenu(null);
+    setOperationDialog(null);
+    setRevealOid(null);
+  }, [repoId]);
+
+  const openOperationDialog = (kind: CommitOperationKind, oid: string) => {
+    setContextMenu(null);
+    setOperationDialog({ repoId, kind, sourceOid: oid });
+  };
+
+  const handleOperationResult = (
+    dialogRepoId: string,
+    result: CommitOperationResult,
+  ) => {
+    const view = describeCommitOperationResult(result);
+    const isCurrentRepo =
+      useUiStore.getState().activeRepoId === dialogRepoId;
+    setOperationDialog(null);
+    setContextMenu(null);
+    if (!isCurrentRepo) return;
+    onNotice?.(view.message, view.tone);
+    if (view.openLocalChanges) {
+      useUiStore.getState().setActiveView("changes");
+    }
+    if (view.selectCommitOid) {
+      setSelectedCommitOid(view.selectCommitOid);
+      setRevealOid(view.selectCommitOid);
+    }
+  };
 
   const { data: rebaseState } = useQuery({
     queryKey: ["repo", repoId, "rebaseState"],
@@ -155,6 +209,15 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
   });
 
   const virtualItems = virtualizer.getVirtualItems();
+
+  useEffect(() => {
+    if (!revealOid || rows.length === 0) return;
+    const index = rows.findIndex((row) => row.commit.oid === revealOid);
+    if (index >= 0) {
+      virtualizer.scrollToIndex(index, { align: "center" });
+      setRevealOid(null);
+    }
+  }, [revealOid, rows, virtualizer]);
 
   // Trigger next page fetch smoothly as user approaches the bottom of loaded rows
   useEffect(() => {
@@ -297,6 +360,20 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
                 <div
                   key={row.commit.oid}
                   onClick={() => setSelectedCommitOid(row.commit.oid)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setSelectedCommitOid(row.commit.oid);
+                    setContextMenu({
+                      target: {
+                        oid: row.commit.oid,
+                        shortOid: row.commit.shortOid,
+                        subject: row.commit.subject,
+                      },
+                      x: event.clientX,
+                      y: event.clientY,
+                    });
+                  }}
                   style={{
                     position: "absolute",
                     top: 0,
@@ -359,6 +436,32 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
           repoId={repoId}
           oid={selectedCommitOid}
           onClose={() => setSelectedCommitOid(null)}
+          onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
+          onRevert={(oid) => openOperationDialog("revert", oid)}
+        />
+      )}
+
+      {contextMenu && (
+        <CommitContextMenu
+          target={contextMenu.target}
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onClose={() => setContextMenu(null)}
+          onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
+          onRevert={(oid) => openOperationDialog("revert", oid)}
+        />
+      )}
+
+      {operationDialog && (
+        <CommitOperationDialog
+          key={`${operationDialog.repoId}:${operationDialog.kind}:${operationDialog.sourceOid}`}
+          repoId={operationDialog.repoId}
+          kind={operationDialog.kind}
+          sourceOid={operationDialog.sourceOid}
+          onClose={() => setOperationDialog(null)}
+          onResult={(result) =>
+            handleOperationResult(operationDialog.repoId, result)
+          }
         />
       )}
     </div>

@@ -218,6 +218,9 @@ export function pauseReasonText(
   if (state.kind === "rebase" && state.pauseReason === "conflict") {
     return "All conflicts are resolved and staged. Click Continue to proceed.";
   }
+  if (state.pauseReason === "empty") {
+    return "No changes were produced. Use Skip to discard this step or Abort to cancel the operation.";
+  }
   if (state.pauseReason === "stopped") {
     return "Operation is paused. Choose Continue, Skip, or Abort.";
   }
@@ -254,6 +257,8 @@ export function pauseReasonLabel(reason: OperationPauseReason | null): string | 
       return "Edit pause";
     case "stopped":
       return "Paused";
+    case "empty":
+      return "No changes";
     default:
       return null;
   }

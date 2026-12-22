@@ -138,6 +138,7 @@ pub enum OperationPauseReason {
     Conflict,
     Edit,
     Stopped,
+    Empty,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

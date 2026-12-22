@@ -25,6 +25,25 @@ const MAX_COMMAND_LOG_ENTRIES: usize = 500;
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
+#[derive(Debug, Clone, Copy)]
+struct RunPolicy {
+    read_only: bool,
+    allow_failure: bool,
+}
+
+const READ_POLICY: RunPolicy = RunPolicy {
+    read_only: true,
+    allow_failure: false,
+};
+const WRITE_POLICY: RunPolicy = RunPolicy {
+    read_only: false,
+    allow_failure: false,
+};
+const WRITE_CAPTURE_POLICY: RunPolicy = RunPolicy {
+    read_only: false,
+    allow_failure: true,
+};
+
 #[derive(Debug, Default)]
 pub struct CommandLogStore {
     next_id: AtomicU64,
@@ -130,8 +149,15 @@ impl GitCommandRunner {
     /// Runs a read-only git CLI command with `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`,
     /// `GIT_TERMINAL_PROMPT=0`, and `-c core.quotepath=false`.
     pub async fn run_read(&self, repo_path: &Path, args: &[&str]) -> Result<CommandOutput> {
-        self.run_inner(repo_path, args, true, None, DEFAULT_READ_TIMEOUT, &[])
-            .await
+        self.run_inner(
+            repo_path,
+            args,
+            None,
+            DEFAULT_READ_TIMEOUT,
+            &[],
+            READ_POLICY,
+        )
+        .await
     }
 
     /// Runs a mutating git CLI command (without `GIT_OPTIONAL_LOCKS=0`), optionally feeding stdin.
@@ -156,10 +182,31 @@ impl GitCommandRunner {
         self.run_inner(
             repo_path,
             args,
-            false,
             stdin_data,
             DEFAULT_WRITE_TIMEOUT,
             envs,
+            WRITE_POLICY,
+        )
+        .await
+    }
+
+    /// Runs a mutating command and returns its captured output even on a non-zero exit.
+    /// The command is still recorded in the command log. Used for Git operations such as
+    /// cherry-pick/revert whose non-zero exit may represent a conflict or empty result
+    /// rather than a generic failure.
+    pub async fn run_write_capture(
+        &self,
+        repo_path: &Path,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Result<CommandOutput> {
+        self.run_inner(
+            repo_path,
+            args,
+            None,
+            DEFAULT_WRITE_TIMEOUT,
+            envs,
+            WRITE_CAPTURE_POLICY,
         )
         .await
     }
@@ -168,10 +215,10 @@ impl GitCommandRunner {
         &self,
         repo_path: &Path,
         args: &[&str],
-        read_only: bool,
         stdin_data: Option<&[u8]>,
         cmd_timeout: Duration,
         envs: &[(&str, &str)],
+        policy: RunPolicy,
     ) -> Result<CommandOutput> {
         let mut cmd = Command::new(&self.executable);
         cmd.current_dir(repo_path)
@@ -194,7 +241,7 @@ impl GitCommandRunner {
             cmd.env(key, value);
         }
 
-        if read_only {
+        if policy.read_only {
             cmd.env("GIT_OPTIONAL_LOCKS", "0");
         }
 
@@ -275,11 +322,11 @@ impl GitCommandRunner {
             succeeded,
         );
 
-        if succeeded {
+        if succeeded || policy.allow_failure {
             Ok(CommandOutput {
                 stdout: output.stdout,
                 stderr,
-                exit_code: exit_code.unwrap_or(0),
+                exit_code: exit_code.unwrap_or(if succeeded { 0 } else { -1 }),
             })
         } else {
             let (code, retryable) = classify_stderr(&stderr);

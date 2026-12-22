@@ -5,6 +5,10 @@ import type {
   CommandLogEntry,
   CommitDetail,
   CommitResult,
+  CommitOperationPreview,
+  CommitOperationPreviewRequest,
+  CommitOperationRequest,
+  CommitOperationResult,
   ConflictFile,
   ConflictSide,
   DiffTarget,
@@ -274,4 +278,16 @@ export const ipc = {
 
   abortRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
     call<RebaseStateResponse>("abort_repo_operation", { repoId }),
+
+  previewCommitOperation: (
+    repoId: string,
+    request: CommitOperationPreviewRequest,
+  ): Promise<CommitOperationPreview> =>
+    call<CommitOperationPreview>("preview_commit_operation", { repoId, request }),
+
+  executeCommitOperation: (
+    repoId: string,
+    request: CommitOperationRequest,
+  ): Promise<CommitOperationResult> =>
+    call<CommitOperationResult>("execute_commit_operation", { repoId, request }),
 };

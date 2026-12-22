@@ -57,7 +57,10 @@ export function App() {
 
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: "success" | "warning";
+  } | null>(null);
   const pendingLeave = useConflictGuardStore((s) => s.pendingLeave);
   const confirmLeave = useConflictGuardStore((s) => s.confirmLeave);
   const cancelLeave = useConflictGuardStore((s) => s.cancelLeave);
@@ -156,7 +159,10 @@ export function App() {
             aborted: "Rebase aborted",
             failed: "Rebase failed",
           };
-          setNotice(labels[update.outcome]);
+          setNotice({
+            message: labels[update.outcome],
+            tone: update.outcome === "completed" ? "success" : "warning",
+          });
         }
       },
     );
@@ -277,9 +283,10 @@ export function App() {
     const previous = prevConflictCountRef.current;
     prevConflictCountRef.current = conflictCount;
     if (previous > 0 && conflictCount === 0 && rebaseState?.operation) {
-      setNotice(
-        `All conflicts resolved. Continue ${formatOperationProgress(rebaseState.operation)} from the banner.`,
-      );
+      setNotice({
+        message: `All conflicts resolved. Continue ${formatOperationProgress(rebaseState.operation)} from the banner.`,
+        tone: "warning",
+      });
     }
   }, [conflictCount, rebaseState?.operation]);
   const stateTag = currentRepo ? repoStateLabel(currentRepo.info.state) : null;
@@ -446,7 +453,12 @@ export function App() {
             />
             <main className="min-w-0 flex-1 overflow-hidden">
               {activeView === "graph" ? (
-                <CommitGraphView repoId={currentRepo.repoId} />
+                <CommitGraphView
+                  repoId={currentRepo.repoId}
+                  onNotice={(message, tone = "success") =>
+                    setNotice({ message, tone })
+                  }
+                />
               ) : (
                 <ChangesPanel
                   key={currentRepo.repoId}
@@ -593,8 +605,15 @@ export function App() {
       )}
 
       {notice && (
-        <div className="fixed right-4 bottom-10 z-40 flex items-center gap-2 rounded-md border border-emerald-500/40 bg-slate-900 px-3 py-2 text-xs text-emerald-100 shadow-xl">
-          <span>{notice}</span>
+        <div
+          role="status"
+          className={`fixed right-4 bottom-10 z-40 flex max-w-md items-center gap-2 rounded-md border bg-slate-900 px-3 py-2 text-xs shadow-xl ${
+            notice.tone === "warning"
+              ? "border-amber-500/50 text-amber-100"
+              : "border-emerald-500/40 text-emerald-100"
+          }`}
+        >
+          <span className="min-w-0">{notice.message}</span>
           <button
             type="button"
             onClick={() => setNotice(null)}

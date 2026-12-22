@@ -65,6 +65,8 @@ pub fn run() {
             commands::rebase::continue_repo_operation,
             commands::rebase::skip_repo_operation,
             commands::rebase::abort_repo_operation,
+            commands::commit_operation::preview_commit_operation,
+            commands::commit_operation::execute_commit_operation,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tine application");

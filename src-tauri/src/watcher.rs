@@ -99,7 +99,7 @@ fn metadata_scope(path: &Path) -> Option<bool> {
         "index" => Some(false),
         "HEAD" | "refs" | "packed-refs" | "config" | "config.worktree" | "MERGE_HEAD"
         | "REBASE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "rebase-merge" | "rebase-apply"
-        | "BISECT_LOG" => Some(true),
+        | "sequencer" | "MERGE_MSG" | "AUTO_MERGE" | "BISECT_LOG" => Some(true),
         _ => None,
     }
 }
@@ -220,6 +220,17 @@ mod tests {
         }
         assert_eq!(metadata_scope(Path::new("index")), Some(false));
         assert_eq!(metadata_scope(Path::new("refs/heads/main")), Some(true));
+        for name in [
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "MERGE_HEAD",
+            "MERGE_MSG",
+            "AUTO_MERGE",
+            "sequencer/todo",
+            "sequencer/head",
+        ] {
+            assert_eq!(metadata_scope(Path::new(name)), Some(true), "{name}");
+        }
     }
 
     #[test]

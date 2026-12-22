@@ -47,6 +47,7 @@
 - [x] 三方冲突合并编辑器：Ours / Base / Theirs 只读对照、CodeMirror 6 结果编辑、逐块解决、撤销重做与冲突块位置跟踪
 - [x] 冲突保存与标记解决分离、过期快照保护、换行符/BOM 保留、二进制/修改删除/大文件/特殊文件降级处理
 - [x] Rebase / Merge / Cherry-pick / Revert 的冲突解决与继续操作，以及 Stash 冲突处理
+- [x] 单提交 Cherry-pick / Revert：提交历史右键菜单与提交详情入口、合并提交 Mainline Parent 选择、Cherry-pick `-x`、原生 Revert 消息、空结果提示与冲突闭环
 
 在 **Local Changes** 中打开文件，点击行号旁的复选框选择改动，按住 Shift 点击可跨块连续选择。并排视图里的删除行和新增行可以分别选中。切换视图会保留选区。使用 **Stage Selected** 暂存选中行，在暂存区使用 **Unstage Selected** 撤回。每个块的标题栏也提供整块操作。
 
@@ -57,6 +58,18 @@
 Rebase 暂停在冲突或 `edit` 时，顶部状态横幅会显示进度与暂停原因，可打开 **Local Changes** 解决并暂存冲突后继续（Continue），或跳过当前提交（Skip）与中止（Abort）。Merge、Cherry-pick、Revert 也会显示对应横幅，并只提供 Git 实际支持的操作。应用重启后会从 Git 元数据恢复进行中的 Rebase 状态。
 
 目前仅支持在工作区干净、已检出本地分支且所选范围不含合并提交时启动交互式 Rebase。取消初始计划不会改写历史。提交信息编辑超时会关闭编辑器，保留已暂存的冲突解决结果，可从横幅继续。**Skip** 和 **Abort** 均需再次确认，可能丢弃当前步骤的改动。
+
+### Cherry-pick 与 Revert（M2 Part 4）
+
+在 **Commit History** 中右键任意提交（即使它当前未被选中，也会作用于右键点击的提交），或选中提交后使用提交详情面板右上角的 **Cherry-pick... / Revert...** 按钮。确认弹窗会展示操作类型、来源提交的短 SHA 与完整 SHA（可复制）、标题、作者、提交时间、当前目标分支与 HEAD、变更文件数量及增删统计、操作影响说明和当前禁用原因。点击 **Cherry-pick / Revert** 前不会修改仓库。
+
+- **Cherry-pick**：通过系统 Git 的 `git cherry-pick` 语义把所选提交应用到当前检出的本地分支，保留原作者与提交消息；可勾选 **Record source commit in message (-x)** 在消息中记录来源提交。来源分支、远程跟踪分支和 Tag 指向的历史提交均可选择。
+- **Revert**：始终调用 `git revert --no-edit` 在当前分支创建反向提交并保留原有历史，使用 Git 原生生成的默认 Revert 消息，不会通过 reset 或手工反向 patch 模拟。
+- **合并提交 Mainline Parent**：当所选提交有多个 parent 时，弹窗列出所有 parent 的序号、短 SHA、标题以及指向它们的本地分支 / 远程分支 / Tag 引用，并解释 Mainline Parent 的含义。必须明确选择 Parent 1..N 后才能执行，后端会以 `-m <n>` 传给 Git 并再次校验范围；普通提交与根提交不会要求选择。Revert 合并提交时界面会提示可能影响后续再次合并该分支的行为。
+- **前置条件**：仅支持工作区干净的本地分支，且仓库没有进行中的 Merge / Rebase / Cherry-pick / Revert、sequencer 操作或 Tine Rebase 编辑会话；Bare 仓库、尚无首个提交、Detached HEAD、暂存/未暂存修改、未追踪文件与未解决冲突都会在弹窗中显示具体阻止原因，执行时后端在获取每仓库写锁后重新校验。Tine 不会自动 stash、reset、clean 或 checkout 来绕过这些条件。预览后 HEAD、分支或工作区状态变化会拒绝执行并要求重新确认。
+- **冲突与恢复**：发生冲突时不会作为普通红色错误处理，而是返回“已暂停”结果、更新仓库操作横幅并切换到 **Local Changes**，可直接打开三方冲突合并编辑器。支持多冲突文件、部分解决、保存但尚未标记解决、**Continue**（确认冲突全部解决后才可继续）、**Skip** 与 **Abort**（横幅中二次确认）。`CHERRY_PICK_HEAD`、`REVERT_HEAD`、`MERGE_MSG`、`sequencer/` 均按仓库实际 Git 目录（含 linked worktree）读取，应用重启或外部终端发起/继续/中止后状态可恢复与刷新。
+- **空结果与失败**：重复 Cherry-pick、空提交、已应用过的修改、Revert 空结果，以及冲突解决后结果与 HEAD 相同都会被识别为空结果并提示，不会自动创建空提交，也不会自动跳过。若 Git 保留了进行中状态（如 `CHERRY_PICK_HEAD`），横幅提供 **Skip / Abort** 而不提供无意义的 Continue；若 Git 没有留下状态（如部分 Git 版本的 Revert 空结果），不会显示虚假的操作横幅。普通命令失败仍以结构化错误与命令日志呈现，不会被误判为空结果。
+- **当前限制**：本阶段仅支持单提交 Cherry-pick / Revert，暂不支持多提交批量、提交范围表达式、`--no-commit` 高级模式或自定义 Git 参数；消息使用 Git 默认语义与冲突后的 `MERGE_MSG`，不启动外部编辑器。操作成功后自动刷新提交历史、状态、Diff、提交详情与缓存；完成时自动选中新生成的提交并在提交图中定位。Revert 合并提交后的再次合并冲突仍需按 Git 语义手动解决。
 
 ### 三方冲突合并（M2 Part 3）
 

@@ -5,6 +5,8 @@ import {
   GitCommitHorizontal,
   GitMerge,
   Loader2,
+  RotateCcw,
+  Undo2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -18,9 +20,17 @@ interface CommitDetailPaneProps {
   repoId: string;
   oid: string;
   onClose: () => void;
+  onCherryPick: (oid: string) => void;
+  onRevert: (oid: string) => void;
 }
 
-export function CommitDetailPane({ repoId, oid, onClose }: CommitDetailPaneProps) {
+export function CommitDetailPane({
+  repoId,
+  oid,
+  onClose,
+  onCherryPick,
+  onRevert,
+}: CommitDetailPaneProps) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
   const { data: detail, isLoading, error } = useQuery({
@@ -49,7 +59,7 @@ export function CommitDetailPane({ repoId, oid, onClose }: CommitDetailPaneProps
   return (
     <div className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-slate-700/80 bg-[var(--tine-panel)]">
       {/* Commit metadata header */}
-      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-800 px-4 py-2.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-slate-800 px-4 py-2.5 text-xs">
         {isLoading && !detail ? (
           <div className="flex items-center gap-2 text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
@@ -60,7 +70,7 @@ export function CommitDetailPane({ repoId, oid, onClose }: CommitDetailPaneProps
             Failed to load commit details: {String((error as { message?: string }).message ?? error)}
           </div>
         ) : detail ? (
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[200px] flex-1">
             <div className="flex items-center gap-2">
               {detail.parents.length > 1 ? (
                 <GitMerge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -91,7 +101,25 @@ export function CommitDetailPane({ repoId, oid, onClose }: CommitDetailPaneProps
           </div>
         ) : null}
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCherryPick(oid)}
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-emerald-500/50 hover:text-white"
+            title="Cherry-pick this commit onto the current branch"
+          >
+            <Undo2 className="h-3 w-3 text-emerald-400" />
+            Cherry-pick...
+          </button>
+          <button
+            type="button"
+            onClick={() => onRevert(oid)}
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-rose-500/50 hover:text-white"
+            title="Create a commit that reverses this commit"
+          >
+            <RotateCcw className="h-3 w-3 text-rose-400" />
+            Revert...
+          </button>
           <button
             type="button"
             onClick={() => void ipc.copyText(oid).catch((err) => useUiStore.getState().setLastError(normalizeAppError(err)))}

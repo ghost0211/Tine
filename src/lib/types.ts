@@ -347,7 +347,7 @@ export interface SubmitRebaseMessage {
 }
 
 export type RepoOperationKind = "rebase" | "merge" | "cherryPick" | "revert";
-export type OperationPauseReason = "conflict" | "edit" | "stopped";
+export type OperationPauseReason = "conflict" | "edit" | "stopped" | "empty";
 
 export interface RepoOperationState {
   kind: RepoOperationKind;
@@ -389,6 +389,90 @@ export interface RebaseSessionUpdate {
 export interface RebaseStartResult {
   plan: RebasePlan;
   state: RebaseStateResponse;
+}
+
+export type CommitOperationKind = "cherryPick" | "revert";
+
+export interface CommitOperationPreviewRequest {
+  kind: CommitOperationKind;
+  sourceOid: string;
+}
+
+export interface MainlineParent {
+  number: number;
+  oid: string;
+  shortOid: string;
+  subject: string;
+  refs: RefInfo[];
+}
+
+export type CommitOperationBlockerCode =
+  | "bareRepository"
+  | "unbornHead"
+  | "detachedHead"
+  | "unresolvedConflicts"
+  | "stagedChanges"
+  | "unstagedChanges"
+  | "untrackedFiles"
+  | "operationInProgress"
+  | "activeSession"
+  | "mainlineRequired"
+  | "invalidMainline";
+
+export interface CommitOperationBlocker {
+  code: CommitOperationBlockerCode;
+  message: string;
+}
+
+export interface CommitOperationPreview {
+  repoIdentity: string;
+  kind: CommitOperationKind;
+  sourceOid: string;
+  sourceShortOid: string;
+  sourceSubject: string;
+  sourceBody: string;
+  sourceAuthorName: string;
+  sourceAuthorEmail: string;
+  sourceAuthorTime: number;
+  sourceCommitTime: number;
+  targetBranch: string | null;
+  targetHeadOid: string | null;
+  targetHeadShortOid: string | null;
+  isBare: boolean;
+  isRoot: boolean;
+  isMerge: boolean;
+  requiresMainlineParent: boolean;
+  parents: MainlineParent[];
+  changedFiles: CommitFileChange[];
+  additions: number;
+  deletions: number;
+  blockers: CommitOperationBlocker[];
+  canExecute: boolean;
+  supportsRecordSource: boolean;
+}
+
+export interface CommitOperationRequest {
+  kind: CommitOperationKind;
+  sourceOid: string;
+  mainlineParent: number | null;
+  recordSource: boolean;
+  expectedRepoIdentity: string;
+  expectedHeadOid: string;
+  expectedBranch: string;
+}
+
+export type CommitOperationOutcomeKind = "completed" | "pausedConflict" | "empty";
+
+export interface CommitOperationResult {
+  kind: CommitOperationKind;
+  outcome: CommitOperationOutcomeKind;
+  message: string;
+  headOid: string | null;
+  newCommitOid: string | null;
+  newCommitShortOid: string | null;
+  newCommitSubject: string | null;
+  operation: RepoOperationState | null;
+  conflictCount: number;
 }
 
 

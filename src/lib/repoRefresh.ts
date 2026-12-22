@@ -6,7 +6,16 @@ import { useUiStore } from "@/stores/uiStore";
 
 export function refreshRepo(client: QueryClient, repoId: string, full = true) {
   const scopes = full
-    ? ["status", "diff", "overview", "remotes", "graph", "stashes", "rebaseState"]
+    ? [
+        "status",
+        "diff",
+        "overview",
+        "remotes",
+        "graph",
+        "stashes",
+        "rebaseState",
+        "commitDetail",
+      ]
     : ["status", "diff"];
   return Promise.all(
     scopes.map((scope) => client.invalidateQueries({ queryKey: ["repo", repoId, scope] })),
