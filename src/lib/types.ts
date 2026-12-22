@@ -1,0 +1,187 @@
+export type ErrorCode =
+  | "notARepo"
+  | "gitNotFound"
+  | "gitVersionUnsupported"
+  | "lockBusy"
+  | "authFailed"
+  | "conflict"
+  | "cancelled"
+  | "invalidInput"
+  | "commandFailed"
+  | "ioError"
+  | "internalError";
+
+export interface AppError {
+  code: ErrorCode;
+  message: string;
+  command: string | null;
+  exitCode: number | null;
+  stderr: string | null;
+  retryable: boolean;
+}
+
+export interface GitEnvironment {
+  executable: string;
+  versionRaw: string;
+  major: number;
+  minor: number;
+  patch: number;
+  supported: boolean;
+  minSupported: string;
+}
+
+export type RepoState =
+  | "clean"
+  | "merging"
+  | "rebasing"
+  | "rebasingInteractive"
+  | "cherryPicking"
+  | "reverting"
+  | "bisecting"
+  | "applyMailbox";
+
+export interface RepoInfo {
+  rootPath: string;
+  gitDir: string;
+  workdir: string | null;
+  name: string;
+  isBare: boolean;
+  headBranch: string | null;
+  headOid: string | null;
+  isDetached: boolean;
+  state: RepoState;
+}
+
+export type RefKind =
+  | "head"
+  | "localBranch"
+  | "remoteBranch"
+  | "tag"
+  | "stash"
+  | "other";
+
+export interface RefInfo {
+  name: string;
+  fullName: string;
+  targetOid: string;
+  kind: RefKind;
+  isHead: boolean;
+}
+
+export interface OpenedRepo {
+  repoId: string;
+  info: RepoInfo;
+  refs: RefInfo[];
+}
+
+export interface BranchAheadBehind {
+  ahead: number;
+  behind: number;
+}
+
+export type FileChangeKind =
+  | "unmodified"
+  | "modified"
+  | "typeChanged"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "untracked"
+  | "ignored";
+
+export interface StatusEntry {
+  path: string;
+  origPath: string | null;
+  indexStatus: FileChangeKind;
+  worktreeStatus: FileChangeKind;
+  isSubmodule: boolean;
+}
+
+export type ConflictKind =
+  | "bothDeleted"
+  | "addedByUs"
+  | "deletedByThem"
+  | "addedByThem"
+  | "deletedByUs"
+  | "bothAdded"
+  | "bothModified";
+
+export interface ConflictEntry {
+  path: string;
+  kind: ConflictKind;
+  baseOid: string | null;
+  oursOid: string | null;
+  theirsOid: string | null;
+}
+
+export interface StatusSummary {
+  branchOid: string | null;
+  branchHead: string | null;
+  upstream: string | null;
+  aheadBehind: BranchAheadBehind | null;
+  staged: StatusEntry[];
+  unstaged: StatusEntry[];
+  untracked: StatusEntry[];
+  conflicted: ConflictEntry[];
+}
+
+export interface CommitSummary {
+  oid: string;
+  shortOid: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  commitTime: number;
+  subject: string;
+  refs: RefInfo[];
+}
+
+export type SegmentKind = "straight" | "mergeIn" | "branchOut";
+
+export interface LaneSegment {
+  fromCol: number;
+  toCol: number;
+  color: number;
+  kind: SegmentKind;
+}
+
+export interface GraphRow {
+  index: number;
+  commit: CommitSummary;
+  nodeColumn: number;
+  nodeColor: number;
+  isMerge: boolean;
+  incomingLanes: LaneSegment[];
+  outgoingLanes: LaneSegment[];
+  maxColumns: number;
+}
+
+export type GraphScope = "allRefs" | "currentBranch";
+export type GraphSortOrder = "commitTime" | "topo";
+
+export interface GraphQuery {
+  scope: GraphScope;
+  sort: GraphSortOrder;
+  search: string | null;
+}
+
+export interface GraphPage {
+  sessionId: string;
+  rows: GraphRow[];
+  nextOffset: number;
+  hasMore: boolean;
+  maxColumns: number;
+  elapsedMs: number;
+}
+
+export interface CommandLogEntry {
+  id: number;
+  timestampMs: number;
+  repoPath: string | null;
+  command: string;
+  exitCode: number | null;
+  durationMs: number;
+  stderrPreview: string | null;
+  succeeded: boolean;
+}

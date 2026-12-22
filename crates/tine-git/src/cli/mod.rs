@@ -1,0 +1,410 @@
+pub mod status;
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tokio::process::Command;
+use tokio::time::timeout;
+
+use crate::error::{ErrorCode, GitError, Result};
+use crate::types::{
+    CommandLogEntry, GitEnvironment, MIN_GIT_MAJOR, MIN_GIT_MINOR, MIN_GIT_VERSION_STR,
+};
+
+const MAX_COMMAND_LOG_ENTRIES: usize = 500;
+const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Default)]
+pub struct CommandLogStore {
+    next_id: AtomicU64,
+    entries: Mutex<VecDeque<CommandLogEntry>>,
+}
+
+impl CommandLogStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record(
+        &self,
+        repo_path: Option<&Path>,
+        command: String,
+        exit_code: Option<i32>,
+        duration: Duration,
+        stderr: &str,
+        succeeded: bool,
+    ) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let stderr_preview = {
+            let trimmed = stderr.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(600).collect())
+            }
+        };
+        let entry = CommandLogEntry {
+            id,
+            timestamp_ms,
+            repo_path: repo_path.map(|p| p.to_string_lossy().into_owned()),
+            command,
+            exit_code,
+            duration_ms: duration.as_millis() as u64,
+            stderr_preview,
+            succeeded,
+        };
+        if let Ok(mut guard) = self.entries.lock() {
+            if guard.len() >= MAX_COMMAND_LOG_ENTRIES {
+                guard.pop_front();
+            }
+            guard.push_back(entry);
+        }
+    }
+
+    pub fn list(&self) -> Vec<CommandLogEntry> {
+        self.entries
+            .lock()
+            .map(|guard| guard.iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.entries.lock() {
+            guard.clear();
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    pub exit_code: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct GitCommandRunner {
+    executable: PathBuf,
+    log_store: Arc<CommandLogStore>,
+}
+
+impl GitCommandRunner {
+    pub fn new(executable: PathBuf, log_store: Arc<CommandLogStore>) -> Self {
+        Self {
+            executable,
+            log_store,
+        }
+    }
+
+    pub fn executable(&self) -> &Path {
+        &self.executable
+    }
+
+    pub fn log_store(&self) -> &Arc<CommandLogStore> {
+        &self.log_store
+    }
+
+    /// Runs a read-only git CLI command with `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`,
+    /// `GIT_TERMINAL_PROMPT=0`, and `-c core.quotepath=false`.
+    pub async fn run_read(&self, repo_path: &Path, args: &[&str]) -> Result<CommandOutput> {
+        self.run_inner(repo_path, args, true, DEFAULT_READ_TIMEOUT)
+            .await
+    }
+
+    async fn run_inner(
+        &self,
+        repo_path: &Path,
+        args: &[&str],
+        read_only: bool,
+        cmd_timeout: Duration,
+    ) -> Result<CommandOutput> {
+        let mut cmd = Command::new(&self.executable);
+        cmd.current_dir(repo_path)
+            .arg("-c")
+            .arg("core.quotepath=false")
+            .args(args)
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        if read_only {
+            cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let display_cmd = format_command_for_log(&self.executable, args);
+        let started = Instant::now();
+
+        let output_res = timeout(cmd_timeout, cmd.output()).await;
+        let duration = started.elapsed();
+
+        let output = match output_res {
+            Ok(Ok(out)) => out,
+            Ok(Err(err)) => {
+                let err_str = err.to_string();
+                self.log_store.record(
+                    Some(repo_path),
+                    display_cmd,
+                    None,
+                    duration,
+                    &err_str,
+                    false,
+                );
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    return Err(GitError::GitNotFound { detail: err_str });
+                }
+                return Err(GitError::Io(err));
+            }
+            Err(_) => {
+                let msg = format!("Command timed out after {}s", cmd_timeout.as_secs());
+                self.log_store.record(
+                    Some(repo_path),
+                    display_cmd.clone(),
+                    None,
+                    duration,
+                    &msg,
+                    false,
+                );
+                return Err(GitError::CommandFailed {
+                    code: ErrorCode::CommandFailed,
+                    message: msg,
+                    command: display_cmd,
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                });
+            }
+        };
+
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let exit_code = output.status.code();
+        let succeeded = output.status.success();
+
+        self.log_store.record(
+            Some(repo_path),
+            display_cmd.clone(),
+            exit_code,
+            duration,
+            &stderr,
+            succeeded,
+        );
+
+        if succeeded {
+            Ok(CommandOutput {
+                stdout: output.stdout,
+                stderr,
+                exit_code: exit_code.unwrap_or(0),
+            })
+        } else {
+            let (code, retryable) = classify_stderr(&stderr);
+            let first_line = stderr
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("git command exited with non-zero status")
+                .trim()
+                .to_string();
+            Err(GitError::CommandFailed {
+                code,
+                message: first_line,
+                command: display_cmd,
+                exit_code,
+                stderr,
+                retryable,
+            })
+        }
+    }
+}
+
+/// Validates a user-provided ref or branch name against CLI flag injection.
+pub fn validate_non_flag_arg(value: &str, field_name: &str) -> Result<()> {
+    if value.is_empty() {
+        return Err(GitError::InvalidInput {
+            message: format!("{field_name} cannot be empty"),
+        });
+    }
+    if value.starts_with('-') || value.contains('\0') {
+        return Err(GitError::InvalidInput {
+            message: format!("{field_name} contains disallowed prefix or NUL character"),
+        });
+    }
+    Ok(())
+}
+
+/// Detects the git executable and validates minimum supported version (>= 2.30.0).
+pub async fn detect_git(custom_executable: Option<&Path>) -> Result<GitEnvironment> {
+    let candidate = custom_executable
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("git"));
+
+    let mut cmd = Command::new(&candidate);
+    cmd.arg("--version")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd.output().await.map_err(|err| GitError::GitNotFound {
+        detail: format!("{} ({err})", candidate.display()),
+    })?;
+
+    if !output.status.success() {
+        return Err(GitError::GitNotFound {
+            detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+
+    let version_raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let (major, minor, patch) =
+        parse_git_version(&version_raw).ok_or_else(|| GitError::GitNotFound {
+            detail: format!("could not parse git version from '{version_raw}'"),
+        })?;
+
+    let supported = (major, minor) >= (MIN_GIT_MAJOR, MIN_GIT_MINOR);
+
+    Ok(GitEnvironment {
+        executable: candidate.to_string_lossy().into_owned(),
+        version_raw,
+        major,
+        minor,
+        patch,
+        supported,
+        min_supported: MIN_GIT_VERSION_STR.to_string(),
+    })
+}
+
+pub fn parse_git_version(raw: &str) -> Option<(u32, u32, u32)> {
+    // Handles formats like:
+    // "git version 2.43.0"
+    // "git version 2.45.2.windows.1"
+    // "git version 2.39.3 (Apple Git-146)"
+    let token = raw
+        .split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut nums = token.split('.').map(|seg| {
+        seg.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+    });
+    let major = nums.next()?.parse::<u32>().ok()?;
+    let minor = nums.next()?.parse::<u32>().ok()?;
+    let patch = nums.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn classify_stderr(stderr: &str) -> (ErrorCode, bool) {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("index.lock") || lower.contains("unable to create") && lower.contains(".lock")
+    {
+        (ErrorCode::LockBusy, true)
+    } else if lower.contains("authentication failed")
+        || lower.contains("permission denied (publickey)")
+        || lower.contains("could not read username")
+    {
+        (ErrorCode::AuthFailed, false)
+    } else if lower.contains("not a git repository") {
+        (ErrorCode::NotARepo, false)
+    } else if lower.contains("conflict") {
+        (ErrorCode::Conflict, false)
+    } else {
+        (ErrorCode::CommandFailed, false)
+    }
+}
+
+fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
+    let exe_name = exe
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| exe.to_string_lossy().into_owned());
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(exe_name);
+    for arg in args {
+        let sanitized = redact_url_credentials(arg);
+        if sanitized.contains(' ') {
+            parts.push(format!("\"{sanitized}\""));
+        } else {
+            parts.push(sanitized);
+        }
+    }
+    parts.join(" ")
+}
+
+fn redact_url_credentials(arg: &str) -> String {
+    // Redact patterns like https://user:pass@host -> https://***@host
+    if let Some(scheme_end) = arg.find("://") {
+        let after_scheme = &arg[scheme_end + 3..];
+        if let Some(at_pos) = after_scheme.find('@') {
+            let before_at = &after_scheme[..at_pos];
+            if !before_at.contains('/') {
+                return format!(
+                    "{}://***@{}",
+                    &arg[..scheme_end],
+                    &after_scheme[at_pos + 1..]
+                );
+            }
+        }
+    }
+    arg.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_various_git_version_formats() {
+        assert_eq!(parse_git_version("git version 2.43.0"), Some((2, 43, 0)));
+        assert_eq!(
+            parse_git_version("git version 2.45.2.windows.1"),
+            Some((2, 45, 2))
+        );
+        assert_eq!(
+            parse_git_version("git version 2.39.3 (Apple Git-146)"),
+            Some((2, 39, 3))
+        );
+        assert_eq!(parse_git_version("git version 2.30"), Some((2, 30, 0)));
+        assert_eq!(parse_git_version("not git"), None);
+    }
+
+    #[test]
+    fn redacts_credentials_in_logged_urls() {
+        assert_eq!(
+            redact_url_credentials("http.proxy=http://alice:s3cr3t@127.0.0.1:8080"),
+            "http.proxy=http://***@127.0.0.1:8080"
+        );
+        assert_eq!(
+            redact_url_credentials("https://github.com/ghost0211/Tine.git"),
+            "https://github.com/ghost0211/Tine.git"
+        );
+    }
+
+    #[test]
+    fn rejects_flag_injection() {
+        assert!(validate_non_flag_arg("--upload-pack=evil", "branch").is_err());
+        assert!(validate_non_flag_arg("", "branch").is_err());
+        assert!(validate_non_flag_arg("feature/main", "branch").is_ok());
+    }
+}

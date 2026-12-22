@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+:root {
+  --tine-bg: #0b0f17;
+  --tine-surface: #111827;
+  --tine-panel: #0f1522;
+  --tine-border: #1e293b;
+  --tine-text: #e2e8f0;
+  --tine-muted: #94a3b8;
+
+  /* 8 high-contrast commit graph lane palette colors */
+  --tine-lane-0: #34d399; /* emerald */
+  --tine-lane-1: #38bdf8; /* sky */
+  --tine-lane-2: #a78bfa; /* violet */
+  --tine-lane-3: #fbbf24; /* amber */
+  --tine-lane-4: #fb7185; /* rose */
+  --tine-lane-5: #2dd4bf; /* teal */
+  --tine-lane-6: #818cf8; /* indigo */
+  --tine-lane-7: #f97316; /* orange */
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background-color: var(--tine-bg);
+  color: var(--tine-text);
+  font-family:
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+}
+
+/* Subtle desktop-style thin scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}

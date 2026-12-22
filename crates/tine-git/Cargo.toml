@@ -1,0 +1,18 @@
+[package]
+name = "tine-git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hybrid Git engine (gix + git CLI) and incremental commit graph layout for Tine"
+
+[dependencies]
+gix.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

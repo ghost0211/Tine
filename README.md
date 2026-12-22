@@ -18,10 +18,29 @@
 
 ## 开发路线图
 
-- [ ] **M0 原型与性能验证**：Workspace 与 Tauri 脚手架、`tine-git` 基础能力、100k 提交仓库提交图压测
+- [x] **M0 原型与性能验证**：Workspace 与 Tauri 2 脚手架、`tine-git` 核心能力（Git 检测 / `open_repo` / `status v2` / `gix` 分页图遍历与增量 Lane 布局）、虚拟滚动提交图与状态界面、100k 提交仓库基准压测
 - [ ] **M1 日常可用**：暂存/提交、分支/远程/标签/Stash、Fetch/Pull/Push（含进度与取消）、Diff、文件监听、Command Log
 - [ ] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame
 - [ ] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、自动更新与多平台安装包
+
+## 快速开始
+
+```bash
+# 安装前端依赖
+pnpm install
+
+# 启动 Tauri 桌面开发模式
+pnpm tauri dev
+
+# 运行 Rust 单元与集成测试
+cargo test --workspace
+
+# 运行 100k 提交仓库图遍历与 Lane 布局基准测试
+cargo run --release -p tine-git --example bench_100k
+
+# 前端类型检查、单测与构建
+pnpm typecheck && pnpm test && pnpm build
+```
 
 ## 环境要求（开发）
 

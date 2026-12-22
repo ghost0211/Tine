@@ -1,0 +1,352 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  ArrowDownWideNarrow,
+  Copy,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  Loader2,
+  Search,
+  Tag,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatCommitTime, formatExactDate } from "@/lib/format";
+import { ipc } from "@/lib/ipc";
+import type { GraphRow, RefInfo } from "@/lib/types";
+import { useUiStore } from "@/stores/uiStore";
+import { GraphLaneCell } from "./GraphLaneCell";
+import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
+
+interface CommitGraphViewProps {
+  repoId: string;
+}
+
+function RefBadge({ item }: { item: RefInfo }) {
+  if (item.kind === "tag") {
+    return (
+      <span className="inline-flex max-w-[140px] items-center gap-1 truncate rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
+        <Tag className="h-2.5 w-2.5 shrink-0" />
+        <span className="truncate">{item.name}</span>
+      </span>
+    );
+  }
+  if (item.kind === "remoteBranch") {
+    return (
+      <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-300">
+        <span className="truncate">{item.name}</span>
+      </span>
+    );
+  }
+  if (item.isHead) {
+    return (
+      <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+        <GitBranch className="h-2.5 w-2.5 shrink-0" />
+        <span className="truncate">{item.name}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-slate-600/70 bg-slate-800/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-200">
+      <GitBranch className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+      <span className="truncate">{item.name}</span>
+    </span>
+  );
+}
+
+export function CommitGraphView({ repoId }: CommitGraphViewProps) {
+  const graphScope = useUiStore((s) => s.graphScope);
+  const graphSort = useUiStore((s) => s.graphSort);
+  const graphSearch = useUiStore((s) => s.graphSearch);
+  const selectedCommitOid = useUiStore((s) => s.selectedCommitOid);
+  const setGraphScope = useUiStore((s) => s.setGraphScope);
+  const setGraphSort = useUiStore((s) => s.setGraphSort);
+  const setGraphSearch = useUiStore((s) => s.setGraphSearch);
+  const setSelectedCommitOid = useUiStore((s) => s.setSelectedCommitOid);
+
+  const [debouncedSearch, setDebouncedSearch] = useState(graphSearch);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(graphSearch.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [graphSearch]);
+
+  const queryKey = useMemo(
+    () => ["repo", repoId, "graph", graphScope, graphSort, debouncedSearch] as const,
+    [repoId, graphScope, graphSort, debouncedSearch],
+  );
+
+  const {
+    data,
+    isLoading,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    error,
+  } = useInfiniteQuery({
+    queryKey,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      pageParam
+        ? ipc.getGraphNextPage(pageParam, 200)
+        : ipc.startGraphSession(
+            repoId,
+            {
+              scope: graphScope,
+              sort: graphSort,
+              search: debouncedSearch || null,
+            },
+            200,
+          ),
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.sessionId : undefined),
+    staleTime: 30_000,
+  });
+
+  const rows: GraphRow[] = useMemo(
+    () => data?.pages.flatMap((page) => page.rows) ?? [],
+    [data],
+  );
+
+  const maxColumns = useMemo(() => {
+    const pages = data?.pages;
+    if (!pages || pages.length === 0) return 1;
+    return pages[pages.length - 1].maxColumns;
+  }, [data]);
+
+  const firstPageMs = data?.pages[0]?.elapsedMs ?? null;
+  const graphColWidth = graphWidthForColumns(maxColumns);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 16,
+  });
+
+  const virtualItems = virtualizer.getVirtualItems();
+
+  // Trigger next page fetch smoothly as user approaches the bottom of loaded rows
+  useEffect(() => {
+    const lastItem = virtualItems[virtualItems.length - 1];
+    if (!lastItem) return;
+    if (lastItem.index >= rows.length - 40 && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [virtualItems, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const selectedRow = useMemo(
+    () => rows.find((r) => r.commit.oid === selectedCommitOid) ?? null,
+    [rows, selectedCommitOid],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+      {/* Graph toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-2">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-md border border-slate-700/80 bg-slate-900 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setGraphScope("allRefs")}
+              className={`rounded px-2.5 py-1 transition ${
+                graphScope === "allRefs"
+                  ? "bg-slate-700 font-medium text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              All Refs
+            </button>
+            <button
+              type="button"
+              onClick={() => setGraphScope("currentBranch")}
+              className={`rounded px-2.5 py-1 transition ${
+                graphScope === "currentBranch"
+                  ? "bg-slate-700 font-medium text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Current Branch
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setGraphSort(graphSort === "commitTime" ? "topo" : "commitTime")}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 transition hover:border-slate-600 hover:text-white"
+            title="Toggle commit ordering mode"
+          >
+            <ArrowDownWideNarrow className="h-3.5 w-3.5 text-emerald-400" />
+            {graphSort === "commitTime" ? "Commit Time" : "Topo Order"}
+          </button>
+
+          <span className="text-xs text-slate-500">
+            {rows.length.toLocaleString()}
+            {hasNextPage ? "+" : ""} commits
+            {firstPageMs !== null ? ` · first page ${firstPageMs}ms` : ""}
+          </span>
+        </div>
+
+        <div className="relative w-64">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <input
+            type="text"
+            value={graphSearch}
+            onChange={(e) => setGraphSearch(e.target.value)}
+            placeholder="Filter subject, author, SHA..."
+            className="w-full rounded-md border border-slate-700/80 bg-slate-900 py-1 pr-7 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500/70"
+          />
+          {graphSearch && (
+            <button
+              type="button"
+              onClick={() => setGraphSearch("")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+              aria-label="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Column headers */}
+      <div className="flex items-center border-b border-slate-800/80 bg-slate-900/60 px-2 py-1 text-[11px] font-medium tracking-wide text-slate-400 uppercase select-none">
+        <div style={{ width: graphColWidth }} className="shrink-0 pl-2">
+          Graph
+        </div>
+        <div className="min-w-0 flex-1 px-2">Description</div>
+        <div className="w-36 shrink-0 px-2">Author</div>
+        <div className="w-24 shrink-0 px-2 text-right">Date</div>
+        <div className="w-20 shrink-0 px-2 text-right font-mono">SHA</div>
+      </div>
+
+      {/* Virtualized commit list */}
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+        {isLoading ? (
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            Loading commit graph...
+          </div>
+        ) : error ? (
+          <div className="p-4 text-sm text-rose-300">
+            Failed to load commit graph: {String((error as { message?: string }).message ?? error)}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-500">
+            <GitCommitHorizontal className="h-8 w-8 text-slate-700" />
+            <p>{debouncedSearch ? "No commits match your filter." : "No commits in this repository yet."}</p>
+          </div>
+        ) : (
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              width: "100%",
+              position: "relative",
+            }}
+          >
+            {virtualItems.map((vRow) => {
+              const row = rows[vRow.index];
+              const isSelected = row.commit.oid === selectedCommitOid;
+              return (
+                <div
+                  key={row.commit.oid}
+                  onClick={() => setSelectedCommitOid(row.commit.oid)}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    height: `${ROW_HEIGHT}px`,
+                    transform: `translateY(${vRow.start}px)`,
+                  }}
+                  className={`flex cursor-pointer items-center border-b border-slate-900/70 px-2 text-xs transition-colors select-none ${
+                    isSelected
+                      ? "bg-emerald-500/15 text-white"
+                      : "hover:bg-slate-800/60 text-slate-200"
+                  }`}
+                >
+                  <GraphLaneCell row={row} width={graphColWidth} />
+
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2">
+                    {row.commit.refs.slice(0, 3).map((r) => (
+                      <RefBadge key={r.fullName} item={r} />
+                    ))}
+                    {row.commit.refs.length > 3 && (
+                      <span className="rounded bg-slate-800 px-1 py-0.5 text-[10px] text-slate-400">
+                        +{row.commit.refs.length - 3}
+                      </span>
+                    )}
+                    <span className="truncate font-normal text-slate-100">
+                      {row.commit.subject || "(no commit message)"}
+                    </span>
+                  </div>
+
+                  <div className="w-36 shrink-0 truncate px-2 text-slate-400">
+                    {row.commit.authorName}
+                  </div>
+                  <div
+                    className="w-24 shrink-0 px-2 text-right text-slate-400"
+                    title={formatExactDate(row.commit.commitTime)}
+                  >
+                    {formatCommitTime(row.commit.commitTime)}
+                  </div>
+                  <div className="w-20 shrink-0 px-2 text-right font-mono text-[11px] text-slate-500">
+                    {row.commit.shortOid}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {isFetchingNextPage && (
+          <div className="flex items-center justify-center gap-2 py-2 text-xs text-slate-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+            Loading more commits...
+          </div>
+        )}
+      </div>
+
+      {/* Selected commit inspector strip */}
+      {selectedRow && (
+        <div className="border-t border-slate-800 bg-[var(--tine-panel)] px-4 py-3 text-xs">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                {selectedRow.isMerge ? (
+                  <GitMerge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                ) : (
+                  <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                )}
+                <h3 className="truncate text-sm font-medium text-slate-100">
+                  {selectedRow.commit.subject || "(no commit message)"}
+                </h3>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-400">
+                <span>
+                  {selectedRow.commit.authorName}{" "}
+                  <span className="text-slate-500">&lt;{selectedRow.commit.authorEmail}&gt;</span>
+                </span>
+                <span>{formatExactDate(selectedRow.commit.commitTime)}</span>
+                {selectedRow.commit.parents.length > 0 && (
+                  <span className="font-mono text-[11px] text-slate-500">
+                    parents: {selectedRow.commit.parents.map((p) => p.slice(0, 7)).join(", ")}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(selectedRow.commit.oid)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
+              title="Copy full commit SHA"
+            >
+              <Copy className="h-3 w-3" />
+              {selectedRow.commit.shortOid}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
