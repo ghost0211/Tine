@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod state;
+mod watcher;
 
 use std::sync::Arc;
 
@@ -15,13 +16,21 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(app_state)
+        .manage(watcher::ActiveWatch::default())
         .invoke_handler(tauri::generate_handler![
             commands::detect_git_env,
             commands::open_repo,
             commands::close_repo,
             commands::get_repo_overview,
             commands::get_status,
+            commands::sync_remote,
+            commands::cancel_sync,
+            commands::list_stashes,
+            commands::apply_stash_action,
+            commands::get_log_stderr,
+            watcher::watch_repo,
             commands::list_remotes,
             commands::apply_ref_action,
             commands::start_graph_session,

@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
@@ -14,6 +14,10 @@ import type {
   RefAction,
   RemoteInfo,
   StatusSummary,
+  SyncAction,
+  Progress,
+  StashEntry,
+  StashAction,
 } from "./types";
 
 export function normalizeAppError(err: unknown): AppError {
@@ -135,6 +139,25 @@ export const ipc = {
     amend: boolean,
   ): Promise<CommitResult> =>
     call<CommitResult>("create_commit", { repoId, message, amend }),
+
+  watchRepo: (repoId: string | null) => call<void>("watch_repo", { repoId }),
+
+  syncRemote: (repoId: string, taskId: string, action: SyncAction, onProgress: (event: Progress) => void) => {
+    const progress = new Channel<Progress>();
+    progress.onmessage = onProgress;
+    return call<void>("sync_remote", { repoId, taskId, action, progress });
+  },
+
+  cancelSync: (repoId: string, taskId: string) => call<void>("cancel_sync", { repoId, taskId }),
+
+  listStashes: (repoId: string) => call<StashEntry[]>("list_stashes", { repoId }),
+
+  applyStashAction: (repoId: string, action: StashAction) =>
+    call<void>("apply_stash_action", { repoId, action }),
+
+  copyText: (text: string) => call<void>("plugin:clipboard-manager|write_text", { text }),
+
+  getLogStderr: (id: number) => call<string | null>("get_log_stderr", { id }),
 
   getCommandLog: (): Promise<CommandLogEntry[]> =>
     call<CommandLogEntry[]>("get_command_log"),

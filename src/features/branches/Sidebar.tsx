@@ -1,3 +1,4 @@
+import { StashGroup } from "@/features/sync/StashGroup";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRightLeft,
@@ -301,6 +302,7 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
             ))}
           </Group>
         )}
+        {!info.isBare && <StashGroup repoId={repoId} canSave={!!info.headOid} />}
         <Group
           title="Tags"
           count={tags.length}
@@ -323,6 +325,7 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
           ))}
         </Group>
       </div>
+
       {action && <RefDialog repo={repo} action={action} onClose={() => setAction(null)} />}
     </aside>
   );

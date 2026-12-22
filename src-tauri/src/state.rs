@@ -23,11 +23,25 @@ pub struct RepoContext {
     pub repo_id: String,
     pub canonical_git_dir: PathBuf,
     pub handle: GixRepoHandle,
-    /// Serializes mutating git operations per repository to prevent `.git/index.lock` contention.
-    pub write_lock: tokio::sync::Mutex<()>,
+    pub sync_task: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    /// Reject overlapping writes instead of replaying a stale action after a long pull.
+    write_lock: tokio::sync::Mutex<()>,
 }
 
 impl RepoContext {
+    pub fn try_write(
+        &self,
+    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, tine_git::error::SerializableError>
+    {
+        self.write_lock.try_lock().map_err(|_| {
+            GitError::InvalidInput {
+                message: "A Git operation is running. Wait for it to finish or cancel it first."
+                    .into(),
+            }
+            .to_serializable()
+        })
+    }
+
     pub fn repo_path(&self) -> PathBuf {
         self.handle
             .workdir()
@@ -116,6 +130,7 @@ impl AppState {
             repo_id: repo_id.clone(),
             canonical_git_dir,
             handle,
+            sync_task: Mutex::new(None),
             write_lock: tokio::sync::Mutex::new(()),
         });
 
@@ -141,8 +156,11 @@ impl AppState {
     }
 
     pub fn close_repo(&self, repo_id: &str) {
-        if let Ok(mut guard) = self.repos.write() {
-            guard.remove(repo_id);
+        if let Ok(mut guard) = self.repos.write()
+            && let Some(ctx) = guard.remove(repo_id)
+            && let Ok(mut task) = ctx.sync_task.lock()
+        {
+            task.take();
         }
         if let (Ok(mut sessions), Ok(mut order)) = (self.sessions.lock(), self.session_order.lock())
         {

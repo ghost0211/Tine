@@ -10,7 +10,8 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
 import { formatExactDate, statusBadgeMeta } from "@/lib/format";
-import { ipc } from "@/lib/ipc";
+import { useUiStore } from "@/stores/uiStore";
+import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { DiffTarget } from "@/lib/types";
 
 interface CommitDetailPaneProps {
@@ -93,7 +94,7 @@ export function CommitDetailPane({ repoId, oid, onClose }: CommitDetailPaneProps
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={() => void navigator.clipboard?.writeText(oid)}
+            onClick={() => void ipc.copyText(oid).catch((err) => useUiStore.getState().setLastError(normalizeAppError(err)))}
             className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
             title="Copy full commit SHA"
           >

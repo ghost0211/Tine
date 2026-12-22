@@ -1,0 +1,54 @@
+import { useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { ipc, normalizeAppError } from "./ipc";
+import { useUiStore } from "@/stores/uiStore";
+
+export function refreshRepo(client: QueryClient, repoId: string, full = true) {
+  const scopes = full
+    ? ["status", "diff", "overview", "remotes", "graph", "stashes"]
+    : ["status", "diff"];
+  return Promise.all(
+    scopes.map((scope) => client.invalidateQueries({ queryKey: ["repo", repoId, scope] })),
+  );
+}
+
+export function useRepoWatch(repoId: string | null) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!ipc.isDesktop()) return;
+    let active = true;
+    const warn = (error: unknown) => {
+      if (active) useUiStore.getState().setLastError(normalizeAppError(error));
+    };
+    const change = listen<{ repoId: string; scopes: string[] }>("repo://changed", ({ payload }) => {
+      if (active && repoId && payload.repoId === repoId) {
+        void refreshRepo(client, repoId, payload.scopes.includes("refs"));
+      }
+    });
+    const failure = listen<string>("repo://watch-error", ({ payload }) => {
+      if (payload === repoId) warn("Automatic file watching unavailable. Press F5 to refresh.");
+    });
+    void Promise.all([change, failure])
+      .then(async () => {
+        if (!active) return;
+        await ipc.watchRepo(repoId);
+        if (active && repoId) void refreshRepo(client, repoId);
+      })
+      .catch(warn);
+    let last = Date.now();
+    const focus = () => {
+      if (repoId && Date.now() - last > 2000) {
+        last = Date.now();
+        void refreshRepo(client, repoId);
+      }
+    };
+    window.addEventListener("focus", focus);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", focus);
+      for (const listener of [change, failure])
+        void listener.then((stop) => stop()).catch(() => {});
+    };
+  }, [client, repoId]);
+}

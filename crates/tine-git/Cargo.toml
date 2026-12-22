@@ -16,3 +16,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[dependencies.process-wrap]
+version = "11.1"
+features = ["tokio1"]

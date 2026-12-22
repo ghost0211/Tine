@@ -144,7 +144,7 @@ fn check_url(url: &str) -> Result<()> {
     Ok(())
 }
 
-async fn check_name(
+pub(super) async fn check_name(
     runner: &GitCommandRunner,
     repo: &Path,
     namespace: &str,

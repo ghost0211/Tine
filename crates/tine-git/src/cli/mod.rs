@@ -1,5 +1,7 @@
 pub mod diff;
+pub mod network;
 pub mod refs;
+pub mod stash;
 pub mod status;
 pub mod write;
 
@@ -26,7 +28,7 @@ const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Debug, Default)]
 pub struct CommandLogStore {
     next_id: AtomicU64,
-    entries: Mutex<VecDeque<CommandLogEntry>>,
+    entries: Mutex<VecDeque<(CommandLogEntry, String)>>,
 }
 
 impl CommandLogStore {
@@ -70,15 +72,23 @@ impl CommandLogStore {
             if guard.len() >= MAX_COMMAND_LOG_ENTRIES {
                 guard.pop_front();
             }
-            guard.push_back(entry);
+            guard.push_back((entry, stderr.to_owned()));
         }
     }
 
     pub fn list(&self) -> Vec<CommandLogEntry> {
         self.entries
             .lock()
-            .map(|guard| guard.iter().rev().cloned().collect())
+            .map(|guard| guard.iter().rev().map(|(entry, _)| entry.clone()).collect())
             .unwrap_or_default()
+    }
+
+    pub fn stderr(&self, id: u64) -> Option<String> {
+        let entries = self.entries.lock().ok()?;
+        entries
+            .iter()
+            .find(|(entry, _)| entry.id == id)
+            .map(|(_, text)| text.clone())
     }
 
     pub fn clear(&self) {
@@ -226,10 +236,7 @@ impl GitCommandRunner {
             }
         };
 
-        let stderr = String::from_utf8_lossy(&output.stderr)
-            .split_inclusive(char::is_whitespace)
-            .map(redact_url_credentials)
-            .collect::<String>();
+        let stderr = redact_text(&String::from_utf8_lossy(&output.stderr));
         let exit_code = output.status.code();
         let succeeded = output.status.success();
 
@@ -386,6 +393,23 @@ fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
         }
     }
     parts.join(" ")
+}
+
+fn redact_text(text: &str) -> String {
+    text.split_inclusive(char::is_whitespace)
+        .map(|part| {
+            if part.contains("://")
+                && let Some((url, _)) = part.split_once(['?', '#'])
+            {
+                return format!(
+                    "{}?…{}",
+                    redact_url_credentials(url),
+                    &part[part.trim_end().len()..]
+                );
+            }
+            redact_url_credentials(part)
+        })
+        .collect()
 }
 
 fn redact_url_credentials(arg: &str) -> String {

@@ -741,3 +741,236 @@ async fn reject_invalid_ref_names_targets_and_sensitive_urls() {
     assert!(!format!("{:?}", r.log_store().list()).contains("secret"));
     assert!(list_remotes(&r, p).await.unwrap().is_empty());
 }
+
+use tine_git::cli::network::{SyncAction, sync};
+use tine_git::cli::stash::{self, StashAction};
+use tokio::sync::oneshot;
+
+async fn synchronize(path: &Path, action: SyncAction) -> tine_git::error::Result<()> {
+    let (_tx, rx) = oneshot::channel();
+    sync(&test_runner(), path, &action, rx, |_| {}).await
+}
+
+#[tokio::test]
+async fn fetch_pull_push_with_real_local_remote_and_divergence() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let remote = TempDir::new().unwrap();
+    git(remote.path(), &["init", "--bare", "-b", "main"]);
+    git(
+        p,
+        &["remote", "add", "origin", remote.path().to_str().unwrap()],
+    );
+    let push = || SyncAction::Push {
+        remote: "origin".into(),
+        local: "main".into(),
+        branch: "main".into(),
+        set_upstream: true,
+    };
+    let pull = || SyncAction::Pull {
+        remote: "origin".into(),
+        local: "main".into(),
+        branch: "main".into(),
+    };
+    synchronize(p, push()).await.unwrap();
+    assert_eq!(
+        git(p, &["rev-parse", "@{upstream}"]),
+        git(p, &["rev-parse", "HEAD"])
+    );
+    let other = TempDir::new().unwrap();
+    git(
+        other.path(),
+        &["clone", remote.path().to_str().unwrap(), "."],
+    );
+    let advance = || {
+        git(other.path(), &["commit", "--allow-empty", "-m", "advance"]);
+        git(other.path(), &["push", "origin", "main"]);
+    };
+    advance();
+    let tip = git(other.path(), &["rev-parse", "HEAD"]);
+    synchronize(
+        p,
+        SyncAction::Fetch {
+            remote: "origin".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(git(p, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(p, &["rev-parse", "origin/main"]), tip);
+    synchronize(p, pull()).await.unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), tip);
+    advance();
+    git(p, &["commit", "--allow-empty", "-m", "local"]);
+    let local = git(p, &["rev-parse", "HEAD"]);
+    assert!(synchronize(p, pull()).await.is_err());
+    assert!(synchronize(p, push()).await.is_err());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local);
+    assert_eq!(
+        git(remote.path(), &["rev-parse", "HEAD"]),
+        git(other.path(), &["rev-parse", "HEAD"])
+    );
+    assert!(
+        synchronize(
+            p,
+            SyncAction::Fetch {
+                remote: "--all".into()
+            }
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn stash_checks_identity_before_modifying_the_stack() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let r = test_runner();
+    let save = StashAction::Save {
+        message: "draft 中文".into(),
+        include_untracked: true,
+        keep_index: false,
+    };
+    assert!(stash::apply(&r, p, &save).await.is_err());
+    fs::write(p.join("draft"), "one").unwrap();
+    stash::apply(&r, p, &save).await.unwrap();
+    assert!(!p.join("draft").exists());
+    let first = stash::list(&r, p).await.unwrap().remove(0);
+    assert!(first.subject.contains("draft 中文"));
+    fs::write(p.join("README.md"), "two").unwrap();
+    stash::apply(&r, p, &save).await.unwrap();
+    let drop = StashAction::Drop {
+        index: 0,
+        oid: first.oid.clone(),
+    };
+    assert!(stash::apply(&r, p, &drop).await.is_err());
+    let second = stash::list(&r, p).await.unwrap().remove(0);
+    stash::apply(
+        &r,
+        p,
+        &StashAction::Pop {
+            index: 0,
+            oid: second.oid,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fs::read_to_string(p.join("README.md")).unwrap(), "two");
+    stash::apply(
+        &r,
+        p,
+        &StashAction::Apply {
+            index: 0,
+            oid: first.oid,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fs::read_to_string(p.join("draft")).unwrap(), "one");
+    stash::apply(&r, p, &drop).await.unwrap();
+    assert!(stash::list(&r, p).await.unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_push_terminates_hook_and_its_child() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let remote = TempDir::new().unwrap();
+    git(remote.path(), &["init", "--bare", "-b", "main"]);
+    git(
+        p,
+        &["remote", "add", "origin", remote.path().to_str().unwrap()],
+    );
+    let hook = p.join(".git/hooks/pre-push");
+    fs::write(
+        &hook,
+        "#!/bin/sh\n(sleep 1; touch orphan) &\necho started >&2\nwait\n",
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let (tx, rx) = oneshot::channel();
+    let mut tx = Some(tx);
+    let r = test_runner();
+    let action = SyncAction::Push {
+        remote: "origin".into(),
+        local: "main".into(),
+        branch: "main".into(),
+        set_upstream: false,
+    };
+    let task = sync(&r, p, &action, rx, |progress| {
+        if progress.message.contains("started")
+            && let Some(tx) = tx.take()
+        {
+            tx.send(()).unwrap();
+        }
+    });
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, Err(tine_git::error::GitError::Cancelled)),
+        "{result:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!p.join("orphan").exists());
+    assert!(!r.log_store().list()[0].succeeded);
+}
+
+#[tokio::test]
+async fn conflicting_pop_keeps_stash_and_reports_conflict() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let r = test_runner();
+    fs::write(p.join("README.md"), "stashed\n").unwrap();
+    stash::apply(
+        &r,
+        p,
+        &StashAction::Save {
+            message: "draft".into(),
+            include_untracked: false,
+            keep_index: false,
+        },
+    )
+    .await
+    .unwrap();
+    fs::write(p.join("README.md"), "committed\n").unwrap();
+    git(p, &["commit", "-am", "overlap"]);
+    let entry = stash::list(&r, p).await.unwrap().remove(0);
+    assert!(
+        stash::apply(
+            &r,
+            p,
+            &StashAction::Pop {
+                index: entry.index,
+                oid: entry.oid.clone()
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(stash::list(&r, p).await.unwrap()[0].oid, entry.oid);
+    assert_eq!(get_status(&r, p).await.unwrap().conflicted.len(), 1);
+}
+
+#[test]
+fn log_retains_diagnostics_beyond_preview_until_cleared() {
+    let logs = CommandLogStore::new();
+    let text = "细节".repeat(500);
+    logs.record(
+        None,
+        "git fetch".into(),
+        Some(1),
+        std::time::Duration::ZERO,
+        &text,
+        false,
+    );
+    let entry = &logs.list()[0];
+    assert_eq!(entry.stderr_preview.as_ref().unwrap().chars().count(), 600);
+    assert_eq!(logs.stderr(entry.id), Some(text));
+    logs.clear();
+    assert!(logs.stderr(entry.id).is_none());
+}

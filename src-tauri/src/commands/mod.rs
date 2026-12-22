@@ -186,7 +186,7 @@ pub async fn stage_files(
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     let runner = state.runner();
     cli_stage_files(&runner, &workdir, &paths)
         .await
@@ -200,7 +200,7 @@ pub async fn stage_all(
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     let runner = state.runner();
     cli_stage_all(&runner, &workdir)
         .await
@@ -215,7 +215,7 @@ pub async fn unstage_files(
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     let has_head = ctx.handle.has_head_commit();
     let runner = state.runner();
     cli_unstage_files(&runner, &workdir, &paths, has_head)
@@ -230,7 +230,7 @@ pub async fn unstage_all(
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     let has_head = ctx.handle.has_head_commit();
     let runner = state.runner();
     cli_unstage_all(&runner, &workdir, has_head)
@@ -247,7 +247,7 @@ pub async fn discard_files(
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     let runner = state.runner();
     cli_discard_files(&runner, &workdir, &tracked_paths, &untracked_paths)
         .await
@@ -263,7 +263,7 @@ pub async fn create_commit(
 ) -> Result<CommitResult, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     let runner = state.runner();
     cli_create_commit(&runner, &workdir, &message, amend)
         .await
@@ -298,8 +298,83 @@ pub async fn apply_ref_action(
     action: RefAction,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
-    let _guard = ctx.write_lock.lock().await;
+    let _guard = ctx.try_write()?;
     refs::apply_ref_action(&state.runner(), &ctx.repo_path(), &action)
         .await
         .map_err(|e| e.to_serializable())
+}
+
+use tine_git::cli::{
+    network::{self, Progress, SyncAction},
+    stash::{self, StashAction, StashEntry},
+};
+use tine_git::error::GitError;
+
+#[tauri::command]
+pub async fn sync_remote(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    task_id: String,
+    action: SyncAction,
+    progress: tauri::ipc::Channel<Progress>,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let _guard = ctx.try_write()?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    *ctx.sync_task.lock().unwrap() = Some((task_id, tx));
+    let result = network::sync(&state.runner(), &ctx.repo_path(), &action, rx, |event| {
+        let _ = progress.send(event);
+    })
+    .await;
+    ctx.sync_task.lock().unwrap().take();
+    result.map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub fn cancel_sync(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    task_id: String,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let mut task = ctx.sync_task.lock().unwrap();
+    if let Some((_, tx)) = task.take_if(|(id, _)| *id == task_id) {
+        let _ = tx.send(());
+        Ok(())
+    } else {
+        Err(GitError::InvalidInput {
+            message: "This operation is no longer running.".into(),
+        }
+        .to_serializable())
+    }
+}
+
+#[tauri::command]
+pub async fn list_stashes(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+) -> Result<Vec<StashEntry>, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    stash::list(&state.runner(), &ctx.repo_path())
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn apply_stash_action(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    action: StashAction,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let _guard = ctx.try_write()?;
+    let path = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    stash::apply(&state.runner(), &path, &action)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub fn get_log_stderr(state: State<'_, Arc<AppState>>, id: u64) -> Option<String> {
+    state.log_store().stderr(id)
 }

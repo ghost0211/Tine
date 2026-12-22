@@ -262,3 +262,24 @@ export type RefAction =
   | { kind: "renameBranch" | "renameTag" | "renameRemote"; name: string; newName: string }
   | { kind: "createTag"; name: string; target: string; message: string }
   | { kind: "addRemote" | "setRemoteUrl"; name: string; url: string };
+
+export type SyncAction =
+  | { kind: "fetch"; remote: string }
+  | { kind: "pull"; remote: string; local: string; branch: string }
+  | { kind: "push"; remote: string; local: string; branch: string; setUpstream: boolean };
+
+export interface Progress {
+  message: string;
+  percent: number | null;
+}
+
+export interface StashEntry {
+  index: number;
+  oid: string;
+  subject: string;
+  timestamp: number;
+}
+
+export type StashAction =
+  | { kind: "save"; message: string; includeUntracked: boolean; keepIndex: boolean }
+  | { kind: "apply" | "pop" | "drop"; index: number; oid: string };

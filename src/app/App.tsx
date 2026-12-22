@@ -12,6 +12,8 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useRepoWatch } from "@/lib/repoRefresh";
+import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
 import { ChangesPanel } from "@/features/changes/ChangesPanel";
 import { CommandLogDrawer } from "@/features/command-log/CommandLogDrawer";
@@ -75,6 +77,7 @@ export function App() {
   });
 
   const currentRepo = overview ?? activeRepo;
+  useRepoWatch(activeRepoId);
 
   const handleOpenPath = useCallback(
     async (targetPath: string) => {
@@ -125,6 +128,7 @@ export function App() {
     if (!activeRepoId) return;
     void refetchOverview();
     void refetchStatus();
+    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "stashes"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "remotes"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "graph"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "diff"] });
@@ -206,6 +210,10 @@ export function App() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2 pl-2">
+          {openRepos.map((repo) => (
+            <SyncControls key={repo.repoId} active={currentRepo?.repoId === repo.repoId}
+              repo={currentRepo?.repoId === repo.repoId ? currentRepo : repo} status={status} />
+          ))}
           {currentRepo && (
             <>
               <div className="hidden items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 sm:inline-flex">
@@ -263,7 +271,7 @@ export function App() {
                 ]
                   .filter(Boolean)
                   .join("\n");
-                void navigator.clipboard?.writeText(payload);
+                void ipc.copyText(payload).catch((err) => setLastError(normalizeAppError(err)));
               }}
               className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-900/50 px-2 py-0.5 text-[11px] text-rose-100 hover:bg-rose-800/60"
             >
