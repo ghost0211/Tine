@@ -12,8 +12,18 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ConflictDialog,
+  dialogDangerButton,
+  dialogSecondaryButton,
+} from "@/features/conflict/ConflictDialog";
+import {
+  guardConflictLeave,
+  useConflictGuardStore,
+} from "@/features/conflict/conflictGuard";
 import { refreshRepo, useRepoWatch } from "@/lib/repoRefresh";
+import { formatOperationProgress } from "@/features/rebase/rebasePlan";
 import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
 import { ChangesPanel } from "@/features/changes/ChangesPanel";
@@ -47,6 +57,9 @@ export function App() {
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const pendingLeave = useConflictGuardStore((s) => s.pendingLeave);
+  const confirmLeave = useConflictGuardStore((s) => s.confirmLeave);
+  const cancelLeave = useConflictGuardStore((s) => s.cancelLeave);
 
   const isDesktop = ipc.isDesktop();
 
@@ -133,7 +146,7 @@ export function App() {
   const currentRepo = overview ?? activeRepo;
   useRepoWatch(activeRepoId);
 
-  const handleOpenPath = useCallback(
+  const openPathDirect = useCallback(
     async (targetPath: string) => {
       const trimmed = targetPath.trim();
       if (!trimmed) return;
@@ -152,6 +165,17 @@ export function App() {
     [setLastError, upsertOpenedRepo],
   );
 
+  const handleOpenPath = useCallback(
+    async (targetPath: string) => {
+      const trimmed = targetPath.trim();
+      if (!trimmed) return;
+      guardConflictLeave(activeRepoId, "Open another repository", () => {
+        void openPathDirect(trimmed);
+      });
+    },
+    [activeRepoId, openPathDirect],
+  );
+
   const handleBrowseAndOpen = useCallback(async () => {
     try {
       const selected = await ipc.pickDirectory();
@@ -163,7 +187,7 @@ export function App() {
     }
   }, [handleOpenPath, setLastError]);
 
-  const handleCloseTab = useCallback(
+  const closeTabDirect = useCallback(
     async (repoId: string) => {
       removeOpenedRepo(repoId);
       queryClient.removeQueries({ queryKey: ["repo", repoId] });
@@ -176,6 +200,20 @@ export function App() {
       }
     },
     [isDesktop, queryClient, removeOpenedRepo],
+  );
+
+  const handleCloseTab = useCallback(
+    (repoId: string) => {
+      const proceed = () => {
+        void closeTabDirect(repoId);
+      };
+      if (repoId === activeRepoId) {
+        guardConflictLeave(activeRepoId, "Close repository tab", proceed);
+      } else {
+        proceed();
+      }
+    },
+    [activeRepoId, closeTabDirect],
   );
 
   const handleRefresh = useCallback(() => {
@@ -211,6 +249,16 @@ export function App() {
     (status?.unstaged.length ?? 0) +
     (status?.untracked.length ?? 0);
   const conflictCount = status?.conflicted.length ?? 0;
+  const prevConflictCountRef = useRef(conflictCount);
+  useEffect(() => {
+    const previous = prevConflictCountRef.current;
+    prevConflictCountRef.current = conflictCount;
+    if (previous > 0 && conflictCount === 0 && rebaseState?.operation) {
+      setNotice(
+        `All conflicts resolved. Continue ${formatOperationProgress(rebaseState.operation)} from the banner.`,
+      );
+    }
+  }, [conflictCount, rebaseState?.operation]);
   const stateTag = currentRepo ? repoStateLabel(currentRepo.info.state) : null;
   const isRefreshing = overviewFetching || statusFetching;
 
@@ -229,7 +277,14 @@ export function App() {
             return (
               <div
                 key={repo.repoId}
-                onClick={() => setActiveRepoId(repo.repoId)}
+                onClick={() => {
+                  if (repo.repoId === activeRepoId) return;
+                  guardConflictLeave(
+                    activeRepoId,
+                    "Switch repository",
+                    () => setActiveRepoId(repo.repoId),
+                  );
+                }}
                 className={`group flex max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition ${
                   active
                     ? "border-slate-700 bg-slate-800/90 font-medium text-white"
@@ -242,7 +297,7 @@ export function App() {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    void handleCloseTab(repo.repoId);
+                    handleCloseTab(repo.repoId);
                   }}
                   className="ml-0.5 rounded p-0.5 text-slate-500 opacity-70 hover:bg-slate-700 hover:text-white group-hover:opacity-100"
                   aria-label={`Close ${repo.info.name}`}
@@ -371,6 +426,7 @@ export function App() {
                 <CommitGraphView repoId={currentRepo.repoId} />
               ) : (
                 <ChangesPanel
+                  key={currentRepo.repoId}
                   repoId={currentRepo.repoId}
                   status={status}
                   isLoading={statusLoading}
@@ -473,6 +529,44 @@ export function App() {
           repoId={currentRepo.repoId}
           request={rebaseState.pendingMessage}
         />
+      )}
+
+      {pendingLeave && (
+        <ConflictDialog
+          title="Unsaved conflict edits"
+          tone="warning"
+          onCancel={cancelLeave}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={cancelLeave}
+                className={dialogSecondaryButton}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmLeave}
+                className={dialogDangerButton}
+              >
+                Discard & Continue
+              </button>
+            </>
+          }
+        >
+          <p>
+            {pendingLeave.purpose} will close the conflict editor for{" "}
+            <span className="break-all font-mono text-slate-100">
+              {pendingLeave.path}
+            </span>
+            , and it has unsaved changes.
+          </p>
+          <p className="text-[11px] text-slate-400">
+            Save or copy your conflict resolution result before leaving this
+            repository.
+          </p>
+        </ConflictDialog>
       )}
 
       {notice && (

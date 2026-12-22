@@ -5,14 +5,20 @@ import type {
   CommandLogEntry,
   CommitDetail,
   CommitResult,
+  ConflictFile,
+  ConflictSide,
   DiffTarget,
   FileDiff,
   GitEnvironment,
   GraphPage,
   GraphQuery,
   OpenedRepo,
+  MergeDocument,
   PatchRequest,
   RebasePlanItem,
+  ResolveConflictResult,
+  SaveConflictRequest,
+  SaveConflictResult,
   RebaseStartResult,
   RebaseStateResponse,
   RefAction,
@@ -121,6 +127,63 @@ export const ipc = {
 
   applySelection: (repoId: string, request: PatchRequest) =>
     call<void>("apply_selection", { repoId, request }),
+
+  getConflictFile: (repoId: string, path: string): Promise<ConflictFile> =>
+    call<ConflictFile>("get_conflict_file", { repoId, path }),
+
+  getConflictMergeDocument: (
+    repoId: string,
+    path: string,
+    useWorktree = true,
+  ): Promise<MergeDocument> =>
+    call<MergeDocument>("get_conflict_merge_document", {
+      repoId,
+      path,
+      useWorktree,
+    }),
+
+  saveConflictResult: (
+    repoId: string,
+    request: SaveConflictRequest,
+  ): Promise<SaveConflictResult> =>
+    call<SaveConflictResult>("save_conflict_result", { repoId, request }),
+
+  resolveConflict: (
+    repoId: string,
+    path: string,
+    snapshotId: string,
+    confirmUnresolved = false,
+  ): Promise<ResolveConflictResult> =>
+    call<ResolveConflictResult>("resolve_conflict", {
+      repoId,
+      path,
+      snapshotId,
+      confirmUnresolved,
+    }),
+
+  resolveConflictWithSide: (
+    repoId: string,
+    path: string,
+    snapshotId: string,
+    side: ConflictSide,
+  ): Promise<ResolveConflictResult> =>
+    call<ResolveConflictResult>("resolve_conflict_with_side", {
+      repoId,
+      path,
+      snapshotId,
+      side,
+    }),
+
+  resolveConflictAsDeleted: (
+    repoId: string,
+    path: string,
+    snapshotId: string,
+  ): Promise<ResolveConflictResult> =>
+    call<ResolveConflictResult>("resolve_conflict_as_deleted", {
+      repoId,
+      path,
+      snapshotId,
+    }),
 
   stageFiles: (repoId: string, paths: string[]): Promise<void> =>
     call<void>("stage_files", { repoId, paths }),

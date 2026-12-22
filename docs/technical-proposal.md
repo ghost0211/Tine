@@ -271,6 +271,8 @@ sequenceDiagram
    - **二进制冲突**：展示双方文件大小与元信息，提供“使用 Ours / 使用 Theirs”（对应 `git checkout --ours/--theirs`）。
 4. **标记完成**：保存结果到工作区后提供“保存并标记为已解决（`git add -- <path>`）”，所有冲突清空后高亮提示继续 Merge/Rebase/Cherry-pick。
 
+**实现补充（M2 Part 3）**：`tine-git::conflict` 独立承载冲突元数据、三方读取、合并与写入。三方合并基于成熟 Rust crate `similar` 的结构化 `TextMerge`（Myers 行级 diff）计算冲突区域，而不是解析工作区冲突标记正则；对默认 `merge.conflictStyle` 下 Git 合并相近冲突块的行为做“原始 Git 冲突文件识别”，保留工作区手动修改并映射到语义冲突块。读取阶段用 `gix` 校验并读取 stage 1/2/3 blob，检测到 `text`/`eol`/`crlf`/`core.autocrlf` 等属性时通过 `git cat-file --filters` 取得与工作区一致的行尾/编码视图；写入前按原工作区未修改行的行尾保留并遵循 Git 工作区转换语义，保留 BOM、无末尾换行与可执行位。自定义 clean/smudge filter、LFS、`working-tree-encoding` 与特殊文件只提供整文件安全操作。每次保存/采纳/删除/标记解决都携带由仓库身份、路径、冲突类型、stage OID/文件模式、工作区文件摘要与 Git 操作上下文计算出的快照摘要，并在持有每仓库写锁后重新校验；前端结果编辑以 CodeMirror 6 `StateField` 与 `ChangeDesc.mapPos` 跟踪冲突块区间，并通过 `invertedEffects` 将解决状态同步进撤销/重做历史。
+
 ### 4.5 文件监听（File Watcher）与缓存失效策略
 
 文件监听不当极易导致大仓库 CPU 满载或界面反复闪烁，采用**分层监听 + 忽略过滤 + 按域失效**：

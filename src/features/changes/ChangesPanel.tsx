@@ -12,12 +12,26 @@ import {
   Plus,
   RotateCcw,
 } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
 import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+
+const ConflictEditor = lazy(() =>
+  import("@/features/conflict/ConflictEditor").then((module) => ({
+    default: module.ConflictEditor,
+  })),
+);
 
 interface ChangesPanelProps {
   repoId: string;
@@ -41,6 +55,8 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
   const setLastError = useUiStore((s) => s.setLastError);
 
   const [selected, setSelected] = useState<SelectedChange | null>(null);
+  const [openConflictPath, setOpenConflictPath] = useState<string | null>(null);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
 
@@ -84,6 +100,8 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
   // Reset form state when switching repositories
   useEffect(() => {
     setSelected(null);
+    setOpenConflictPath(null);
+    setConflictNotice(null);
     setConfirmDiscardKey(null);
     setCommitMessage("");
     setAmend(false);
@@ -211,6 +229,32 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
     return { kind: "worktreeUnstaged", path: selected.entry.path };
   }, [selected]);
 
+  if (openConflictPath) {
+    return (
+      <Suspense
+        fallback={
+          <div className="flex h-full items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            Loading conflict merge editor…
+          </div>
+        }
+      >
+        <ConflictEditor
+          key={`${repoId}:${openConflictPath}`}
+          repoId={repoId}
+          path={openConflictPath}
+          onClose={() => setOpenConflictPath(null)}
+          onResolved={({ path }) => {
+            setOpenConflictPath(null);
+            setConflictNotice(
+              `Resolved ${path}. Continue the Git operation from the banner when no conflicts remain.`,
+            );
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   const firstLineLen = commitMessage.split("\n")[0]?.length ?? 0;
 
   if (isBare) {
@@ -265,6 +309,19 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
         )}
       </div>
 
+      {conflictNotice && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-950/25 px-4 py-1.5 text-[11px] text-emerald-200">
+          <span className="min-w-0 flex-1">{conflictNotice}</span>
+          <button
+            type="button"
+            onClick={() => setConflictNotice(null)}
+            className="shrink-0 rounded px-1.5 py-0.5 text-emerald-300 hover:bg-emerald-900/50 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main split: file lists + commit box on left, DiffViewer on right */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left column */}
@@ -281,29 +338,25 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
                 </div>
                 <ul className="divide-y divide-rose-500/20">
                   {conflicted.map((item) => (
-                    <li
-                      key={item.path}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-rose-100" title={item.path}>
-                        {item.path}
-                      </span>
-                      <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200">
-                        {conflictLabel(item.kind)}
-                      </span>
+                    <li key={item.path}>
                       <button
                         type="button"
-                        disabled={busyKey !== null}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void runAction(`stage-conflict:${item.path}`, () =>
-                            ipc.stageFiles(repoId, [item.path]),
-                          );
+                        onClick={() => {
+                          setConflictNotice(null);
+                          setOpenConflictPath(item.path);
                         }}
-                        className="shrink-0 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
-                        title="Mark resolved by staging the file"
+                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-rose-500/12 focus-visible:outline-rose-400"
+                        title="Open the three-way conflict merge editor"
                       >
-                        Stage
+                        <span className="min-w-0 flex-1 truncate font-mono text-rose-100" title={item.path}>
+                          {item.path}
+                        </span>
+                        <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200">
+                          {conflictLabel(item.kind)}
+                        </span>
+                        <span className="shrink-0 rounded border border-slate-600 bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
+                          Resolve
+                        </span>
                       </button>
                     </li>
                   ))}

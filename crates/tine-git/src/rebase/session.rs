@@ -1703,6 +1703,12 @@ fn clone_git_error(err: &GitError) -> GitError {
         GitError::InvalidInput { message } => GitError::InvalidInput {
             message: message.clone(),
         },
+        GitError::StaleSnapshot { message } => GitError::StaleSnapshot {
+            message: message.clone(),
+        },
+        GitError::UnresolvedConflicts { message } => GitError::UnresolvedConflicts {
+            message: message.clone(),
+        },
         GitError::Cancelled => GitError::Cancelled,
         GitError::CommandFailed {
             code,

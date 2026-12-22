@@ -1,3 +1,4 @@
+import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { StashGroup } from "@/features/sync/StashGroup";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -182,8 +183,10 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
   );
   const target = activeView === "graph" && selected ? selected : info.headOid ? "HEAD" : null;
   function inspect(oid: string) {
-    setSelected(oid);
-    setActiveView("graph");
+    guardConflictLeave(repoId, "Open commit in history", () => {
+      setSelected(oid);
+      setActiveView("graph");
+    });
   }
 
   return (
@@ -192,7 +195,11 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
       <div className="space-y-1 border-b border-slate-800 p-2">
         <button
           type="button"
-          onClick={() => setActiveView("changes")}
+          onClick={() =>
+            guardConflictLeave(repoId, "Switch views", () =>
+              setActiveView("changes"),
+            )
+          }
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
             activeView === "changes"
               ? "bg-slate-800 text-white"
@@ -214,7 +221,11 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
 
         <button
           type="button"
-          onClick={() => setActiveView("graph")}
+          onClick={() =>
+            guardConflictLeave(repoId, "Switch views", () =>
+              setActiveView("graph"),
+            )
+          }
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
             activeView === "graph"
               ? "bg-slate-800 text-white"

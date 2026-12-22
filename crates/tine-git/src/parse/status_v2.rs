@@ -37,6 +37,14 @@ fn non_zero_oid(raw: &str) -> Option<String> {
     }
 }
 
+fn parse_mode(raw: &str) -> Option<u32> {
+    if raw.is_empty() || raw.bytes().all(|b| b == b'0') {
+        None
+    } else {
+        u32::from_str_radix(raw, 8).ok().filter(|mode| *mode != 0)
+    }
+}
+
 /// Parses output from `git status --porcelain=v2 -z -uall --branch`.
 pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
     let mut summary = StatusSummary::default();
@@ -142,6 +150,10 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
                     base_oid: non_zero_oid(parts[7]),
                     ours_oid: non_zero_oid(parts[8]),
                     theirs_oid: non_zero_oid(parts[9]),
+                    base_mode: parse_mode(parts[3]),
+                    ours_mode: parse_mode(parts[4]),
+                    theirs_mode: parse_mode(parts[5]),
+                    worktree_mode: parse_mode(parts[6]),
                 });
             }
         }
@@ -228,6 +240,72 @@ mod tests {
         assert_eq!(status.conflicted[0].base_oid.as_deref(), Some("aaaaaa"));
         assert_eq!(status.conflicted[1].kind, ConflictKind::DeletedByThem);
         assert_eq!(status.conflicted[1].theirs_oid, None);
+        assert_eq!(status.conflicted[0].base_mode, Some(0o100644));
+        assert_eq!(status.conflicted[0].ours_mode, Some(0o100644));
+        assert_eq!(status.conflicted[0].theirs_mode, Some(0o100644));
+        assert_eq!(status.conflicted[0].worktree_mode, Some(0o100644));
+        assert_eq!(status.conflicted[1].base_mode, Some(0o100644));
+        assert_eq!(status.conflicted[1].ours_mode, Some(0o100644));
+        assert_eq!(status.conflicted[1].theirs_mode, None);
+    }
+
+    #[test]
+    fn parses_all_seven_conflict_kinds_and_stage_presence() {
+        let records: &[&[u8]] = &[
+            b"u DD N... 100644 000000 000000 000000 aaaa 0000 0000 both_deleted.txt",
+            b"u AU N... 000000 100644 000000 100644 0000 bbbb 0000 added_by_us.txt",
+            b"u UD N... 100644 100644 000000 100644 aaaa bbbb 0000 deleted_by_them.txt",
+            b"u UA N... 000000 000000 100644 100644 0000 0000 cccc added_by_them.txt",
+            b"u DU N... 100644 000000 100644 100644 aaaa 0000 cccc deleted_by_us.txt",
+            b"u AA N... 000000 100644 100644 100644 0000 bbbb cccc both_added.txt",
+            b"u UU N... 100644 100644 100644 100644 aaaa bbbb cccc both_modified.txt",
+        ];
+        let mut raw = Vec::new();
+        for r in records {
+            raw.extend_from_slice(r);
+            raw.push(0);
+        }
+        let status = parse_status_v2_z(&raw);
+        let kinds: Vec<ConflictKind> = status.conflicted.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ConflictKind::BothDeleted,
+                ConflictKind::AddedByUs,
+                ConflictKind::DeletedByThem,
+                ConflictKind::AddedByThem,
+                ConflictKind::DeletedByUs,
+                ConflictKind::BothAdded,
+                ConflictKind::BothModified,
+            ]
+        );
+        assert_eq!(status.conflicted[0].base_oid.as_deref(), Some("aaaa"));
+        assert!(status.conflicted[0].ours_oid.is_none());
+        assert!(status.conflicted[0].theirs_oid.is_none());
+        assert_eq!(status.conflicted[1].ours_mode, Some(0o100644));
+        assert!(status.conflicted[1].base_mode.is_none());
+        assert_eq!(status.conflicted[2].ours_oid.as_deref(), Some("bbbb"));
+        assert!(status.conflicted[2].theirs_mode.is_none());
+        assert_eq!(status.conflicted[3].theirs_oid.as_deref(), Some("cccc"));
+        assert!(status.conflicted[3].ours_oid.is_none());
+        assert_eq!(status.conflicted[4].base_oid.as_deref(), Some("aaaa"));
+        assert!(status.conflicted[4].ours_oid.is_none());
+        assert_eq!(status.conflicted[5].base_oid, None);
+        assert_eq!(status.conflicted[5].ours_oid.as_deref(), Some("bbbb"));
+        assert_eq!(status.conflicted[6].theirs_oid.as_deref(), Some("cccc"));
+    }
+
+    #[test]
+    fn preserves_empty_file_mode_presence_vs_absent_stage() {
+        // An empty regular file still has a valid mode and OID; absent stages are all zero.
+        let raw =
+            b"u UU N... 100755 100755 100644 100644 aaaa bbbb cccc executable conflict script.sh\0";
+        let status = parse_status_v2_z(raw);
+        let c = &status.conflicted[0];
+        assert_eq!(c.base_mode, Some(0o100755));
+        assert_eq!(c.ours_mode, Some(0o100755));
+        assert_eq!(c.theirs_mode, Some(0o100644));
+        assert_eq!(c.worktree_mode, Some(0o100644));
     }
 
     #[test]

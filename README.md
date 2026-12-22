@@ -44,6 +44,9 @@
 - [x] 在统一和并排 Diff 中按行或按块暂存、取消暂存和丢弃改动
 - [x] 交互式 Rebase：拖拽/键盘编排、六种操作、内置提交信息编辑、冲突与 Edit 暂停恢复
 - [x] Rebase / Merge / Cherry-pick / Revert 仓库操作状态横幅与 Continue / Skip / Abort
+- [x] 三方冲突合并编辑器：Ours / Base / Theirs 只读对照、CodeMirror 6 结果编辑、逐块解决、撤销重做与冲突块位置跟踪
+- [x] 冲突保存与标记解决分离、过期快照保护、换行符/BOM 保留、二进制/修改删除/大文件/特殊文件降级处理
+- [x] Rebase / Merge / Cherry-pick / Revert / Stash 冲突解决并联动操作横幅与 Continue
 
 在 **Local Changes** 中打开文件，点击行号旁的复选框选择改动，按住 Shift 点击可跨块连续选择。并排视图里的删除行和新增行可以分别选中。切换视图会保留选区。使用 **Stage Selected** 暂存选中行，在暂存区使用 **Unstage Selected** 撤回。每个块的标题栏也提供整块操作。
 
@@ -54,6 +57,18 @@
 Rebase 暂停在冲突或 `edit` 时，顶部状态横幅会显示进度与暂停原因，可打开 **Local Changes** 解决并暂存冲突后继续（Continue），或跳过当前提交（Skip）与中止（Abort）。Merge、Cherry-pick、Revert 也会显示对应横幅，并只提供 Git 实际支持的操作。应用重启后会从 Git 元数据恢复进行中的 Rebase 状态。
 
 目前仅支持在工作区干净、已检出本地分支且所选范围不含合并提交时启动交互式 Rebase。取消初始计划不会改写历史。提交信息编辑超时会关闭编辑器，保留已暂存的冲突解决结果，可从横幅继续。**Skip** 和 **Abort** 均需再次确认，可能丢弃当前步骤的改动。
+
+### 三方冲突合并（M2 Part 3）
+
+在 **Local Changes** 的 **Conflicts** 列表中点击文件名打开合并编辑器。顶部显示文件路径、冲突类型、当前 Git 操作来源、已解决/剩余冲突数和上/下一个冲突按钮；Ours 与 Theirs 以只读代码面板展示来源标题与说明，可切换显示 Base（stage 1）对照。Rebase 与普通 Merge 的 stage 2 / stage 3 含义不同：Rebase 中 Ours 是正在变基到的分支及已重放提交，Theirs 是当前正在重放的原始提交；界面会结合提交短 SHA、标题和操作进度明确标注，无法识别来源时直接显示 Git stage 2/3 说明。
+
+下方 **Result** 使用 CodeMirror 6 编辑：支持行号、语法高亮（按文件类型懒加载）、搜索替换、选区、自动缩进、撤销/重做、关联滚动和调整面板尺寸。每个冲突块支持 **Accept Ours**、**Accept Theirs**、**Both（Ours → Theirs）**、**Both（Theirs → Ours）**、**Use Base**、**Mark Resolved**、**Reset Block** 和直接手动编辑；批量 **Accept All Ours / Theirs** 只替换冲突块并保留自动合并的非冲突内容，与整文件 **Use Ours / Use Theirs** 明确区分。手动编辑或已解决的块在批量覆盖前会二次确认。
+
+**Save** 只写入工作区，保留 Git index 中的冲突阶段；**Save & Mark Resolved** 才通过 Git 暂存该文件并标记解决。若仍有未解决的冲突块或冲突标记，会要求明确确认；合法的代码字符串不会阻止保存。保存部分进度后重新打开会保留工作区已有的手动修改，无法可靠映射冲突标记时以原始编辑模式提示并可从 **Reset to Merge** 重新生成冲突块。文件被外部修改、在终端被暂存/解决或原 Git 操作已中止时，旧快照会被拒绝并提示复制当前结果或重新加载，不会静默覆盖。
+
+二进制、非 UTF-8、超大文件以及自定义 filter / LFS / working-tree-encoding 等无法安全按文本写回的文件只提供整文件版本、保留工作区或删除等安全操作；符号链接与子模块提示使用外部工具或 Git CLI。修改/删除（UD/DU/AU/UA）与双方删除（DD）冲突清楚标记缺失版本，不显示无效的采纳按钮。
+
+快捷键：`F7` 下一个冲突、`Shift+F7` 上一个冲突、`Ctrl/Cmd+S` 保存、`Ctrl/Cmd+F` 搜索、`Esc` 请求关闭（有未保存修改会确认）。切换仓库、关闭标签、切换视图或退出时会保护未保存的合并结果。所有冲突清空后需手动点击操作横幅中的 **Continue**，不会自动继续。
 
 ## 快速开始
 

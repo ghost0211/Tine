@@ -5,6 +5,8 @@ export type ErrorCode =
   | "lockBusy"
   | "authFailed"
   | "conflict"
+  | "staleSnapshot"
+  | "unresolvedConflicts"
   | "cancelled"
   | "invalidInput"
   | "commandFailed"
@@ -107,6 +109,10 @@ export interface ConflictEntry {
   baseOid: string | null;
   oursOid: string | null;
   theirsOid: string | null;
+  baseMode: number | null;
+  oursMode: number | null;
+  theirsMode: number | null;
+  worktreeMode: number | null;
 }
 
 export interface StatusSummary {
@@ -383,4 +389,172 @@ export interface RebaseSessionUpdate {
 export interface RebaseStartResult {
   plan: RebasePlan;
   state: RebaseStateResponse;
+}
+
+
+export type ConflictContentKind =
+  | "text"
+  | "binary"
+  | "nonUtf8"
+  | "special"
+  | "unsupported";
+
+export type EolStyle = "lf" | "crLf" | "mixed" | "none";
+
+export interface EolSummary {
+  style: EolStyle;
+  lfCount: number;
+  crlfCount: number;
+  noNewlineCount: number;
+  endsWithNewline: boolean | null;
+}
+
+export interface ConflictStageInfo {
+  present: boolean;
+  oid: string | null;
+  mode: number | null;
+  size: number | null;
+  executable: boolean;
+}
+
+export type WorktreeEntryKind = "missing" | "file" | "symlink" | "directory" | "other";
+
+export interface WorktreeFileInfo {
+  exists: boolean;
+  kind: WorktreeEntryKind;
+  isRegularFile: boolean;
+  isSymlink: boolean;
+  isDir: boolean;
+  size: number | null;
+  executable: boolean;
+  mode: number | null;
+  sha256: string | null;
+}
+
+export interface ConflictSnapshot {
+  repoIdentity: string;
+  path: string;
+  conflictKind: ConflictKind;
+  baseOid: string | null;
+  oursOid: string | null;
+  theirsOid: string | null;
+  baseMode: number | null;
+  oursMode: number | null;
+  theirsMode: number | null;
+  worktreeExists: boolean;
+  worktreeKind: WorktreeEntryKind;
+  worktreeSha256: string | null;
+  operationContext: string;
+  snapshotId: string;
+}
+
+export interface ConflictSideLabel {
+  stage: number;
+  short: string;
+  title: string;
+  description: string;
+  present: boolean;
+}
+
+export interface ConflictSourceLabels {
+  operationKind: RepoOperationKind | null;
+  operationLabel: string;
+  interactive: boolean;
+  progressCurrent: number | null;
+  progressTotal: number | null;
+  ours: ConflictSideLabel;
+  theirs: ConflictSideLabel;
+  note: string;
+}
+
+export interface ConflictFile {
+  path: string;
+  conflictKind: ConflictKind;
+  contentKind: ConflictContentKind;
+  canTextMerge: boolean;
+  editable: boolean;
+  isBinary: boolean;
+  isLarge: boolean;
+  sizeLimit: number;
+  lineLimit: number;
+  unsupportedReason: string | null;
+  base: ConflictStageInfo;
+  ours: ConflictStageInfo;
+  theirs: ConflictStageInfo;
+  worktree: WorktreeFileInfo;
+  snapshot: ConflictSnapshot;
+  sources: ConflictSourceLabels;
+  markerSize: number;
+  worktreeEol: EolSummary;
+  bom: boolean;
+}
+
+export interface TextSide {
+  text: string;
+  lineCount: number;
+  bytes: number;
+  eol: EolSummary;
+  bom: boolean;
+}
+
+export interface LineRange {
+  /** 0-based inclusive line index */
+  start: number;
+  /** 0-based exclusive line index */
+  end: number;
+}
+
+export interface ConflictBlock {
+  id: string;
+  index: number;
+  baseRange: LineRange | null;
+  oursRange: LineRange;
+  theirsRange: LineRange;
+  baseText: string | null;
+  oursText: string;
+  theirsText: string;
+  resultRange: LineRange | null;
+  assumedResolved: boolean;
+}
+
+export type DocumentMapping = "worktree" | "generated" | "manual";
+
+export interface MergeDocument {
+  file: ConflictFile;
+  base: TextSide | null;
+  ours: TextSide;
+  theirs: TextSide;
+  resultText: string;
+  resultLineCount: number;
+  worktreeText: string;
+  mapping: DocumentMapping;
+  blocks: ConflictBlock[];
+  eol: EolSummary;
+  bom: boolean;
+  notices: string[];
+}
+
+export type ConflictSide = "ours" | "theirs";
+
+export interface SaveConflictRequest {
+  path: string;
+  snapshotId: string;
+  content: string;
+  markResolved: boolean;
+  confirmUnresolved: boolean;
+}
+
+export interface SaveConflictResult {
+  saved: boolean;
+  resolved: boolean;
+  snapshot: ConflictSnapshot;
+  stageError: AppError | null;
+  notice: string | null;
+}
+
+export interface ResolveConflictResult {
+  resolved: boolean;
+  snapshot: ConflictSnapshot;
+  stageError: AppError | null;
+  notice: string | null;
 }

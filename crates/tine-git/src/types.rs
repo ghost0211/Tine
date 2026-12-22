@@ -115,6 +115,14 @@ pub struct ConflictEntry {
     pub base_oid: Option<String>,
     pub ours_oid: Option<String>,
     pub theirs_oid: Option<String>,
+    /// Git file mode for stage 1 (base), when present.
+    pub base_mode: Option<u32>,
+    /// Git file mode for stage 2 (ours), when present.
+    pub ours_mode: Option<u32>,
+    /// Git file mode for stage 3 (theirs), when present.
+    pub theirs_mode: Option<u32>,
+    /// Git file mode reported for the working tree side, when present.
+    pub worktree_mode: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

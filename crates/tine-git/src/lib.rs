@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod conflict;
 pub mod error;
 pub mod graph;
 pub mod parse;

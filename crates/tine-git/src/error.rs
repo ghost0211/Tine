@@ -10,6 +10,8 @@ pub enum ErrorCode {
     LockBusy,
     AuthFailed,
     Conflict,
+    StaleSnapshot,
+    UnresolvedConflicts,
     Cancelled,
     InvalidInput,
     CommandFailed,
@@ -41,6 +43,12 @@ pub enum GitError {
 
     #[error("invalid input: {message}")]
     InvalidInput { message: String },
+
+    #[error("stale conflict snapshot: {message}")]
+    StaleSnapshot { message: String },
+
+    #[error("unresolved conflicts: {message}")]
+    UnresolvedConflicts { message: String },
 
     #[error("operation cancelled")]
     Cancelled,
@@ -96,6 +104,22 @@ impl GitError {
             },
             Self::InvalidInput { message } => SerializableError {
                 code: ErrorCode::InvalidInput,
+                message: message.clone(),
+                command: None,
+                exit_code: None,
+                stderr: None,
+                retryable: false,
+            },
+            Self::StaleSnapshot { message } => SerializableError {
+                code: ErrorCode::StaleSnapshot,
+                message: message.clone(),
+                command: None,
+                exit_code: None,
+                stderr: None,
+                retryable: true,
+            },
+            Self::UnresolvedConflicts { message } => SerializableError {
+                code: ErrorCode::UnresolvedConflicts,
                 message: message.clone(),
                 command: None,
                 exit_code: None,
