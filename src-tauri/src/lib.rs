@@ -36,6 +36,7 @@ pub fn run() {
             commands::start_graph_session,
             commands::get_graph_next_page,
             commands::get_file_diff,
+            commands::apply_selection,
             commands::get_commit_detail,
             commands::get_last_commit_message,
             commands::stage_files,

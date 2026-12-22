@@ -75,7 +75,9 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
     const curKey = selectionKey(selected);
     const stillPresent = allItems.find((item) => selectionKey(item) === curKey);
     if (!stillPresent) {
-      setSelected(allItems[0]);
+      // Partially staged new files move from Untracked to Unstaged.
+      const samePath = (item: SelectedChange) => item.entry.path === selected?.entry.path;
+      setSelected(unstagedCombined.find(samePath) ?? allItems.find(samePath) ?? allItems[0]);
     }
   }, [staged, unstagedCombined, selected]);
 

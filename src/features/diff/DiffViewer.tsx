@@ -1,18 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import {
-  AlertTriangle,
-  Columns2,
-  FileCode2,
-  FileWarning,
-  Loader2,
-  Rows3,
-} from "lucide-react";
+import { AlertTriangle, Columns2, FileCode2, FileWarning, Loader2, Rows3 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { statusBadgeMeta } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import type { DiffLine, DiffTarget } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+import { usePatchControls } from "./usePatchControls";
 import { buildSplitRows, buildUnifiedRows } from "./diffRows";
 
 interface DiffViewerProps {
@@ -73,12 +67,18 @@ export function DiffViewer({
   const [forceLargeForKey, setForceLargeForKey] = useState<string | null>(null);
   const forceLarge = forceLargeForKey === keyStr;
 
-  const { data: diff, isLoading, error } = useQuery({
+  const {
+    data: diff,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: ["repo", repoId, "diff", keyStr, forceLarge],
     queryFn: () => ipc.getFileDiff(repoId, target!, forceLarge),
     enabled: Boolean(target) && ipc.isDesktop(),
     staleTime: 10_000,
   });
+
+  const patch = usePatchControls(repoId, target, error ? undefined : diff);
 
   const unifiedRows = useMemo(
     () => (diff && diffViewMode === "unified" ? buildUnifiedRows(diff.hunks) : []),
@@ -175,6 +175,18 @@ export function DiffViewer({
         </div>
       </div>
 
+      {patch.toolbar}
+      {patch.dialog}
+      {target.kind !== "commitFile" &&
+        diff &&
+        !diff.patchId &&
+        !diff.isTruncated &&
+        diff.hunks.length > 0 && (
+          <p className="px-3 py-1 text-[11px] text-slate-400">
+            Line actions are unavailable for this file. Use the file list instead.
+          </p>
+        )}
+
       {/* Diff body */}
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto font-mono text-[12px]">
         {isLoading ? (
@@ -243,7 +255,8 @@ export function DiffViewer({
                     }}
                     className="flex items-center border-y border-slate-800/90 bg-sky-950/35 px-3 text-[11px] text-sky-300/90 select-none"
                   >
-                    <span className="truncate">{item.header}</span>
+                    <span className="mr-auto truncate">{item.header}</span>
+                    {patch.hunk(item.hunkIndex)}
                   </div>
                 );
               }
@@ -262,8 +275,9 @@ export function DiffViewer({
                       height: `${vRow.size}px`,
                       transform: `translateY(${vRow.start}px)`,
                     }}
-                    className={`flex items-center leading-[21px] ${lineBgClass(line.kind)}`}
+                    className={`flex items-center leading-[21px] ${lineBgClass(line.kind)} ${patch.selected(item.hunkIndex, item.lineIndex) ? "ring-1 ring-inset ring-sky-400/60 bg-sky-500/20" : ""}`}
                   >
+                    {patch.gutter(item.hunkIndex, item.lineIndex, line)}
                     <span className="w-11 shrink-0 pr-2 text-right text-[11px] text-slate-600 select-none">
                       {line.oldLineNo ?? ""}
                     </span>
@@ -297,8 +311,9 @@ export function DiffViewer({
                   <div
                     className={`flex min-w-0 items-center border-r border-slate-800 ${
                       left ? lineBgClass(left.kind) : "bg-slate-950/60"
-                    }`}
+                    } ${patch.selected(item.hunkIndex, item.leftIndex) ? "ring-1 ring-inset ring-sky-400/60 bg-sky-500/20" : ""}`}
                   >
+                    {patch.gutter(item.hunkIndex, item.leftIndex, left)}
                     <span className="w-10 shrink-0 border-r border-slate-800/60 pr-2 text-right text-[11px] text-slate-600 select-none">
                       {left?.oldLineNo ?? ""}
                     </span>
@@ -315,14 +330,17 @@ export function DiffViewer({
                   <div
                     className={`flex min-w-0 items-center ${
                       right ? lineBgClass(right.kind) : "bg-slate-950/60"
-                    }`}
+                    } ${patch.selected(item.hunkIndex, item.rightIndex) ? "ring-1 ring-inset ring-sky-400/60 bg-sky-500/20" : ""}`}
                   >
+                    {patch.gutter(item.hunkIndex, item.rightIndex, right)}
                     <span className="w-10 shrink-0 border-r border-slate-800/60 pr-2 text-right text-[11px] text-slate-600 select-none">
                       {right?.newLineNo ?? ""}
                     </span>
                     <span className="w-4 shrink-0 text-center text-[11px] select-none">
                       {right ? (
-                        <span className={lineSign(right.kind).cls}>{lineSign(right.kind).char}</span>
+                        <span className={lineSign(right.kind).cls}>
+                          {lineSign(right.kind).char}
+                        </span>
                       ) : null}
                     </span>
                     <span className="min-w-0 flex-1 truncate pr-2 whitespace-pre">

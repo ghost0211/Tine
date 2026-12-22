@@ -298,6 +298,8 @@ async fn diff_stage_unstage_discard_commit_and_amend_workflow() {
     .await
     .expect("untracked bin diff");
     assert!(untracked_bin.is_binary);
+    assert_eq!(untracked_bin.total_bytes, 5);
+    assert!(untracked_bin.patch_id.is_none());
 
     // 2. Stage README.md and inspect staged diff
     stage_files(&runner, p, &["README.md".to_string()])
@@ -973,4 +975,224 @@ fn log_retains_diagnostics_beyond_preview_until_cleared() {
     assert_eq!(logs.stderr(entry.id), Some(text));
     logs.clear();
     assert!(logs.stderr(entry.id).is_none());
+}
+
+use tine_git::patch::{PatchAction, PatchRequest, Selection, apply_selection};
+
+fn patch_repo(name: &str, contents: &str) -> TempDir {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    // Explicitly test raw bytes independently of the developer’s checkout setting.
+    fs::write(p.join(".git/info/attributes"), "* -text\n").unwrap();
+    fs::write(p.join(name), contents).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "patch fixture"]);
+    dir
+}
+
+async fn request(
+    p: &Path,
+    target: DiffTarget,
+    action: PatchAction,
+    selection: Selection,
+) -> PatchRequest {
+    let diff = get_file_diff(&test_runner(), p, Some(p), &target, false)
+        .await
+        .unwrap();
+    PatchRequest {
+        target,
+        action,
+        selection,
+        patch_id: diff.patch_id.expect("editable file"),
+    }
+}
+
+async fn patch(p: &Path, target: DiffTarget, action: PatchAction, selection: Selection) {
+    let req = request(p, target, action, selection).await;
+    apply_selection(&test_runner(), p, &req).await.unwrap();
+}
+
+fn lines(indices: &[usize]) -> Selection {
+    Selection::Lines {
+        lines: indices.iter().map(|i| (0, *i)).collect(),
+    }
+}
+
+#[tokio::test]
+async fn patch_roundtrip_mixed_eol_and_no_final_newline() {
+    use PatchAction::*;
+    let file = "中文 [1] name.txt";
+    let original = "first\r\na\nb\r\nend";
+    let edited = "first\r\nc\nd\r\nlast";
+    let dir = patch_repo(file, original);
+    let p = dir.path();
+    let index = || git(p, &["show", &format!(":{file}")]);
+    let disk = || fs::read_to_string(p.join(file)).unwrap();
+    let work = || DiffTarget::WorktreeUnstaged { path: file.into() };
+    let staged = || DiffTarget::WorktreeStaged { path: file.into() };
+    fs::write(p.join(file), edited).unwrap();
+    patch(p, work(), Stage, lines(&[2, 5])).await;
+    assert_eq!(index(), "first\r\na\nend\nc\n");
+    assert_eq!(disk(), edited);
+    patch(p, staged(), Unstage, Selection::Hunk { hunk: 0 }).await;
+    assert_eq!(index(), original);
+    patch(p, work(), Stage, Selection::Hunk { hunk: 0 }).await;
+    assert_eq!(index(), edited);
+    patch(p, staged(), Unstage, lines(&[1, 5])).await;
+    assert_eq!(index(), "first\r\na\nd\r\nlast");
+    assert_eq!(disk(), edited);
+    patch(p, work(), Discard, Selection::Hunk { hunk: 0 }).await;
+    assert_eq!(disk(), index());
+}
+
+#[tokio::test]
+async fn partial_add_delete_and_discard_preserve_remaining_lines() {
+    use PatchAction::*;
+    let file = "fresh.txt";
+    let dir = init_sample_repo();
+    let p = dir.path();
+    // Explicitly test raw bytes independently of the developer’s checkout setting.
+    fs::write(p.join(".git/info/attributes"), "* -text\n").unwrap();
+    let untracked = || DiffTarget::Untracked { path: file.into() };
+    let staged = || DiffTarget::WorktreeStaged { path: file.into() };
+    let work = || DiffTarget::WorktreeUnstaged { path: file.into() };
+    let index = || git(p, &["show", ":fresh.txt"]);
+    let disk = || fs::read_to_string(p.join(file)).unwrap();
+    let whole = || Selection::Hunk { hunk: 0 };
+    fs::write(p.join(file), "a\r\nb\nc\nd").unwrap();
+    patch(p, untracked(), Discard, lines(&[1])).await;
+    assert_eq!(disk(), "a\r\nc\nd");
+    patch(p, untracked(), Stage, lines(&[0, 2])).await;
+    assert_eq!(index(), "a\r\nd");
+    patch(p, staged(), Unstage, lines(&[0])).await;
+    assert_eq!(index(), "d");
+    patch(p, staged(), Unstage, whole()).await;
+    assert!(git(p, &["ls-files", "--", file]).is_empty());
+    assert_eq!(disk(), "a\r\nc\nd");
+    patch(p, untracked(), Stage, whole()).await;
+    git(p, &["commit", "-m", "new file"]);
+    fs::remove_file(p.join(file)).unwrap();
+    patch(p, work(), Stage, lines(&[1])).await;
+    assert_eq!(index(), "a\r\nd");
+    assert!(!p.join(file).exists());
+    patch(p, work(), Stage, whole()).await;
+    assert!(git(p, &["ls-files", "--", file]).is_empty());
+    patch(p, staged(), Unstage, lines(&[1])).await;
+    assert_eq!(index(), "c\n");
+    patch(p, work(), Discard, whole()).await;
+    assert_eq!(disk(), "c\n");
+}
+
+#[tokio::test]
+async fn partial_changes_across_distant_hunks_and_stale_selection() {
+    use PatchAction::*;
+    let file = "many";
+    let middle = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+    let dir = patch_repo(file, middle);
+    let p = dir.path();
+    let work = || DiffTarget::WorktreeUnstaged { path: file.into() };
+    let staged = || DiffTarget::WorktreeStaged { path: file.into() };
+    let both = || Selection::Lines {
+        lines: vec![(0, 1), (1, 3)],
+    };
+    let edited = format!("before\nsecond\n{middle}after\nlast\n");
+    fs::write(p.join(file), &edited).unwrap();
+    let stale = request(p, work(), Discard, both()).await;
+    patch(p, work(), Stage, both()).await;
+    assert_eq!(
+        git(p, &["show", ":many"]),
+        format!("second\n{middle}after\n")
+    );
+    patch(p, staged(), Unstage, Selection::Hunk { hunk: 1 }).await;
+    assert_eq!(git(p, &["show", ":many"]), format!("second\n{middle}"));
+    fs::write(p.join(file), "external\n").unwrap();
+    assert!(apply_selection(&test_runner(), p, &stale).await.is_err());
+    assert_eq!(fs::read_to_string(p.join(file)).unwrap(), "external\n");
+    fs::write(p.join(file), &edited).unwrap();
+    patch(p, work(), Discard, Selection::Hunk { hunk: 0 }).await;
+    assert_eq!(
+        fs::read_to_string(p.join(file)).unwrap(),
+        format!("second\n{middle}after\nlast\n")
+    );
+}
+
+#[tokio::test]
+async fn selection_uses_git_clean_conversion_and_rejects_wrong_action() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    git(p, &["config", "core.autocrlf", "true"]);
+    fs::write(p.join(".git/info/attributes"), "fresh text eol=crlf\n").unwrap();
+    fs::write(p.join("fresh"), "a\r\nb\r\nc\r\n").unwrap();
+    let mut req = request(
+        p,
+        DiffTarget::Untracked {
+            path: "fresh".into(),
+        },
+        PatchAction::Unstage,
+        lines(&[1]),
+    )
+    .await;
+    assert!(apply_selection(&test_runner(), p, &req).await.is_err());
+    req.action = PatchAction::Stage;
+    apply_selection(&test_runner(), p, &req).await.unwrap();
+    assert_eq!(git(p, &["show", ":fresh"]), "b\n");
+    req.action = PatchAction::Discard;
+    assert!(apply_selection(&test_runner(), p, &req).await.is_err());
+    assert_eq!(fs::read(p.join("fresh")).unwrap(), b"a\r\nb\r\nc\r\n");
+}
+
+#[tokio::test]
+async fn read_only_diffs_do_not_offer_selection() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let runner = test_runner();
+    let target = DiffTarget::Untracked {
+        path: "sample".into(),
+    };
+    fs::write(p.join("sample"), b"bad\xff\n").unwrap();
+    let diff = get_file_diff(&runner, p, Some(p), &target, false)
+        .await
+        .unwrap();
+    assert!(diff.patch_id.is_none());
+    fs::write(p.join("sample"), "line\n".repeat(20_001)).unwrap();
+    let diff = get_file_diff(&runner, p, Some(p), &target, false)
+        .await
+        .unwrap();
+    assert!(diff.is_truncated && diff.patch_id.is_none());
+    let full = get_file_diff(&runner, p, Some(p), &target, true)
+        .await
+        .unwrap();
+    assert!(!full.is_truncated && full.patch_id.is_some());
+
+    let history = DiffTarget::CommitFile {
+        oid: git(p, &["rev-list", "--max-parents=0", "HEAD"])
+            .trim()
+            .into(),
+        path: "README.md".into(),
+    };
+    let diff = get_file_diff(&runner, p, Some(p), &history, false)
+        .await
+        .unwrap();
+    assert!(!diff.hunks.is_empty() && diff.patch_id.is_none());
+}
+
+#[tokio::test]
+async fn discard_all_checks_the_untracked_snapshot_before_deleting() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let target = || DiffTarget::Untracked { path: "-".into() };
+    fs::write(p.join("-"), "first\n").unwrap();
+    let stale = request(p, target(), PatchAction::Discard, lines(&[0])).await;
+    fs::write(p.join("-"), "other\n").unwrap();
+    assert!(apply_selection(&test_runner(), p, &stale).await.is_err());
+    assert_eq!(fs::read(p.join("-")).unwrap(), b"other\n");
+    patch(
+        p,
+        target(),
+        PatchAction::Discard,
+        Selection::Hunk { hunk: 0 },
+    )
+    .await;
+    assert!(!p.join("-").exists());
+    assert!(p.join("README.md").exists());
 }

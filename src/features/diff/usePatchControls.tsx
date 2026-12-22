@@ -1,0 +1,164 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ActionDialog } from "@/features/sync/ActionDialog";
+import { ipc, normalizeAppError } from "@/lib/ipc";
+import { refreshRepo } from "@/lib/repoRefresh";
+import type { DiffLine, DiffTarget, FileDiff, PatchAction, PatchSelection } from "@/lib/types";
+import { useUiStore } from "@/stores/uiStore";
+import { emptySelection, selectable, toggleLine, type LineSelection } from "./selection";
+
+type State = {
+  version: string;
+  selection: LineSelection;
+  discard: PatchSelection | null;
+};
+
+export function usePatchControls(repoId: string, target: DiffTarget | null, diff?: FileDiff) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const patchId = diff?.patchId;
+  const enabled = !!patchId && !!target && target.kind !== "commitFile";
+  const staged = target?.kind === "worktreeStaged";
+  const version = JSON.stringify([repoId, target?.kind, target?.path, patchId]);
+  const initial: State = { version, selection: emptySelection, discard: null };
+  const [state, setState] = useState(initial);
+  // Never carry selection or destructive confirmation to a new snapshot.
+  if (state.version !== version) setState(initial);
+  const { selection, discard } = state;
+  const count = selection.lines.size;
+  const lines = useMemo(() => [...selection.lines.values()], [selection.lines]);
+
+  async function apply(action: PatchAction, scope: PatchSelection) {
+    if (!target || !patchId || !enabled || busy) return;
+    setBusy(true);
+    const ui = useUiStore.getState();
+    ui.setLastError(null);
+    try {
+      await ipc.applySelection(repoId, { target, patchId, action, selection: scope });
+    } catch (err) {
+      if (useUiStore.getState().activeRepoId === repoId) ui.setLastError(normalizeAppError(err));
+    } finally {
+      setState((prev) => (prev.version === version ? initial : prev));
+      await refreshRepo(client, repoId, false);
+      void client.invalidateQueries({ queryKey: ["commandLog"] });
+      setBusy(false);
+    }
+  }
+
+  function actions(scope: PatchSelection) {
+    const label = scope.kind === "hunk" ? "Hunk" : "Selected";
+    const Icon = staged ? Minus : Plus;
+    return (
+      <div className="flex shrink-0 items-center gap-1 font-sans text-[11px]">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void apply(staged ? "unstage" : "stage", scope)}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-emerald-300 hover:bg-emerald-500/15 disabled:opacity-40"
+        >
+          <Icon size={12} />
+          {staged ? "Unstage" : "Stage"} {label}
+        </button>
+        {!staged && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setState({ ...state, discard: scope })}
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/15 disabled:opacity-40"
+          >
+            <RotateCcw size={11} />
+            Discard {label}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  function selected(h: number, i: number | null) {
+    return enabled && i !== null && selection.lines.has(h + ":" + i);
+  }
+  function gutter(h: number, i: number | null, line: DiffLine | null) {
+    if (!enabled || !diff) return null;
+    if (!selectable(line) || i === null || !line) return <span className="w-6 shrink-0" />;
+    const checked = selected(h, i);
+    const description =
+      line.kind === "addition" ? "added line " + line.newLineNo : "deleted line " + line.oldLineNo;
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={checked}
+        aria-label={"Select " + description}
+        title="Select change · Shift-click to select a range"
+        onClick={(event) =>
+          setState({
+            ...state,
+            selection: toggleLine(diff.hunks, selection, [h, i], event.shiftKey),
+          })
+        }
+        className="flex h-full w-6 shrink-0 items-center justify-center hover:bg-sky-500/20 focus-visible:outline-sky-400"
+      >
+        <span
+          className={`grid h-3 w-3 place-items-center rounded-[3px] border ${checked ? "border-sky-300 bg-sky-400 text-slate-950" : "border-slate-500/70"}`}
+        >
+          {checked && <Check size={10} strokeWidth={3} />}
+        </span>
+      </button>
+    );
+  }
+
+  const toolbar = !enabled ? null : count === 0 ? (
+    <div className="flex h-[30px] shrink-0 items-center border-b border-slate-800 px-2 text-[11px] text-slate-400">
+      Select changed lines using the checkboxes. Shift-click to select a range.
+    </div>
+  ) : (
+    <div className="flex h-[30px] shrink-0 items-center gap-1 border-b border-sky-800/60 bg-sky-950/40 px-2 text-[11px]">
+      <span className="mr-auto truncate text-sky-200">
+        {count} {count === 1 ? "line" : "lines"} selected
+      </span>
+      {actions({ kind: "lines", lines })}
+      <button
+        aria-label="Clear selection"
+        onClick={() => setState(initial)}
+        className="rounded p-1 text-slate-400 hover:bg-slate-700"
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+
+  const deletesFile =
+    target?.kind === "untracked" &&
+    diff &&
+    (discard?.kind === "hunk" ? diff.hunks.length === 1 : discard?.lines.length === diff.additions);
+  const dialog =
+    enabled && discard && target ? (
+      <ActionDialog
+        title={deletesFile ? "Delete untracked file?" : "Discard changes?"}
+        danger
+        pending={busy}
+        submit={deletesFile ? "Delete file" : "Discard changes"}
+        onClose={() => setState({ ...state, discard: null })}
+        onSubmit={() => void apply("discard", discard)}
+      >
+        <p className="break-all rounded bg-slate-800 p-3 font-mono">{target.path}</p>
+        <p className="leading-5 text-slate-300">
+          {deletesFile
+            ? "Discarding all lines will delete this untracked file."
+            : discard.kind === "hunk"
+              ? `Discard hunk ${discard.hunk + 1} from the working tree?`
+              : `Discard ${discard.lines.length} selected ${discard.lines.length === 1 ? "line" : "lines"} from the working tree?`}{" "}
+          This cannot be undone.
+        </p>
+      </ActionDialog>
+    ) : null;
+
+  return {
+    gutter,
+    selected,
+    toolbar,
+    dialog,
+    hunk: (hunk: number) => (enabled ? actions({ kind: "hunk", hunk }) : null),
+  };
+}

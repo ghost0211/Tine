@@ -199,7 +199,20 @@ export interface DiffHunk {
   lines: DiffLine[];
 }
 
+export type PatchAction = "stage" | "unstage" | "discard";
+export type LineIndex = [hunk: number, line: number];
+export type PatchSelection =
+  | { kind: "hunk"; hunk: number }
+  | { kind: "lines"; lines: LineIndex[] };
+export interface PatchRequest {
+  target: DiffTarget;
+  patchId: string;
+  action: PatchAction;
+  selection: PatchSelection;
+}
+
 export interface FileDiff {
+  patchId: string | null;
   oldPath: string | null;
   newPath: string | null;
   status: FileChangeKind;

@@ -378,3 +378,17 @@ pub async fn apply_stash_action(
 pub fn get_log_stderr(state: State<'_, Arc<AppState>>, id: u64) -> Option<String> {
     state.log_store().stderr(id)
 }
+
+#[tauri::command]
+pub async fn apply_selection(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    request: tine_git::patch::PatchRequest,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let _guard = ctx.try_write()?;
+    let path = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    tine_git::patch::apply_selection(&state.runner(), &path, &request)
+        .await
+        .map_err(|e| e.to_serializable())
+}

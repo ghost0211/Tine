@@ -11,6 +11,7 @@ import type {
   GraphPage,
   GraphQuery,
   OpenedRepo,
+  PatchRequest,
   RefAction,
   RemoteInfo,
   StatusSummary,
@@ -113,6 +114,9 @@ export const ipc = {
 
   getLastCommitMessage: (repoId: string): Promise<string | null> =>
     call<string | null>("get_last_commit_message", { repoId }),
+
+  applySelection: (repoId: string, request: PatchRequest) =>
+    call<void>("apply_selection", { repoId, request }),
 
   stageFiles: (repoId: string, paths: string[]): Promise<void> =>
     call<void>("stage_files", { repoId, paths }),

@@ -10,6 +10,8 @@ export type SplitDiffRow =
       kind: "pair";
       key: string;
       hunkIndex: number;
+      leftIndex: number | null;
+      rightIndex: number | null;
       left: DiffLine | null;
       right: DiffLine | null;
     };
@@ -60,6 +62,8 @@ export function buildSplitRows(hunks: DiffHunk[]): SplitDiffRow[] {
           kind: "pair",
           key: `sp-${hIdx}-${pairSeq++}`,
           hunkIndex: hIdx,
+          leftIndex: i,
+          rightIndex: i,
           left: cur,
           right: cur,
         });
@@ -67,26 +71,23 @@ export function buildSplitRows(hunks: DiffHunk[]): SplitDiffRow[] {
         continue;
       }
 
-      const dels: DiffLine[] = [];
-      const adds: DiffLine[] = [];
+      const delStart = i;
+      while (i < lines.length && lines[i].kind === "deletion") i++;
+      const addStart = i;
+      while (i < lines.length && lines[i].kind === "addition") i++;
 
-      while (i < lines.length && lines[i].kind === "deletion") {
-        dels.push(lines[i]);
-        i += 1;
-      }
-      while (i < lines.length && lines[i].kind === "addition") {
-        adds.push(lines[i]);
-        i += 1;
-      }
-
-      const maxLen = Math.max(dels.length, adds.length);
+      const maxLen = Math.max(addStart - delStart, i - addStart);
       for (let k = 0; k < maxLen; k++) {
+        const leftIndex = delStart + k < addStart ? delStart + k : null;
+        const rightIndex = addStart + k < i ? addStart + k : null;
         rows.push({
           kind: "pair",
           key: `sp-${hIdx}-${pairSeq++}`,
           hunkIndex: hIdx,
-          left: dels[k] ?? null,
-          right: adds[k] ?? null,
+          leftIndex,
+          rightIndex,
+          left: leftIndex === null ? null : lines[leftIndex],
+          right: rightIndex === null ? null : lines[rightIndex],
         });
       }
     }

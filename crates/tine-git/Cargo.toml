@@ -10,6 +10,7 @@ description = "Hybrid Git engine (gix + git CLI) and incremental commit graph la
 [dependencies]
 gix.workspace = true
 serde.workspace = true
+sha2 = "0.11"
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

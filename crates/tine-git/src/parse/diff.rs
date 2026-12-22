@@ -76,6 +76,7 @@ pub fn parse_unified_diff(
     let total_bytes = raw.len();
     if !force_large && total_bytes > MAX_DIFF_BYTES {
         return FileDiff {
+            patch_id: None,
             old_path: Some(fallback_path.to_string()),
             new_path: Some(fallback_path.to_string()),
             status: fallback_status,
@@ -273,6 +274,7 @@ pub fn parse_unified_diff(
     }
 
     FileDiff {
+        patch_id: None,
         old_path,
         new_path,
         status,
@@ -294,6 +296,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
 
     if is_binary {
         return FileDiff {
+            patch_id: None,
             old_path: None,
             new_path: Some(path.to_string()),
             status: FileChangeKind::Untracked,
@@ -313,6 +316,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
 
     if !force_large && total_bytes > MAX_DIFF_BYTES {
         return FileDiff {
+            patch_id: None,
             old_path: None,
             new_path: Some(path.to_string()),
             status: FileChangeKind::Untracked,
@@ -376,6 +380,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
     };
 
     FileDiff {
+        patch_id: None,
         old_path: None,
         new_path: Some(path.to_string()),
         status: FileChangeKind::Untracked,

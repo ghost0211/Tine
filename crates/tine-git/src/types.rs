@@ -257,6 +257,8 @@ pub struct DiffHunk {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {
+    /// Only present for a complete, editable single-file diff.
+    pub patch_id: Option<String>,
     pub old_path: Option<String>,
     pub new_path: Option<String>,
     pub status: FileChangeKind,

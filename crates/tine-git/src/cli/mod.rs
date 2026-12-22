@@ -238,7 +238,9 @@ impl GitCommandRunner {
 
         let stderr = redact_text(&String::from_utf8_lossy(&output.stderr));
         let exit_code = output.status.code();
-        let succeeded = output.status.success();
+        // --no-index implies --exit-code. One means the two files differ.
+        let succeeded = output.status.success()
+            || (exit_code == Some(1) && args.starts_with(&["diff", "--no-index"]));
 
         self.log_store.record(
             Some(repo_path),
