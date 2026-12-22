@@ -302,8 +302,9 @@ export function App() {
       </header>
 
       {/* Repository operation status banner */}
-      {currentRepo && rebaseState?.operation && (
+      {currentRepo && rebaseState?.operation && !rebaseState.busy && (
         <RepoOperationBanner
+          key={JSON.stringify([currentRepo.repoId, rebaseState.operation.kind, rebaseState.operation.stoppedOid, rebaseState.operation.progressCurrent])}
           repoId={currentRepo.repoId}
           operation={rebaseState.operation}
           conflictCount={conflictCount}

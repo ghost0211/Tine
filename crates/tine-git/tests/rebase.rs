@@ -387,7 +387,11 @@ async fn conflict_pause_supports_skip_and_abort() {
     assert_eq!(aborted.outcome, Some(RebaseOutcome::Aborted));
     assert!(aborted.operation.is_none());
     assert_eq!(git(p, &["rev-parse", "HEAD"]).trim(), original_head);
-    assert_eq!(std::fs::read_to_string(p.join("c.txt")).unwrap(), "B\n");
+    // Compare to Git's checkout conversion (including core.autocrlf and attributes).
+    assert_eq!(
+        std::fs::read_to_string(p.join("c.txt")).unwrap(),
+        git(p, &["cat-file", "--filters", "HEAD:c.txt"])
+    );
     assert_eq!(git(p, &["status", "--porcelain"]), "");
 }
 
@@ -1223,4 +1227,88 @@ async fn recovers_conflict_pause_after_restart_and_continues() {
         std::fs::read_to_string(p.join("c.txt")).unwrap(),
         "resolved after restart\n"
     );
+}
+
+#[tokio::test]
+async fn message_timeout_preserves_staged_conflict_resolution() {
+    let dir = conflict_repo();
+    let p = dir.path();
+    let base = git(p, &["rev-parse", "HEAD~2"]);
+    let config = test_config(p).with_editor_timeout(Duration::from_secs(1));
+    let (session, started) = RebaseSession::start(config, base.trim()).await.unwrap();
+    let mut plan = submit_for_plan(&started.plan, &[(0, RebaseTodoAction::Drop)]);
+    plan.entries.reverse();
+    session.submit_plan(plan).await.unwrap();
+    wait_pause(&session, OperationPauseReason::Conflict).await;
+    std::fs::write(p.join("c.txt"), "hand resolved\n").unwrap();
+    git(p, &["add", "c.txt"]);
+    assert!(
+        session
+            .continue_rebase()
+            .await
+            .unwrap()
+            .pending_message
+            .is_some()
+    );
+    wait_until(Duration::from_secs(10), || {
+        session.is_finished().then_some(())
+    })
+    .await;
+    assert_eq!(git(p, &["show", ":c.txt"]), "hand resolved\n");
+    assert!(session.snapshot().operation.is_some());
+    let (resumed, state) = RebaseSession::resume(test_config(p), RebaseResumeAction::Continue)
+        .await
+        .unwrap();
+    resumed
+        .submit_message(SubmitRebaseMessage {
+            request_id: state.pending_message.unwrap().id,
+            content: "resolved after timeout\n".into(),
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(10), || {
+        resumed.is_finished().then_some(())
+    })
+    .await;
+    assert_eq!(git(p, &["show", "HEAD:c.txt"]), "hand resolved\n");
+}
+
+#[tokio::test]
+async fn continue_with_unstaged_edits_reports_git_failure() {
+    let dir = init_linear_repo(3);
+    let p = dir.path();
+    let base = git(p, &["rev-parse", "HEAD~2"]);
+    let (session, started) = RebaseSession::start(test_config(p), base.trim())
+        .await
+        .unwrap();
+    session
+        .submit_plan(submit_for_plan(
+            &started.plan,
+            &[(0, RebaseTodoAction::Edit)],
+        ))
+        .await
+        .unwrap();
+    wait_pause(&session, OperationPauseReason::Edit).await;
+    std::fs::write(p.join("f1.txt"), "unfinished\n").unwrap();
+    assert!(session.continue_rebase().await.is_err());
+    assert!(session.snapshot().operation.is_some());
+    assert!(!session.snapshot().busy);
+    assert_eq!(std::fs::read(p.join("f1.txt")).unwrap(), b"unfinished\n");
+}
+
+#[tokio::test]
+async fn closing_pending_plan_allows_git_to_clean_up() {
+    let dir = init_linear_repo(3);
+    let p = dir.path();
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let base = git(p, &["rev-parse", "HEAD~2"]);
+    let (session, _) = RebaseSession::start(test_config(p), base.trim())
+        .await
+        .unwrap();
+    session.request_shutdown();
+    wait_until(Duration::from_secs(3), || {
+        (session.is_finished() && !p.join(".git/rebase-merge").exists()).then_some(())
+    })
+    .await;
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
 }

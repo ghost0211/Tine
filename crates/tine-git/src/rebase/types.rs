@@ -167,7 +167,7 @@ pub enum RebaseOutcome {
     Failed,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebaseStateResponse {
     pub operation: Option<RepoOperationState>,

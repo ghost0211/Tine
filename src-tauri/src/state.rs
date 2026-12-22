@@ -249,12 +249,19 @@ impl AppState {
             .read()
             .map(|guard| guard.values().cloned().collect())
             .unwrap_or_default();
-        for ctx in repos {
-            if let Some(runtime) = ctx.rebase_runtime() {
-                runtime.session.request_shutdown();
-                runtime.release_guard();
-                ctx.clear_rebase_runtime(&runtime.session_id);
-            }
+        let sessions: Vec<_> = repos
+            .iter()
+            .filter_map(|ctx| ctx.rebase_runtime())
+            .collect();
+        for runtime in &sessions {
+            runtime.session.request_shutdown();
+        }
+        // Give pending editor helpers a chance to exit before Tauri tears down Tokio.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while sessions.iter().any(|rt| !rt.session.is_finished())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 

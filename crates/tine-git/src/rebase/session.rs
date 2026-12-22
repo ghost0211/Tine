@@ -394,7 +394,7 @@ fn build_session(config: RebaseSessionConfig) -> Result<(Arc<SessionInner>, Work
         pending: None,
         cancel_reply: None,
         pending_abort_reply: None,
-        termination_outcome: None,
+        abort_after_editor: false,
         termination_error: None,
         shutting_down: false,
         finished_loop: false,
@@ -584,7 +584,7 @@ struct Worker {
     pending: Option<PendingEditor>,
     cancel_reply: Option<oneshot::Sender<Result<RebaseStateResponse>>>,
     pending_abort_reply: Option<oneshot::Sender<Result<RebaseStateResponse>>>,
-    termination_outcome: Option<RebaseOutcome>,
+    abort_after_editor: bool,
     termination_error: Option<GitError>,
     shutting_down: bool,
     finished_loop: bool,
@@ -852,7 +852,6 @@ impl Worker {
     fn finish_worker(&mut self, outcome: RebaseOutcome, error: Option<GitError>) {
         let serializable = error.as_ref().map(GitError::to_serializable);
         let snapshot = self.inner.update_snapshot(|snapshot| {
-            snapshot.operation = None;
             snapshot.pending_plan = None;
             snapshot.pending_message = None;
             snapshot.busy = false;
@@ -884,11 +883,16 @@ impl Worker {
     }
 
     fn shutdown(&mut self) {
+        if self.shutting_down {
+            return;
+        }
         self.shutting_down = true;
         if let Some(pending) = self.pending.take() {
             pending.request.respond(HelperDecision::cancel(
                 "Tine is closing this rebase session",
             ));
+            // Let Git see the editor exit and clean up its own state and lock files.
+            return;
         }
         if let Some(active) = self.active.take()
             && let Some(kill_tx) = active.kill_tx
@@ -921,25 +925,11 @@ impl Worker {
         pending
             .request
             .respond(HelperDecision::cancel("timed out waiting for Tine editor"));
-        let err = GitError::InvalidInput {
-            message: "Timed out waiting for the rebase plan or commit message editor. The rebase was cancelled.".into(),
-        };
-        self.termination_outcome = Some(RebaseOutcome::Failed);
-        self.termination_error = Some(err);
-        // The pending helper exits non-zero; Git will clean up or leave state to abort.
-        let timeout_error = self
-            .termination_error
-            .as_ref()
-            .map(clone_git_error)
-            .unwrap_or(GitError::Cancelled);
-        if let Some(active) = self.active.as_mut()
-            && let Some(reply) = active.action_reply.take()
-        {
-            let _ = reply.send(Err(clone_git_error(&timeout_error)));
-        }
-        if let Some(reply) = self.start_reply.take() {
-            let _ = reply.send(Err(timeout_error));
-        }
+        // Timing out is not permission to discard a staged conflict resolution.
+        self.termination_error = Some(GitError::InvalidInput {
+            message: "The rebase editor timed out. Check the repository status before continuing."
+                .into(),
+        });
         self.inner.update_snapshot(|snapshot| {
             snapshot.pending_plan = None;
             snapshot.pending_message = None;
@@ -1024,7 +1014,6 @@ impl Worker {
     }
 
     fn fail_before_plan(&mut self, error: GitError) {
-        self.termination_outcome = Some(RebaseOutcome::Failed);
         self.termination_error = Some(error);
     }
 
@@ -1277,7 +1266,8 @@ impl Worker {
         pending
             .request
             .respond(HelperDecision::cancel("cancelled by user"));
-        self.termination_outcome = Some(RebaseOutcome::Cancelled);
+        // Only the message editor explicitly asks the user to confirm an abort.
+        self.abort_after_editor = matches!(pending.data, PendingData::Message { .. });
         self.cancel_reply = Some(reply);
         self.inner.update_snapshot(|snapshot| {
             snapshot.pending_plan = None;
@@ -1286,9 +1276,6 @@ impl Worker {
         });
         self.inner
             .emit(RebaseUpdateKind::StateChanged, None, None, None);
-        if self.active.is_none() {
-            self.cleanup_after_cancel_or_failure().await;
-        }
     }
 
     async fn handle_resume_command(
@@ -1417,41 +1404,34 @@ impl Worker {
         )
         .await;
 
-        if active.purpose == ProcessPurpose::CancelAbort {
-            let outcome = self
-                .termination_outcome
-                .take()
-                .unwrap_or(RebaseOutcome::Cancelled);
-            let error = self.termination_error.take();
-            self.finish_worker(outcome, error);
-            return;
-        }
-
-        if self.termination_outcome == Some(RebaseOutcome::Failed) {
-            let error = self
-                .termination_error
-                .take()
-                .unwrap_or_else(|| GitError::CommandFailed {
-                    code: crate::error::ErrorCode::CommandFailed,
-                    message: "The interactive rebase failed.".into(),
-                    command: active.display.clone(),
-                    exit_code: finished.exit_code,
-                    stderr: diagnostics.clone(),
-                    retryable: false,
-                });
-            self.send_all_pending_errors(&error);
-            if matches!(&operation, Ok(Some(_))) {
-                self.termination_outcome = Some(RebaseOutcome::Failed);
-                self.termination_error = Some(error);
-                self.cleanup_after_cancel_or_failure().await;
-            } else {
+        if self.shutting_down || self.termination_error.is_some() || self.cancel_reply.is_some() {
+            let remaining = match operation {
+                Ok(remaining) => remaining,
+                Err(err) => {
+                    self.send_all_pending_errors(&err);
+                    self.finish_worker(RebaseOutcome::Failed, Some(err));
+                    return;
+                }
+            };
+            self.inner
+                .update_snapshot(|s| s.operation = remaining.clone());
+            if let Some(error) = self.termination_error.take() {
+                self.send_all_pending_errors(&error);
                 self.finish_worker(RebaseOutcome::Failed, Some(error));
+            } else if active.purpose == ProcessPurpose::CancelAbort
+                && (!finished.success || remaining.is_some())
+            {
+                let err = git_error_from_stderr(active.display, finished.exit_code, diagnostics);
+                self.finish_worker(RebaseOutcome::Failed, Some(err));
+            } else if self.abort_after_editor
+                && remaining.is_some_and(|op| op.kind == RepoOperationKind::Rebase)
+            {
+                if let Err(err) = self.spawn_process(ProcessPurpose::CancelAbort, None) {
+                    self.finish_worker(RebaseOutcome::Failed, Some(err));
+                }
+            } else {
+                self.finish_worker(RebaseOutcome::Cancelled, None);
             }
-            return;
-        }
-
-        if self.cancel_reply.is_some() {
-            self.cleanup_after_cancel_or_failure().await;
             return;
         }
 
@@ -1510,16 +1490,10 @@ impl Worker {
                     return;
                 }
                 Err(err) => {
-                    let serializable = err.to_serializable();
                     if let Some(reply) = active.action_reply {
-                        let _ = reply.send(Err(err));
+                        let _ = reply.send(Err(clone_git_error(&err)));
                     }
-                    self.inner.emit(
-                        RebaseUpdateKind::StateChanged,
-                        None,
-                        Some(serializable),
-                        None,
-                    );
+                    self.finish_worker(RebaseOutcome::Failed, Some(err));
                     return;
                 }
             }
@@ -1535,30 +1509,23 @@ impl Worker {
                     snapshot.session_active = true;
                     snapshot.outcome = None;
                 });
-                let unresolved_error = if !finished.success
-                    && state.pause_reason == Some(OperationPauseReason::Conflict)
-                    && is_unresolved_conflicts_error(&stderr)
-                {
-                    Some(git_error_from_stderr(
-                        active.display.clone(),
-                        finished.exit_code,
-                        stderr.clone(),
-                    ))
-                } else {
-                    None
-                };
+                // Stopping on a new conflict is expected. A rejected --continue
+                // (e.g. unstaged edits) must not look like a successful pause.
+                let rejected = !finished.success
+                    && (state.pause_reason != Some(OperationPauseReason::Conflict)
+                        || is_unresolved_conflicts_error(&stderr));
+                let error = rejected.then(|| {
+                    git_error_from_stderr(active.display, finished.exit_code, diagnostics)
+                });
+                let notification = error.as_ref().map(GitError::to_serializable);
                 if let Some(reply) = active.action_reply {
-                    match unresolved_error {
-                        Some(err) => {
-                            let _ = reply.send(Err(err));
-                        }
-                        None => {
-                            let _ = reply.send(Ok(snapshot));
-                        }
-                    }
+                    let _ = reply.send(match error {
+                        Some(err) => Err(err),
+                        None => Ok(snapshot),
+                    });
                 }
                 self.inner
-                    .emit(RebaseUpdateKind::StateChanged, None, None, None);
+                    .emit(RebaseUpdateKind::StateChanged, None, notification, None);
             }
             Ok(None) => {
                 if finished.success {
@@ -1620,34 +1587,6 @@ impl Worker {
                 if let Some(reply) = active.action_reply {
                     let _ = reply.send(Err(clone_git_error(&err)));
                 }
-                self.finish_worker(RebaseOutcome::Failed, Some(err));
-            }
-        }
-    }
-
-    async fn cleanup_after_cancel_or_failure(&mut self) {
-        match inspect_repo_operation(
-            &self.config.runner,
-            &self.config.workdir,
-            &self.config.git_dir,
-            Some(&self.config.handle),
-        )
-        .await
-        {
-            Ok(Some(_)) => {
-                if let Err(err) = self.spawn_process(ProcessPurpose::CancelAbort, None) {
-                    self.finish_worker(RebaseOutcome::Failed, Some(err));
-                }
-            }
-            Ok(None) => {
-                let outcome = self
-                    .termination_outcome
-                    .take()
-                    .unwrap_or(RebaseOutcome::Cancelled);
-                let error = self.termination_error.take();
-                self.finish_worker(outcome, error);
-            }
-            Err(err) => {
                 self.finish_worker(RebaseOutcome::Failed, Some(err));
             }
         }
@@ -1813,8 +1752,12 @@ fn is_unresolved_conflicts_error(stderr: &str) -> bool {
 
 async fn read_limited(mut reader: impl AsyncRead + Unpin) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let mut limited = (&mut reader).take(1024 * 1024);
-    let _ = limited.read_to_end(&mut bytes).await;
+    // Drain the rest as well so verbose Git hooks never see a closed pipe.
+    let _ = (&mut reader)
+        .take(1024 * 1024)
+        .read_to_end(&mut bytes)
+        .await;
+    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
     bytes
 }
 

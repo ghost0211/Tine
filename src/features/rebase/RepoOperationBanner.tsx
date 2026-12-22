@@ -40,7 +40,7 @@ export function RepoOperationBanner({
   const queryClient = useQueryClient();
   const setLastError = useUiStore((s) => s.setLastError);
   const [busy, setBusy] = useState<ActionKind | null>(null);
-  const [confirmAbort, setConfirmAbort] = useState(false);
+  const [confirmation, setConfirmation] = useState<"skip" | "abort" | null>(null);
 
   const effectiveConflicts = conflictCount;
   const actions = availableOperationActions(operation);
@@ -55,7 +55,7 @@ export function RepoOperationBanner({
   const runAction = async (kind: ActionKind) => {
     if (busy) return;
     setBusy(kind);
-    setConfirmAbort(false);
+    setConfirmation(null);
     setLastError(null);
     try {
       let response;
@@ -188,11 +188,11 @@ export function RepoOperationBanner({
             Continue
           </button>
         )}
-        {actions.skip && (
+        {actions.skip && !confirmation && (
           <button
             type="button"
             disabled={busy !== null}
-            onClick={() => void runAction("skip")}
+            onClick={() => setConfirmation("skip")}
             title="Skip the current commit"
             className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
           >
@@ -205,12 +205,17 @@ export function RepoOperationBanner({
           </button>
         )}
         {actions.abort &&
-          (confirmAbort ? (
+          (confirmation ? (
             <>
+              <span className="text-rose-200">
+                {confirmation === "skip"
+                  ? "Skipping discards changes for this step."
+                  : "Aborting can discard conflict resolutions."}
+              </span>
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => setConfirmAbort(false)}
+                onClick={() => setConfirmation(null)}
                 className="rounded-md border border-slate-600 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800 disabled:opacity-50"
               >
                 Keep Going
@@ -218,18 +223,18 @@ export function RepoOperationBanner({
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => void runAction("abort")}
+                onClick={() => void runAction(confirmation)}
                 className="inline-flex items-center gap-1 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
               >
                 {busy === "abort" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Confirm Abort
+                {confirmation === "abort" ? "Confirm Abort" : "Confirm Skip"}
               </button>
             </>
           ) : (
             <button
               type="button"
               disabled={busy !== null}
-              onClick={() => setConfirmAbort(true)}
+              onClick={() => setConfirmation("abort")}
               title="Abort operation"
               className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-950/35 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-900/50 disabled:opacity-50"
             >

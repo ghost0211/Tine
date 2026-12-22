@@ -135,6 +135,11 @@ pub async fn get_rebase_state(
             && snapshot.pending_message.is_none()
         {
             let operation = inspect_operation(&state, &ctx).await?;
+            // Continue or Skip may have advanced the session during the disk read.
+            let current = runtime.session.snapshot();
+            if current != snapshot || runtime.has_guard() {
+                return Ok(current);
+            }
             if operation.is_none() && snapshot.session_active {
                 // The rebase disappeared outside Tine (e.g. aborted in a terminal).
                 runtime.session.request_shutdown();
