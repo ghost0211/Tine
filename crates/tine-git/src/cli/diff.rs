@@ -59,7 +59,18 @@ pub async fn get_file_diff(
                 message: "bare repository has no working tree".to_string(),
             })?;
             let out = runner
-                .run_read(wd, &["diff", "--no-ext-diff", "-M", "-U3", "--", path])
+                .run_read(
+                    wd,
+                    &[
+                        "--literal-pathspecs",
+                        "diff",
+                        "--no-ext-diff",
+                        "-M",
+                        "-U3",
+                        "--",
+                        path,
+                    ],
+                )
                 .await?;
             Ok(parse_unified_diff(
                 &out.stdout,
@@ -76,7 +87,16 @@ pub async fn get_file_diff(
             let out = runner
                 .run_read(
                     wd,
-                    &["diff", "--cached", "--no-ext-diff", "-M", "-U3", "--", path],
+                    &[
+                        "--literal-pathspecs",
+                        "diff",
+                        "--cached",
+                        "--no-ext-diff",
+                        "-M",
+                        "-U3",
+                        "--",
+                        path,
+                    ],
                 )
                 .await?;
             Ok(parse_unified_diff(
@@ -128,6 +148,7 @@ pub async fn get_file_diff(
                 .run_read(
                     repo_path,
                     &[
+                        "--literal-pathspecs",
                         "diff-tree",
                         "-p",
                         "--root",

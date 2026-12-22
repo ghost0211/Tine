@@ -242,6 +242,9 @@ async fn diff_stage_unstage_discard_commit_and_amend_workflow() {
     let runner = GitCommandRunner::new(PathBuf::from("git"), logs);
     let handle = GixRepoHandle::discover(p).unwrap();
 
+    // Compare with the checkout Git produces under the active line ending settings.
+    let original_readme = git(p, &["cat-file", "--filters", "HEAD:README.md"]);
+
     // 1. Modify tracked file + create untracked text & binary files
     fs::write(
         p.join("README.md"),
@@ -343,7 +346,7 @@ async fn diff_stage_unstage_discard_commit_and_amend_workflow() {
         .expect("discard tracked");
     assert_eq!(
         fs::read_to_string(p.join("README.md")).unwrap(),
-        "# Sample\n"
+        original_readme
     );
 
     stage_files(&runner, p, &["new_feature.txt".to_string()])
@@ -420,4 +423,67 @@ async fn unborn_repo_stage_and_unstage_works() {
     let st = get_status(&runner, p).await.unwrap();
     assert!(st.staged.is_empty());
     assert_eq!(st.untracked.len(), 1);
+}
+
+#[tokio::test]
+async fn file_actions_treat_brackets_in_paths_literally() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let runner = GitCommandRunner::new(PathBuf::from("git"), Arc::new(CommandLogStore::new()));
+    fs::write(p.join("note[1].txt"), "selected\n").unwrap();
+    fs::write(p.join("note1.txt"), "keep\n").unwrap();
+    let selected = ["note[1].txt".to_string()];
+    stage_files(&runner, p, &selected).await.unwrap();
+    let status = get_status(&runner, p).await.unwrap();
+    assert_eq!(status.staged.len(), 1);
+    assert_eq!(status.staged[0].path, selected[0]);
+    stage_all(&runner, p).await.unwrap();
+    unstage_files(&runner, p, &selected, true).await.unwrap();
+    let status = get_status(&runner, p).await.unwrap();
+    assert_eq!(status.staged.len(), 1);
+    assert_eq!(status.staged[0].path, "note1.txt");
+    unstage_all(&runner, p, true).await.unwrap();
+    discard_files(&runner, p, &[], &selected).await.unwrap();
+    assert!(p.join("note1.txt").exists(), "unselected file removed");
+    assert!(!p.join("note[1].txt").exists());
+}
+
+#[tokio::test]
+async fn discard_rejects_directories_and_restores_only_the_literal_tracked_file() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let runner = GitCommandRunner::new(PathBuf::from("git"), Arc::new(CommandLogStore::new()));
+    for name in ["file[2]", "file2"] {
+        fs::write(p.join(name), "original").unwrap();
+    }
+    git(p, &["add", "."]);
+    fs::write(p.join("file[2]"), "changed").unwrap();
+    fs::write(p.join("file2"), "keep").unwrap();
+    let diff = get_file_diff(
+        &runner,
+        p,
+        Some(p),
+        &DiffTarget::WorktreeUnstaged {
+            path: "file[2]".into(),
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(diff.additions, 1);
+    discard_files(&runner, p, &["file[2]".into()], &[])
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(p.join("file[2]")).unwrap(), "original");
+    assert_eq!(fs::read_to_string(p.join("file2")).unwrap(), "keep");
+    fs::create_dir(p.join("folder")).unwrap();
+    fs::write(p.join("folder/child"), "keep").unwrap();
+    for name in [".", "folder"] {
+        assert!(
+            discard_files(&runner, p, &[], &[name.into()])
+                .await
+                .is_err()
+        );
+    }
+    assert!(p.join("folder/child").exists());
 }

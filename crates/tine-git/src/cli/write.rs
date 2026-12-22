@@ -23,7 +23,8 @@ pub async fn stage_files(
     paths: &[String],
 ) -> Result<()> {
     validate_paths(paths)?;
-    let mut args = Vec::with_capacity(paths.len() + 2);
+    let mut args = Vec::with_capacity(paths.len() + 3);
+    args.push("--literal-pathspecs");
     args.push("add");
     args.push("--");
     for p in paths {
@@ -46,15 +47,22 @@ pub async fn unstage_files(
 ) -> Result<()> {
     validate_paths(paths)?;
     if has_head {
-        let mut args = Vec::with_capacity(paths.len() + 4);
-        args.extend_from_slice(&["reset", "-q", "HEAD", "--"]);
+        let mut args = Vec::with_capacity(paths.len() + 5);
+        args.extend_from_slice(&["--literal-pathspecs", "reset", "-q", "HEAD", "--"]);
         for p in paths {
             args.push(p.as_str());
         }
         runner.run_write(workdir, &args, None).await?;
     } else {
-        let mut args = Vec::with_capacity(paths.len() + 5);
-        args.extend_from_slice(&["rm", "--cached", "-r", "--ignore-unmatch", "--"]);
+        let mut args = Vec::with_capacity(paths.len() + 6);
+        args.extend_from_slice(&[
+            "--literal-pathspecs",
+            "rm",
+            "--cached",
+            "-r",
+            "--ignore-unmatch",
+            "--",
+        ]);
         for p in paths {
             args.push(p.as_str());
         }
@@ -91,16 +99,24 @@ pub async fn discard_files(
             message: "no paths specified to discard".to_string(),
         });
     }
-    for p in tracked_paths {
+    for p in tracked_paths.iter().chain(untracked_paths) {
         validate_repo_relative_path(p)?;
-    }
-    for p in untracked_paths {
-        validate_repo_relative_path(p)?;
+        // A file may have become a directory since the last status refresh.
+        // Even literal pathspecs would apply recursively to its contents.
+        match tokio::fs::symlink_metadata(workdir.join(p)).await {
+            Ok(meta) if meta.is_dir() => {
+                return Err(GitError::InvalidInput {
+                    message: format!("cannot discard a directory as a single file: {p}"),
+                });
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
     }
 
     if !tracked_paths.is_empty() {
-        let mut args = Vec::with_capacity(tracked_paths.len() + 3);
-        args.extend_from_slice(&["restore", "--worktree", "--"]);
+        let mut args = Vec::with_capacity(tracked_paths.len() + 4);
+        args.extend_from_slice(&["--literal-pathspecs", "restore", "--worktree", "--"]);
         for p in tracked_paths {
             args.push(p.as_str());
         }
@@ -108,8 +124,8 @@ pub async fn discard_files(
     }
 
     if !untracked_paths.is_empty() {
-        let mut args = Vec::with_capacity(untracked_paths.len() + 3);
-        args.extend_from_slice(&["clean", "-fd", "--"]);
+        let mut args = Vec::with_capacity(untracked_paths.len() + 4);
+        args.extend_from_slice(&["--literal-pathspecs", "clean", "-fd", "--"]);
         for p in untracked_paths {
             args.push(p.as_str());
         }
