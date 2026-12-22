@@ -1,4 +1,6 @@
+pub mod diff;
 pub mod status;
+pub mod write;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -7,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -17,6 +20,7 @@ use crate::types::{
 
 const MAX_COMMAND_LOG_ENTRIES: usize = 500;
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Default)]
 pub struct CommandLogStore {
@@ -115,7 +119,18 @@ impl GitCommandRunner {
     /// Runs a read-only git CLI command with `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`,
     /// `GIT_TERMINAL_PROMPT=0`, and `-c core.quotepath=false`.
     pub async fn run_read(&self, repo_path: &Path, args: &[&str]) -> Result<CommandOutput> {
-        self.run_inner(repo_path, args, true, DEFAULT_READ_TIMEOUT)
+        self.run_inner(repo_path, args, true, None, DEFAULT_READ_TIMEOUT)
+            .await
+    }
+
+    /// Runs a mutating git CLI command (without `GIT_OPTIONAL_LOCKS=0`), optionally feeding stdin.
+    pub async fn run_write(
+        &self,
+        repo_path: &Path,
+        args: &[&str],
+        stdin_data: Option<&[u8]>,
+    ) -> Result<CommandOutput> {
+        self.run_inner(repo_path, args, false, stdin_data, DEFAULT_WRITE_TIMEOUT)
             .await
     }
 
@@ -124,6 +139,7 @@ impl GitCommandRunner {
         repo_path: &Path,
         args: &[&str],
         read_only: bool,
+        stdin_data: Option<&[u8]>,
         cmd_timeout: Duration,
     ) -> Result<CommandOutput> {
         let mut cmd = Command::new(&self.executable);
@@ -134,7 +150,11 @@ impl GitCommandRunner {
             .env("LC_ALL", "C")
             .env("LANG", "C")
             .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
+            .stdin(if stdin_data.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -152,7 +172,19 @@ impl GitCommandRunner {
         let display_cmd = format_command_for_log(&self.executable, args);
         let started = Instant::now();
 
-        let output_res = timeout(cmd_timeout, cmd.output()).await;
+        let output_res = if let Some(payload) = stdin_data {
+            timeout(cmd_timeout, async {
+                let mut child = cmd.spawn()?;
+                if let Some(mut child_stdin) = child.stdin.take() {
+                    child_stdin.write_all(payload).await?;
+                    child_stdin.shutdown().await?;
+                }
+                child.wait_with_output().await
+            })
+            .await
+        } else {
+            timeout(cmd_timeout, cmd.output()).await
+        };
         let duration = started.elapsed();
 
         let output = match output_res {

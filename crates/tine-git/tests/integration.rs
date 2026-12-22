@@ -5,11 +5,16 @@ use std::process::Command;
 use std::sync::Arc;
 
 use tempfile::TempDir;
+use tine_git::cli::diff::{get_commit_detail, get_file_diff};
 use tine_git::cli::status::get_status;
+use tine_git::cli::write::{
+    create_commit, discard_files, stage_all, stage_files, unstage_all, unstage_files,
+};
 use tine_git::cli::{CommandLogStore, GitCommandRunner, detect_git};
 use tine_git::read::GixRepoHandle;
 use tine_git::types::{
-    ConflictKind, FileChangeKind, GraphQuery, GraphScope, GraphSortOrder, RefKind, RepoState,
+    ConflictKind, DiffTarget, FileChangeKind, GraphQuery, GraphScope, GraphSortOrder, RefKind,
+    RepoState,
 };
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -227,4 +232,192 @@ async fn status_reports_staged_unstaged_untracked_rename_and_conflicts() {
     assert!(conflict_status.conflicted[0].base_oid.is_some());
     assert!(conflict_status.conflicted[0].ours_oid.is_some());
     assert!(conflict_status.conflicted[0].theirs_oid.is_some());
+}
+
+#[tokio::test]
+async fn diff_stage_unstage_discard_commit_and_amend_workflow() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let logs = Arc::new(CommandLogStore::new());
+    let runner = GitCommandRunner::new(PathBuf::from("git"), logs);
+    let handle = GixRepoHandle::discover(p).unwrap();
+
+    // 1. Modify tracked file + create untracked text & binary files
+    fs::write(
+        p.join("README.md"),
+        "# Sample\nAdded line 1\nAdded line 2\n",
+    )
+    .unwrap();
+    fs::write(p.join("new_feature.txt"), "hello\nworld\n").unwrap();
+    fs::write(p.join("raw.bin"), [0u8, 1, 2, 3, 255]).unwrap();
+
+    // Inspect unstaged diff
+    let unstaged_diff = get_file_diff(
+        &runner,
+        p,
+        Some(p),
+        &DiffTarget::WorktreeUnstaged {
+            path: "README.md".to_string(),
+        },
+        false,
+    )
+    .await
+    .expect("unstaged diff");
+    assert_eq!(unstaged_diff.additions, 2);
+    assert_eq!(unstaged_diff.deletions, 0);
+    assert_eq!(unstaged_diff.hunks.len(), 1);
+
+    // Inspect untracked text + binary diffs
+    let untracked_diff = get_file_diff(
+        &runner,
+        p,
+        Some(p),
+        &DiffTarget::Untracked {
+            path: "new_feature.txt".to_string(),
+        },
+        false,
+    )
+    .await
+    .expect("untracked text diff");
+    assert_eq!(untracked_diff.additions, 2);
+    assert!(!untracked_diff.is_binary);
+
+    let untracked_bin = get_file_diff(
+        &runner,
+        p,
+        Some(p),
+        &DiffTarget::Untracked {
+            path: "raw.bin".to_string(),
+        },
+        false,
+    )
+    .await
+    .expect("untracked bin diff");
+    assert!(untracked_bin.is_binary);
+
+    // 2. Stage README.md and inspect staged diff
+    stage_files(&runner, p, &["README.md".to_string()])
+        .await
+        .expect("stage README");
+    let staged_diff = get_file_diff(
+        &runner,
+        p,
+        Some(p),
+        &DiffTarget::WorktreeStaged {
+            path: "README.md".to_string(),
+        },
+        false,
+    )
+    .await
+    .expect("staged diff");
+    assert_eq!(staged_diff.additions, 2);
+
+    // 3. Unstage README.md, verify back in unstaged
+    unstage_files(
+        &runner,
+        p,
+        &["README.md".to_string()],
+        handle.has_head_commit(),
+    )
+    .await
+    .expect("unstage README");
+    let st = get_status(&runner, p).await.unwrap();
+    assert!(st.staged.is_empty());
+    assert_eq!(st.unstaged.len(), 1);
+
+    // 4. Discard untracked raw.bin and keep new_feature.txt
+    discard_files(&runner, p, &[], &["raw.bin".to_string()])
+        .await
+        .expect("discard untracked");
+    assert!(!p.join("raw.bin").exists());
+
+    // 5. Stage all, unstage all, then stage README.md + new_feature.txt and commit
+    stage_all(&runner, p).await.expect("stage all");
+    assert_eq!(get_status(&runner, p).await.unwrap().staged.len(), 2);
+    unstage_all(&runner, p, true).await.expect("unstage all");
+    assert!(get_status(&runner, p).await.unwrap().staged.is_empty());
+
+    // Discard README.md back to clean, stage only new_feature.txt
+    discard_files(&runner, p, &["README.md".to_string()], &[])
+        .await
+        .expect("discard tracked");
+    assert_eq!(
+        fs::read_to_string(p.join("README.md")).unwrap(),
+        "# Sample\n"
+    );
+
+    stage_files(&runner, p, &["new_feature.txt".to_string()])
+        .await
+        .unwrap();
+    let committed = create_commit(
+        &runner,
+        p,
+        "feat: add \"quoted\" 中文 feature\n\nDetailed body line 1.\nBody line 2.",
+        false,
+    )
+    .await
+    .expect("create commit");
+    let new_oid = committed.oid.expect("commit oid");
+
+    // 6. Inspect commit detail & commit file diff
+    let detail = get_commit_detail(&handle, &runner, p, &new_oid)
+        .await
+        .expect("commit detail");
+    assert_eq!(detail.subject, "feat: add \"quoted\" 中文 feature");
+    assert_eq!(detail.body, "Detailed body line 1.\nBody line 2.");
+    assert_eq!(detail.files.len(), 1);
+    assert_eq!(detail.files[0].path, "new_feature.txt");
+    assert_eq!(detail.files[0].status, FileChangeKind::Added);
+    assert_eq!(detail.files[0].additions, Some(2));
+
+    let commit_file_diff = get_file_diff(
+        &runner,
+        p,
+        Some(p),
+        &DiffTarget::CommitFile {
+            oid: new_oid.clone(),
+            path: "new_feature.txt".to_string(),
+        },
+        false,
+    )
+    .await
+    .expect("commit file diff");
+    assert_eq!(commit_file_diff.additions, 2);
+
+    // 7. Amend commit message using last_commit_message
+    let prev_msg = handle.last_commit_message().unwrap().unwrap();
+    assert!(prev_msg.contains("Detailed body line 1."));
+    let amended = create_commit(&runner, p, "feat: amended title", true)
+        .await
+        .expect("amend");
+    assert_ne!(amended.oid.as_deref(), Some(new_oid.as_str()));
+    assert_eq!(
+        handle.last_commit_message().unwrap().as_deref(),
+        Some("feat: amended title")
+    );
+}
+
+#[tokio::test]
+async fn unborn_repo_stage_and_unstage_works() {
+    let dir = TempDir::new().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    fs::write(p.join("first.txt"), "hello\n").unwrap();
+
+    let logs = Arc::new(CommandLogStore::new());
+    let runner = GitCommandRunner::new(PathBuf::from("git"), logs);
+    let handle = GixRepoHandle::discover(p).unwrap();
+    assert!(!handle.has_head_commit());
+
+    stage_files(&runner, p, &["first.txt".to_string()])
+        .await
+        .expect("stage on unborn");
+    assert_eq!(get_status(&runner, p).await.unwrap().staged.len(), 1);
+
+    unstage_files(&runner, p, &["first.txt".to_string()], false)
+        .await
+        .expect("unstage on unborn");
+    let st = get_status(&runner, p).await.unwrap();
+    assert!(st.staged.is_empty());
+    assert_eq!(st.untracked.len(), 1);
 }

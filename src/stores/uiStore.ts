@@ -1,5 +1,11 @@
 import { create } from "zustand";
-import type { AppError, GraphScope, GraphSortOrder, OpenedRepo } from "@/lib/types";
+import type {
+  AppError,
+  DiffViewMode,
+  GraphScope,
+  GraphSortOrder,
+  OpenedRepo,
+} from "@/lib/types";
 
 const RECENT_REPOS_KEY = "tine:recent-repos:v1";
 const MAX_RECENT_REPOS = 10;
@@ -36,6 +42,7 @@ interface UiState {
   graphScope: GraphScope;
   graphSort: GraphSortOrder;
   graphSearch: string;
+  diffViewMode: DiffViewMode;
   commandLogOpen: boolean;
   lastError: AppError | null;
 
@@ -47,6 +54,7 @@ interface UiState {
   setGraphScope: (scope: GraphScope) => void;
   setGraphSort: (sort: GraphSortOrder) => void;
   setGraphSearch: (search: string) => void;
+  setDiffViewMode: (mode: DiffViewMode) => void;
   toggleCommandLog: () => void;
   setLastError: (err: AppError | null) => void;
 }
@@ -60,6 +68,7 @@ export const useUiStore = create<UiState>((set) => ({
   graphScope: "allRefs",
   graphSort: "commitTime",
   graphSearch: "",
+  diffViewMode: "unified",
   commandLogOpen: false,
   lastError: null,
 
@@ -103,6 +112,7 @@ export const useUiStore = create<UiState>((set) => ({
   setGraphScope: (graphScope) => set({ graphScope, selectedCommitOid: null }),
   setGraphSort: (graphSort) => set({ graphSort, selectedCommitOid: null }),
   setGraphSearch: (graphSearch) => set({ graphSearch }),
+  setDiffViewMode: (diffViewMode) => set({ diffViewMode }),
   toggleCommandLog: () => set((s) => ({ commandLogOpen: !s.commandLogOpen })),
   setLastError: (lastError) => set({ lastError }),
 }));

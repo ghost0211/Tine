@@ -1,0 +1,353 @@
+import { useQuery } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  AlertTriangle,
+  Columns2,
+  FileCode2,
+  FileWarning,
+  Loader2,
+  Rows3,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { statusBadgeMeta } from "@/lib/format";
+import { ipc } from "@/lib/ipc";
+import type { DiffLine, DiffTarget } from "@/lib/types";
+import { useUiStore } from "@/stores/uiStore";
+import { buildSplitRows, buildUnifiedRows } from "./diffRows";
+
+interface DiffViewerProps {
+  repoId: string;
+  target: DiffTarget | null;
+  emptyMessage?: string;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+function lineBgClass(kind: DiffLine["kind"]): string {
+  switch (kind) {
+    case "addition":
+      return "bg-emerald-500/12 text-emerald-100";
+    case "deletion":
+      return "bg-rose-500/12 text-rose-100";
+    case "noNewline":
+      return "bg-slate-900/80 text-slate-500 italic";
+    default:
+      return "text-slate-300";
+  }
+}
+
+function lineSign(kind: DiffLine["kind"]): { char: string; cls: string } {
+  switch (kind) {
+    case "addition":
+      return { char: "+", cls: "text-emerald-400" };
+    case "deletion":
+      return { char: "-", cls: "text-rose-400" };
+    case "noNewline":
+      return { char: "\\", cls: "text-slate-600" };
+    default:
+      return { char: " ", cls: "text-slate-600" };
+  }
+}
+
+function targetKey(target: DiffTarget | null): string {
+  if (!target) return "none";
+  if (target.kind === "commitFile") {
+    return `${target.kind}:${target.oid}:${target.path}`;
+  }
+  return `${target.kind}:${target.path}`;
+}
+
+export function DiffViewer({
+  repoId,
+  target,
+  emptyMessage = "Select a file to inspect its diff.",
+}: DiffViewerProps) {
+  const diffViewMode = useUiStore((s) => s.diffViewMode);
+  const setDiffViewMode = useUiStore((s) => s.setDiffViewMode);
+
+  const keyStr = targetKey(target);
+  const [forceLargeForKey, setForceLargeForKey] = useState<string | null>(null);
+  const forceLarge = forceLargeForKey === keyStr;
+
+  const { data: diff, isLoading, error } = useQuery({
+    queryKey: ["repo", repoId, "diff", keyStr, forceLarge],
+    queryFn: () => ipc.getFileDiff(repoId, target!, forceLarge),
+    enabled: Boolean(target) && ipc.isDesktop(),
+    staleTime: 10_000,
+  });
+
+  const unifiedRows = useMemo(
+    () => (diff && diffViewMode === "unified" ? buildUnifiedRows(diff.hunks) : []),
+    [diff, diffViewMode],
+  );
+
+  const splitRows = useMemo(
+    () => (diff && diffViewMode === "split" ? buildSplitRows(diff.hunks) : []),
+    [diff, diffViewMode],
+  );
+
+  const activeRows = diffViewMode === "unified" ? unifiedRows : splitRows;
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [keyStr, diffViewMode]);
+
+  const virtualizer = useVirtualizer({
+    count: activeRows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (idx) => (activeRows[idx]?.kind === "hunk" ? 28 : 21),
+    overscan: 24,
+  });
+
+  if (!target) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-500">
+        <FileCode2 className="h-8 w-8 text-slate-700" />
+        <p>{emptyMessage}</p>
+      </div>
+    );
+  }
+
+  const displayPath =
+    diff?.oldPath && diff?.newPath && diff.oldPath !== diff.newPath
+      ? `${diff.oldPath} → ${diff.newPath}`
+      : (diff?.newPath ?? diff?.oldPath ?? target.path);
+
+  const badge = diff ? statusBadgeMeta(diff.status) : null;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+      {/* Diff file header */}
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-1.5 text-xs">
+        <div className="flex min-w-0 items-center gap-2">
+          {badge && (
+            <span
+              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+            >
+              {badge.label}
+            </span>
+          )}
+          <span className="truncate font-mono text-[12px] text-slate-200" title={displayPath}>
+            {displayPath}
+          </span>
+          {diff && !diff.isBinary && !diff.isTruncated && (
+            <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+              <span className="text-emerald-400">+{diff.additions}</span>
+              <span className="text-rose-400">-{diff.deletions}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1 rounded border border-slate-700/80 bg-slate-900 p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setDiffViewMode("unified")}
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+              diffViewMode === "unified"
+                ? "bg-slate-700 font-medium text-white"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+            title="Unified diff view"
+          >
+            <Rows3 className="h-3 w-3" />
+            Unified
+          </button>
+          <button
+            type="button"
+            onClick={() => setDiffViewMode("split")}
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+              diffViewMode === "split"
+                ? "bg-slate-700 font-medium text-white"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+            title="Side-by-side diff view"
+          >
+            <Columns2 className="h-3 w-3" />
+            Split
+          </button>
+        </div>
+      </div>
+
+      {/* Diff body */}
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto font-mono text-[12px]">
+        {isLoading ? (
+          <div className="flex h-full items-center justify-center gap-2 font-sans text-xs text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            Loading diff...
+          </div>
+        ) : error ? (
+          <div className="p-4 font-sans text-xs text-rose-300">
+            Failed to load diff: {String((error as { message?: string }).message ?? error)}
+          </div>
+        ) : !diff ? null : diff.isBinary ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 font-sans text-xs text-slate-400">
+            <FileWarning className="h-8 w-8 text-slate-600" />
+            <p className="font-medium text-slate-200">Binary file</p>
+            <p className="text-slate-500">
+              {diff.totalBytes > 0
+                ? `Size: ${formatBytes(diff.totalBytes)} · Preview unavailable`
+                : "Binary file differs — text preview unavailable"}
+            </p>
+          </div>
+        ) : diff.isTruncated && activeRows.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 font-sans text-xs text-slate-400">
+            <AlertTriangle className="h-8 w-8 text-amber-400" />
+            <p className="font-medium text-slate-200">
+              Large diff ({formatBytes(diff.totalBytes)}) folded to keep the UI responsive
+            </p>
+            <button
+              type="button"
+              onClick={() => setForceLargeForKey(keyStr)}
+              className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+            >
+              Load Full Diff Anyway
+            </button>
+          </div>
+        ) : activeRows.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 font-sans text-xs text-slate-500">
+            <p>No textual line changes.</p>
+            {diff.rawHeaders.length > 0 && (
+              <pre className="mt-1 max-w-xl overflow-x-auto rounded border border-slate-800 bg-slate-900/70 p-2 font-mono text-[11px] text-slate-400">
+                {diff.rawHeaders.join("\n")}
+              </pre>
+            )}
+          </div>
+        ) : (
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              minWidth: "100%",
+              position: "relative",
+            }}
+          >
+            {virtualizer.getVirtualItems().map((vRow) => {
+              const item = activeRows[vRow.index];
+              if (item.kind === "hunk") {
+                return (
+                  <div
+                    key={item.key}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                    className="flex items-center border-y border-slate-800/90 bg-sky-950/35 px-3 text-[11px] text-sky-300/90 select-none"
+                  >
+                    <span className="truncate">{item.header}</span>
+                  </div>
+                );
+              }
+
+              if (item.kind === "line") {
+                const { line } = item;
+                const sign = lineSign(line.kind);
+                return (
+                  <div
+                    key={item.key}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                    className={`flex items-center leading-[21px] ${lineBgClass(line.kind)}`}
+                  >
+                    <span className="w-11 shrink-0 pr-2 text-right text-[11px] text-slate-600 select-none">
+                      {line.oldLineNo ?? ""}
+                    </span>
+                    <span className="w-11 shrink-0 border-r border-slate-800/70 pr-2 text-right text-[11px] text-slate-600 select-none">
+                      {line.newLineNo ?? ""}
+                    </span>
+                    <span className={`w-5 shrink-0 text-center select-none ${sign.cls}`}>
+                      {sign.char}
+                    </span>
+                    <span className="min-w-0 flex-1 pr-4 whitespace-pre">{line.content}</span>
+                  </div>
+                );
+              }
+
+              // Side-by-side split pair
+              const left = item.left;
+              const right = item.right;
+              return (
+                <div
+                  key={item.key}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    height: `${vRow.size}px`,
+                    transform: `translateY(${vRow.start}px)`,
+                  }}
+                  className="grid grid-cols-2 leading-[21px]"
+                >
+                  <div
+                    className={`flex min-w-0 items-center border-r border-slate-800 ${
+                      left ? lineBgClass(left.kind) : "bg-slate-950/60"
+                    }`}
+                  >
+                    <span className="w-10 shrink-0 border-r border-slate-800/60 pr-2 text-right text-[11px] text-slate-600 select-none">
+                      {left?.oldLineNo ?? ""}
+                    </span>
+                    <span className="w-4 shrink-0 text-center text-[11px] select-none">
+                      {left ? (
+                        <span className={lineSign(left.kind).cls}>{lineSign(left.kind).char}</span>
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate pr-2 whitespace-pre">
+                      {left?.content ?? ""}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`flex min-w-0 items-center ${
+                      right ? lineBgClass(right.kind) : "bg-slate-950/60"
+                    }`}
+                  >
+                    <span className="w-10 shrink-0 border-r border-slate-800/60 pr-2 text-right text-[11px] text-slate-600 select-none">
+                      {right?.newLineNo ?? ""}
+                    </span>
+                    <span className="w-4 shrink-0 text-center text-[11px] select-none">
+                      {right ? (
+                        <span className={lineSign(right.kind).cls}>{lineSign(right.kind).char}</span>
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate pr-2 whitespace-pre">
+                      {right?.content ?? ""}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {diff?.isTruncated && activeRows.length > 0 && (
+        <div className="flex shrink-0 items-center justify-between border-t border-amber-500/30 bg-amber-950/30 px-3 py-1.5 font-sans text-xs text-amber-200">
+          <span>Output truncated at 20,000 lines for responsiveness.</span>
+          <button
+            type="button"
+            onClick={() => setForceLargeForKey(keyStr)}
+            className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] hover:bg-amber-500/25"
+          >
+            Load Full Diff
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

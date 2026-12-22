@@ -3,9 +3,20 @@ use std::sync::Arc;
 
 use tauri::State;
 use tine_git::cli::detect_git;
+use tine_git::cli::diff::{
+    get_commit_detail as cli_get_commit_detail, get_file_diff as cli_get_file_diff,
+};
 use tine_git::cli::status::get_status as cli_get_status;
+use tine_git::cli::write::{
+    create_commit as cli_create_commit, discard_files as cli_discard_files,
+    stage_all as cli_stage_all, stage_files as cli_stage_files, unstage_all as cli_unstage_all,
+    unstage_files as cli_unstage_files,
+};
 use tine_git::error::SerializableError;
-use tine_git::types::{CommandLogEntry, GitEnvironment, GraphPage, GraphQuery, StatusSummary};
+use tine_git::types::{
+    CommandLogEntry, CommitDetail, CommitResult, DiffTarget, FileDiff, GitEnvironment, GraphPage,
+    GraphQuery, StatusSummary,
+};
 
 use crate::state::{AppState, OpenedRepo};
 
@@ -114,6 +125,146 @@ pub async fn get_graph_next_page(
         .map_err(|e| e.to_serializable())?;
     session
         .next_page(page_size.unwrap_or(DEFAULT_PAGE_SIZE))
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn get_file_diff(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    target: DiffTarget,
+    force_large: Option<bool>,
+) -> Result<FileDiff, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let repo_path = ctx.repo_path();
+    let workdir = ctx.handle.workdir().map(PathBuf::from);
+    let runner = state.runner();
+    cli_get_file_diff(
+        &runner,
+        &repo_path,
+        workdir.as_deref(),
+        &target,
+        force_large.unwrap_or(false),
+    )
+    .await
+    .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn get_commit_detail(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    oid: String,
+) -> Result<CommitDetail, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let repo_path = ctx.repo_path();
+    let runner = state.runner();
+    cli_get_commit_detail(&ctx.handle, &runner, &repo_path, &oid)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn get_last_commit_message(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+) -> Result<Option<String>, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    tokio::task::spawn_blocking(move || ctx.handle.last_commit_message())
+        .await
+        .map_err(|e| tine_git::error::GitError::Internal(e.to_string()).to_serializable())?
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn stage_files(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    paths: Vec<String>,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    let runner = state.runner();
+    cli_stage_files(&runner, &workdir, &paths)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn stage_all(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    let runner = state.runner();
+    cli_stage_all(&runner, &workdir)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn unstage_files(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    paths: Vec<String>,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    let has_head = ctx.handle.has_head_commit();
+    let runner = state.runner();
+    cli_unstage_files(&runner, &workdir, &paths, has_head)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn unstage_all(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    let has_head = ctx.handle.has_head_commit();
+    let runner = state.runner();
+    cli_unstage_all(&runner, &workdir, has_head)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn discard_files(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    tracked_paths: Vec<String>,
+    untracked_paths: Vec<String>,
+) -> Result<(), SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    let runner = state.runner();
+    cli_discard_files(&runner, &workdir, &tracked_paths, &untracked_paths)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn create_commit(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    message: String,
+    amend: bool,
+) -> Result<CommitResult, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let _guard = ctx.write_lock.lock().await;
+    let runner = state.runner();
+    cli_create_commit(&runner, &workdir, &message, amend)
         .await
         .map_err(|e| e.to_serializable())
 }

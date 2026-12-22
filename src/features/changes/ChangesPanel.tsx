@@ -1,84 +1,210 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
-  FileText,
   FolderGit2,
+  GitCommitHorizontal,
   Loader2,
+  Minus,
+  Plus,
+  RotateCcw,
 } from "lucide-react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { DiffViewer } from "@/features/diff/DiffViewer";
 import { conflictLabel, statusBadgeMeta } from "@/lib/format";
-import type { StatusEntry, StatusSummary } from "@/lib/types";
+import { ipc, normalizeAppError } from "@/lib/ipc";
+import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
+import { useUiStore } from "@/stores/uiStore";
 
 interface ChangesPanelProps {
+  repoId: string;
   status: StatusSummary | undefined;
   isLoading: boolean;
   isBare: boolean;
 }
 
-function FileListSection({
-  title,
-  entries,
-  mode,
-  accentClass,
-}: {
-  title: string;
-  entries: StatusEntry[];
-  mode: "staged" | "unstaged" | "untracked";
-  accentClass: string;
-}) {
-  if (entries.length === 0) return null;
+type SelectedChange =
+  | { section: "staged"; entry: StatusEntry }
+  | { section: "unstaged"; entry: StatusEntry }
+  | { section: "untracked"; entry: StatusEntry };
 
-  return (
-    <section className="rounded-lg border border-slate-800/90 bg-[var(--tine-panel)]">
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-3 py-2">
-        <span className={`text-xs font-semibold tracking-wide uppercase ${accentClass}`}>
-          {title}
-        </span>
-        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
-          {entries.length}
-        </span>
-      </div>
-      <ul className="divide-y divide-slate-800/60">
-        {entries.map((entry) => {
-          const kind = mode === "staged" ? entry.indexStatus : entry.worktreeStatus;
-          const badge = statusBadgeMeta(kind);
-          return (
-            <li
-              key={`${mode}-${entry.path}-${entry.origPath ?? ""}`}
-              className="flex items-center gap-2.5 px-3 py-1.5 text-xs hover:bg-slate-800/50"
-            >
-              <span
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
-              >
-                {badge.label}
-              </span>
-              <FileText className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-              <div className="min-w-0 flex-1 truncate font-mono text-[12px] text-slate-200">
-                {entry.origPath ? (
-                  <span>
-                    <span className="text-slate-400">{entry.origPath}</span>
-                    <span className="mx-1.5 text-slate-500">→</span>
-                    <span>{entry.path}</span>
-                  </span>
-                ) : (
-                  entry.path
-                )}
-              </div>
-              {entry.isSubmodule && (
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                  submodule
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
+function selectionKey(sel: SelectedChange | null): string | null {
+  if (!sel) return null;
+  return `${sel.section}:${sel.entry.path}:${sel.entry.origPath ?? ""}`;
 }
 
-export function ChangesPanel({ status, isLoading, isBare }: ChangesPanelProps) {
+export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanelProps) {
+  const queryClient = useQueryClient();
+  const setLastError = useUiStore((s) => s.setLastError);
+
+  const [selected, setSelected] = useState<SelectedChange | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
+
+  const [commitMessage, setCommitMessage] = useState("");
+  const [amend, setAmend] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [commitNotice, setCommitNotice] = useState<string | null>(null);
+
+  const staged = useMemo(() => status?.staged ?? [], [status?.staged]);
+  const unstaged = useMemo(() => status?.unstaged ?? [], [status?.unstaged]);
+  const untracked = useMemo(() => status?.untracked ?? [], [status?.untracked]);
+  const conflicted = useMemo(() => status?.conflicted ?? [], [status?.conflicted]);
+
+  const unstagedCombined: SelectedChange[] = useMemo(
+    () => [
+      ...unstaged.map((entry): SelectedChange => ({ section: "unstaged", entry })),
+      ...untracked.map((entry): SelectedChange => ({ section: "untracked", entry })),
+    ],
+    [unstaged, untracked],
+  );
+
+  // Keep selected file valid across status updates (e.g. after staging/committing)
+  useEffect(() => {
+    const allItems: SelectedChange[] = [
+      ...staged.map((entry): SelectedChange => ({ section: "staged", entry })),
+      ...unstagedCombined,
+    ];
+    if (allItems.length === 0) {
+      setSelected(null);
+      return;
+    }
+    const curKey = selectionKey(selected);
+    const stillPresent = allItems.find((item) => selectionKey(item) === curKey);
+    if (!stillPresent) {
+      setSelected(allItems[0]);
+    }
+  }, [staged, unstagedCombined, selected]);
+
+  // Reset form state when switching repositories
+  useEffect(() => {
+    setSelected(null);
+    setConfirmDiscardKey(null);
+    setCommitMessage("");
+    setAmend(false);
+    setCommitNotice(null);
+  }, [repoId]);
+
+  const invalidateAfterMutation = useCallback(
+    async (refreshGraph: boolean) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["repo", repoId, "status"] }),
+        queryClient.invalidateQueries({ queryKey: ["repo", repoId, "diff"] }),
+        queryClient.invalidateQueries({ queryKey: ["commandLog"] }),
+        ...(refreshGraph
+          ? [
+              queryClient.invalidateQueries({ queryKey: ["repo", repoId, "overview"] }),
+              queryClient.invalidateQueries({ queryKey: ["repo", repoId, "graph"] }),
+            ]
+          : []),
+      ]);
+    },
+    [queryClient, repoId],
+  );
+
+  const runAction = useCallback(
+    async (key: string, fn: () => Promise<void>, refreshGraph = false) => {
+      setBusyKey(key);
+      setLastError(null);
+      setConfirmDiscardKey(null);
+      try {
+        await fn();
+        await invalidateAfterMutation(refreshGraph);
+      } catch (err) {
+        setLastError(normalizeAppError(err));
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [invalidateAfterMutation, setLastError],
+  );
+
+  const handleStageEntry = (entry: StatusEntry) => {
+    const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
+    void runAction(`stage:${entry.path}`, () => ipc.stageFiles(repoId, paths));
+  };
+
+  const handleUnstageEntry = (entry: StatusEntry) => {
+    const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
+    void runAction(`unstage:${entry.path}`, () => ipc.unstageFiles(repoId, paths));
+  };
+
+  const handleDiscardItem = (item: SelectedChange) => {
+    const key = selectionKey(item);
+    if (confirmDiscardKey !== key) {
+      setConfirmDiscardKey(key);
+      return;
+    }
+    const tracked = item.section === "unstaged" ? [item.entry.path] : [];
+    const untrackedPaths = item.section === "untracked" ? [item.entry.path] : [];
+    void runAction(`discard:${item.entry.path}`, () =>
+      ipc.discardFiles(repoId, tracked, untrackedPaths),
+    );
+  };
+
+  const handleToggleAmend = async (checked: boolean) => {
+    setAmend(checked);
+    if (checked && !commitMessage.trim()) {
+      try {
+        const lastMsg = await ipc.getLastCommitMessage(repoId);
+        if (lastMsg) {
+          setCommitMessage(lastMsg);
+        }
+      } catch (err) {
+        setLastError(normalizeAppError(err));
+      }
+    }
+  };
+
+  const canCommit =
+    !committing &&
+    commitMessage.trim().length > 0 &&
+    (staged.length > 0 || amend) &&
+    conflicted.length === 0;
+
+  const handleCommit = useCallback(async () => {
+    if (!canCommit) return;
+    setCommitting(true);
+    setLastError(null);
+    setCommitNotice(null);
+    try {
+      const res = await ipc.createCommit(repoId, commitMessage, amend);
+      setCommitMessage("");
+      setAmend(false);
+      setCommitNotice(
+        res.oid ? `${amend ? "Amended" : "Committed"} ${res.oid.slice(0, 7)}` : res.summary,
+      );
+      await invalidateAfterMutation(true);
+    } catch (err) {
+      setLastError(normalizeAppError(err));
+    } finally {
+      setCommitting(false);
+    }
+  }, [amend, canCommit, commitMessage, invalidateAfterMutation, repoId, setLastError]);
+
+  const handleCommitKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      void handleCommit();
+    }
+  };
+
+  const diffTarget: DiffTarget | null = useMemo(() => {
+    if (!selected) return null;
+    if (selected.section === "staged") {
+      return { kind: "worktreeStaged", path: selected.entry.path };
+    }
+    if (selected.section === "untracked") {
+      return { kind: "untracked", path: selected.entry.path };
+    }
+    return { kind: "worktreeUnstaged", path: selected.entry.path };
+  }, [selected]);
+
+  const firstLineLen = commitMessage.split("\n")[0]?.length ?? 0;
+
   if (isBare) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-400">
@@ -97,22 +223,21 @@ export function ChangesPanel({ status, isLoading, isBare }: ChangesPanelProps) {
     );
   }
 
-  const staged = status?.staged ?? [];
-  const unstaged = status?.unstaged ?? [];
-  const untracked = status?.untracked ?? [];
-  const conflicted = status?.conflicted ?? [];
-  const totalChanges = staged.length + unstaged.length + untracked.length + conflicted.length;
+  const totalChanges = staged.length + unstagedCombined.length + conflicted.length;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
-      {/* Upstream / working tree header */}
-      <div className="flex items-center justify-between border-b border-slate-800 bg-[var(--tine-panel)] px-4 py-2.5 text-xs">
+      {/* Top status bar */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[var(--tine-panel)] px-4 py-2 text-xs">
         <div className="flex items-center gap-3">
-          <span className="font-semibold text-slate-100">Working Tree Changes</span>
+          <span className="font-semibold text-slate-100">Local Changes</span>
           <span className="text-slate-500">
-            {totalChanges === 0 ? "Clean" : `${totalChanges} file${totalChanges === 1 ? "" : "s"}`}
+            {totalChanges === 0
+              ? "Working tree clean"
+              : `${staged.length} staged · ${unstagedCombined.length} unstaged`}
           </span>
         </div>
+
         {status?.upstream && (
           <div className="flex items-center gap-2 text-slate-400">
             <span className="font-mono text-[11px] text-sky-300">{status.upstream}</span>
@@ -132,34 +257,30 @@ export function ChangesPanel({ status, isLoading, isBare }: ChangesPanelProps) {
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-        {totalChanges === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-400">
-            <CheckCircle2 className="h-8 w-8 text-emerald-500/70" />
-            <p className="font-medium text-slate-200">Working tree clean</p>
-            <p className="text-xs text-slate-500">No staged, unstaged, or untracked changes.</p>
-          </div>
-        ) : (
-          <>
+      {/* Main split: file lists + commit box on left, DiffViewer on right */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left column */}
+        <div className="flex w-84 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {/* Conflicted files */}
             {conflicted.length > 0 && (
-              <section className="rounded-lg border border-rose-500/40 bg-rose-950/20">
-                <div className="flex items-center justify-between border-b border-rose-500/30 px-3 py-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-rose-300 uppercase">
+              <section className="border-b border-rose-500/30 bg-rose-950/20">
+                <div className="flex items-center justify-between px-3 py-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-rose-300 uppercase">
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    Unmerged Conflicts
-                  </span>
-                  <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
-                    {conflicted.length}
+                    Conflicts ({conflicted.length})
                   </span>
                 </div>
                 <ul className="divide-y divide-rose-500/20">
                   {conflicted.map((item) => (
                     <li
                       key={item.path}
-                      className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs"
                     >
-                      <span className="truncate font-mono text-rose-100">{item.path}</span>
-                      <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[11px] text-rose-200">
+                      <span className="truncate font-mono text-rose-100" title={item.path}>
+                        {item.path}
+                      </span>
+                      <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200">
                         {conflictLabel(item.kind)}
                       </span>
                     </li>
@@ -168,26 +289,261 @@ export function ChangesPanel({ status, isLoading, isBare }: ChangesPanelProps) {
               </section>
             )}
 
-            <FileListSection
-              title="Staged Changes"
-              entries={staged}
-              mode="staged"
-              accentClass="text-emerald-300"
+            {/* Staged files */}
+            <section className="border-b border-slate-800">
+              <div className="flex items-center justify-between bg-slate-900/50 px-3 py-1.5">
+                <span className="text-[11px] font-semibold tracking-wide text-emerald-300 uppercase">
+                  Staged ({staged.length})
+                </span>
+                {staged.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => void runAction("unstage-all", () => ipc.unstageAll(repoId))}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                  >
+                    Unstage All
+                  </button>
+                )}
+              </div>
+              {staged.length === 0 ? (
+                <div className="px-3 py-3 text-[11px] text-slate-600 italic">
+                  No staged changes
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-800/50">
+                  {staged.map((entry) => {
+                    const item: SelectedChange = { section: "staged", entry };
+                    const isSel = selectionKey(selected) === selectionKey(item);
+                    const badge = statusBadgeMeta(entry.indexStatus);
+                    return (
+                      <li
+                        key={`staged-${entry.path}-${entry.origPath ?? ""}`}
+                        onClick={() => setSelected(item)}
+                        className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
+                          isSel
+                            ? "bg-emerald-500/15 text-white"
+                            : "text-slate-200 hover:bg-slate-800/60"
+                        }`}
+                      >
+                        <span
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span
+                          className="min-w-0 flex-1 truncate font-mono text-[12px]"
+                          title={entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path}
+                        >
+                          {entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleUnstageEntry(entry);
+                          }}
+                          className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-slate-700 hover:text-white group-hover:opacity-100 disabled:opacity-40"
+                          title="Unstage file"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {/* Unstaged + Untracked files */}
+            <section>
+              <div className="flex items-center justify-between bg-slate-900/50 px-3 py-1.5">
+                <span className="text-[11px] font-semibold tracking-wide text-amber-300 uppercase">
+                  Unstaged ({unstagedCombined.length})
+                </span>
+                {unstagedCombined.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => void runAction("stage-all", () => ipc.stageAll(repoId))}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                  >
+                    Stage All
+                  </button>
+                )}
+              </div>
+              {unstagedCombined.length === 0 ? (
+                <div className="flex items-center gap-1.5 px-3 py-3 text-[11px] text-slate-600 italic">
+                  {staged.length === 0 && conflicted.length === 0 ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500/60" />
+                      <span>Nothing to stage</span>
+                    </>
+                  ) : (
+                    <span>All working tree changes staged</span>
+                  )}
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-800/50">
+                  {unstagedCombined.map((item) => {
+                    const key = selectionKey(item)!;
+                    const isSel = selectionKey(selected) === key;
+                    const isConfirming = confirmDiscardKey === key;
+                    const badge = statusBadgeMeta(item.entry.worktreeStatus);
+                    return (
+                      <li
+                        key={key}
+                        onClick={() => {
+                          setSelected(item);
+                          if (confirmDiscardKey && confirmDiscardKey !== key) {
+                            setConfirmDiscardKey(null);
+                          }
+                        }}
+                        className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
+                          isSel
+                            ? "bg-amber-500/12 text-white"
+                            : "text-slate-200 hover:bg-slate-800/60"
+                        }`}
+                      >
+                        <span
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span
+                          className="min-w-0 flex-1 truncate font-mono text-[12px]"
+                          title={item.entry.path}
+                        >
+                          {item.entry.path}
+                        </span>
+
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDiscardItem(item);
+                            }}
+                            className={`rounded px-1 py-0.5 text-[10px] transition ${
+                              isConfirming
+                                ? "bg-rose-600 font-semibold text-white"
+                                : "text-slate-400 opacity-0 hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                            }`}
+                            title={
+                              isConfirming
+                                ? "Click again to permanently discard changes"
+                                : item.section === "untracked"
+                                  ? "Delete untracked file"
+                                  : "Discard working tree changes"
+                            }
+                          >
+                            {isConfirming ? (
+                              "Discard?"
+                            ) : (
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleStageEntry(item.entry);
+                            }}
+                            className="rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-emerald-500/20 hover:text-emerald-300 group-hover:opacity-100 disabled:opacity-40"
+                            title="Stage file"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          </div>
+
+          {/* Commit panel */}
+          <div className="shrink-0 border-t border-slate-800 bg-slate-950/90 p-3">
+            {commitNotice && (
+              <div className="mb-2 flex items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300">
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{commitNotice}</span>
+              </div>
+            )}
+
+            <div className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
+              <span>Commit Message</span>
+              <span
+                className={
+                  firstLineLen > 72
+                    ? "text-amber-400"
+                    : firstLineLen > 50
+                      ? "text-slate-300"
+                      : "text-slate-500"
+                }
+              >
+                {firstLineLen}/72
+              </span>
+            </div>
+
+            <textarea
+              value={commitMessage}
+              onChange={(e) => {
+                setCommitMessage(e.target.value);
+                if (commitNotice) setCommitNotice(null);
+              }}
+              onKeyDown={handleCommitKeyDown}
+              rows={4}
+              placeholder="Summary (first line)&#10;&#10;Optional detailed description..."
+              className="w-full resize-none rounded-md border border-slate-700/80 bg-slate-900 p-2 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500/70"
             />
-            <FileListSection
-              title="Unstaged Changes"
-              entries={unstaged}
-              mode="unstaged"
-              accentClass="text-amber-300"
-            />
-            <FileListSection
-              title="Untracked Files"
-              entries={untracked}
-              mode="untracked"
-              accentClass="text-slate-300"
-            />
-          </>
-        )}
+
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
+                <input
+                  type="checkbox"
+                  checked={amend}
+                  onChange={(e) => void handleToggleAmend(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-emerald-500"
+                />
+                <span>Amend</span>
+              </label>
+
+              <button
+                type="button"
+                disabled={!canCommit}
+                onClick={() => void handleCommit()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                title="Commit staged changes (Ctrl+Enter)"
+              >
+                {committing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <GitCommitHorizontal className="h-3.5 w-3.5" />
+                )}
+                <span>{amend ? "Amend" : "Commit"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right column: Live DiffViewer */}
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <DiffViewer
+            repoId={repoId}
+            target={diffTarget}
+            emptyMessage={
+              totalChanges === 0
+                ? "Working tree clean — no changes to preview."
+                : "Select a file from Staged or Unstaged to inspect its diff."
+            }
+          />
+        </div>
       </div>
     </div>
   );

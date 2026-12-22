@@ -28,6 +28,21 @@ impl std::fmt::Debug for GixRepoHandle {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct CommitMetadata {
+    pub oid: String,
+    pub short_oid: String,
+    pub parents: Vec<String>,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_time: i64,
+    pub committer_name: String,
+    pub committer_email: String,
+    pub commit_time: i64,
+    pub subject: String,
+    pub body: String,
+}
+
 impl GixRepoHandle {
     pub fn discover(path: &Path) -> Result<Self> {
         let repo = gix::ThreadSafeRepository::discover(path).map_err(|_| GitError::NotARepo {
@@ -93,6 +108,81 @@ impl GixRepoHandle {
     pub fn list_refs(&self) -> Result<Vec<RefInfo>> {
         let repo = self.open_local();
         collect_refs(&repo)
+    }
+
+    pub fn has_head_commit(&self) -> bool {
+        let repo = self.open_local();
+        repo.head()
+            .ok()
+            .and_then(|mut h| h.peel_to_commit().ok())
+            .is_some()
+    }
+
+    pub fn last_commit_message(&self) -> Result<Option<String>> {
+        let repo = self.open_local();
+        let Ok(mut head) = repo.head() else {
+            return Ok(None);
+        };
+        let Ok(commit) = head.peel_to_commit() else {
+            return Ok(None);
+        };
+        let decoded = commit
+            .decode()
+            .map_err(|e| GitError::Internal(format!("failed to decode HEAD commit: {e}")))?;
+        Ok(Some(
+            decoded
+                .message
+                .to_str_lossy()
+                .trim_end_matches(['\r', '\n'])
+                .to_string(),
+        ))
+    }
+
+    pub fn read_commit_metadata(&self, oid_hex: &str) -> Result<CommitMetadata> {
+        let oid = ObjectId::from_hex(oid_hex.as_bytes()).map_err(|_| GitError::InvalidInput {
+            message: format!("invalid commit oid: {oid_hex}"),
+        })?;
+        let repo = self.open_local();
+        let commit = repo.find_commit(oid).map_err(|e| GitError::InvalidInput {
+            message: format!("commit not found ({oid_hex}): {e}"),
+        })?;
+        let decoded = commit
+            .decode()
+            .map_err(|e| GitError::Internal(format!("failed to decode commit {oid_hex}: {e}")))?;
+
+        let author = decoded
+            .author()
+            .map_err(|e| GitError::Internal(format!("invalid author signature: {e}")))?;
+        let committer = decoded
+            .committer()
+            .map_err(|e| GitError::Internal(format!("invalid committer signature: {e}")))?;
+
+        let full_msg = decoded.message.to_str_lossy();
+        let (subject, body) = match full_msg.split_once('\n') {
+            Some((first, rest)) => (
+                first.trim_end_matches('\r').to_string(),
+                rest.trim().to_string(),
+            ),
+            None => (full_msg.trim_end_matches('\r').to_string(), String::new()),
+        };
+
+        let oid_str = commit.id.to_hex().to_string();
+        let short_oid = oid_str[..oid_str.len().min(7)].to_string();
+        let parents = decoded.parents().map(|p| p.to_hex().to_string()).collect();
+
+        Ok(CommitMetadata {
+            oid: oid_str,
+            short_oid,
+            parents,
+            author_name: author.name.to_str_lossy().into_owned(),
+            author_email: author.email.to_str_lossy().into_owned(),
+            author_time: author.time().ok().map_or(0, |t| t.seconds),
+            committer_name: committer.name.to_str_lossy().into_owned(),
+            committer_email: committer.email.to_str_lossy().into_owned(),
+            commit_time: committer.time().ok().map_or(0, |t| t.seconds),
+            subject,
+            body,
+        })
     }
 
     pub fn start_graph_session(&self, session_id: String, query: GraphQuery) -> GraphWalkSession {

@@ -3,6 +3,10 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
   CommandLogEntry,
+  CommitDetail,
+  CommitResult,
+  DiffTarget,
+  FileDiff,
   GitEnvironment,
   GraphPage,
   GraphQuery,
@@ -84,6 +88,45 @@ export const ipc = {
 
   getGraphNextPage: (sessionId: string, pageSize = 200): Promise<GraphPage> =>
     call<GraphPage>("get_graph_next_page", { sessionId, pageSize }),
+
+  getFileDiff: (
+    repoId: string,
+    target: DiffTarget,
+    forceLarge = false,
+  ): Promise<FileDiff> =>
+    call<FileDiff>("get_file_diff", { repoId, target, forceLarge }),
+
+  getCommitDetail: (repoId: string, oid: string): Promise<CommitDetail> =>
+    call<CommitDetail>("get_commit_detail", { repoId, oid }),
+
+  getLastCommitMessage: (repoId: string): Promise<string | null> =>
+    call<string | null>("get_last_commit_message", { repoId }),
+
+  stageFiles: (repoId: string, paths: string[]): Promise<void> =>
+    call<void>("stage_files", { repoId, paths }),
+
+  stageAll: (repoId: string): Promise<void> =>
+    call<void>("stage_all", { repoId }),
+
+  unstageFiles: (repoId: string, paths: string[]): Promise<void> =>
+    call<void>("unstage_files", { repoId, paths }),
+
+  unstageAll: (repoId: string): Promise<void> =>
+    call<void>("unstage_all", { repoId }),
+
+  discardFiles: (
+    repoId: string,
+    trackedPaths: string[],
+    untrackedPaths: string[],
+  ): Promise<void> =>
+    call<void>("discard_files", { repoId, trackedPaths, untrackedPaths }),
+
+  createCommit: (
+    repoId: string,
+    message: string,
+    amend: boolean,
+  ): Promise<CommitResult> =>
+    call<CommitResult>("create_commit", { repoId, message, amend }),
 
   getCommandLog: (): Promise<CommandLogEntry[]> =>
     call<CommandLogEntry[]>("get_command_log"),

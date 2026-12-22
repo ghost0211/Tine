@@ -1,0 +1,180 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  Copy,
+  FileText,
+  GitCommitHorizontal,
+  GitMerge,
+  Loader2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { DiffViewer } from "@/features/diff/DiffViewer";
+import { formatExactDate, statusBadgeMeta } from "@/lib/format";
+import { ipc } from "@/lib/ipc";
+import type { DiffTarget } from "@/lib/types";
+
+interface CommitDetailPaneProps {
+  repoId: string;
+  oid: string;
+  onClose: () => void;
+}
+
+export function CommitDetailPane({ repoId, oid, onClose }: CommitDetailPaneProps) {
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+
+  const { data: detail, isLoading, error } = useQuery({
+    queryKey: ["repo", repoId, "commitDetail", oid],
+    queryFn: () => ipc.getCommitDetail(repoId, oid),
+    enabled: Boolean(oid) && ipc.isDesktop(),
+    staleTime: 60_000,
+  });
+
+  // Auto-select first changed file when switching commits
+  useEffect(() => {
+    if (!detail || detail.files.length === 0) {
+      setSelectedPath(null);
+      return;
+    }
+    setSelectedPath((prev) =>
+      prev && detail.files.some((f) => f.path === prev) ? prev : detail.files[0].path,
+    );
+  }, [detail]);
+
+  const diffTarget: DiffTarget | null = useMemo(
+    () => (selectedPath ? { kind: "commitFile", oid, path: selectedPath } : null),
+    [oid, selectedPath],
+  );
+
+  return (
+    <div className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-slate-700/80 bg-[var(--tine-panel)]">
+      {/* Commit metadata header */}
+      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-800 px-4 py-2.5 text-xs">
+        {isLoading && !detail ? (
+          <div className="flex items-center gap-2 text-slate-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+            Loading commit details...
+          </div>
+        ) : error ? (
+          <div className="text-rose-300">
+            Failed to load commit details: {String((error as { message?: string }).message ?? error)}
+          </div>
+        ) : detail ? (
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              {detail.parents.length > 1 ? (
+                <GitMerge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              ) : (
+                <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              )}
+              <h3 className="truncate text-sm font-semibold text-slate-100">
+                {detail.subject || "(no commit message)"}
+              </h3>
+            </div>
+            {detail.body && (
+              <pre className="mt-1 max-h-16 overflow-y-auto font-sans text-[11px] whitespace-pre-wrap text-slate-300">
+                {detail.body}
+              </pre>
+            )}
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-slate-400">
+              <span>
+                {detail.authorName}{" "}
+                <span className="text-slate-500">&lt;{detail.authorEmail}&gt;</span>
+              </span>
+              <span>{formatExactDate(detail.commitTime)}</span>
+              {detail.parents.length > 0 && (
+                <span className="font-mono text-slate-500">
+                  parents: {detail.parents.map((p) => p.slice(0, 7)).join(", ")}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void navigator.clipboard?.writeText(oid)}
+            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
+            title="Copy full commit SHA"
+          >
+            <Copy className="h-3 w-3" />
+            {oid.slice(0, 7)}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            aria-label="Close commit details"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Changed files + Diff split */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex w-72 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
+          <div className="shrink-0 border-b border-slate-800/80 bg-slate-900/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+            Changed Files ({detail?.files.length ?? 0})
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {detail && detail.files.length === 0 ? (
+              <div className="p-3 text-xs text-slate-500 italic">No changed files</div>
+            ) : (
+              <ul className="divide-y divide-slate-800/40">
+                {(detail?.files ?? []).map((file) => {
+                  const badge = statusBadgeMeta(file.status);
+                  const active = file.path === selectedPath;
+                  return (
+                    <li
+                      key={`${file.path}-${file.origPath ?? ""}`}
+                      onClick={() => setSelectedPath(file.path)}
+                      className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
+                        active
+                          ? "bg-emerald-500/15 text-white"
+                          : "text-slate-300 hover:bg-slate-800/60"
+                      }`}
+                    >
+                      <span
+                        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-[11px]"
+                        title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+                      >
+                        {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+                      </span>
+                      {file.isBinary ? (
+                        <span className="shrink-0 font-mono text-[10px] text-slate-500">bin</span>
+                      ) : (
+                        <span className="flex shrink-0 items-center gap-1 font-mono text-[10px]">
+                          {file.additions ? (
+                            <span className="text-emerald-400">+{file.additions}</span>
+                          ) : null}
+                          {file.deletions ? (
+                            <span className="text-rose-400">-{file.deletions}</span>
+                          ) : null}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <DiffViewer
+            repoId={repoId}
+            target={diffTarget}
+            emptyMessage="Select a changed file to inspect its commit diff."
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -23,6 +23,26 @@ pub struct RepoContext {
     pub repo_id: String,
     pub canonical_git_dir: PathBuf,
     pub handle: GixRepoHandle,
+    /// Serializes mutating git operations per repository to prevent `.git/index.lock` contention.
+    pub write_lock: tokio::sync::Mutex<()>,
+}
+
+impl RepoContext {
+    pub fn repo_path(&self) -> PathBuf {
+        self.handle
+            .workdir()
+            .unwrap_or_else(|| self.handle.git_dir())
+            .to_path_buf()
+    }
+
+    pub fn require_workdir(&self) -> Result<PathBuf> {
+        self.handle
+            .workdir()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| GitError::InvalidInput {
+                message: "operation requires a working tree (bare repository)".to_string(),
+            })
+    }
 }
 
 struct SessionEntry {
@@ -96,6 +116,7 @@ impl AppState {
             repo_id: repo_id.clone(),
             canonical_git_dir,
             handle,
+            write_lock: tokio::sync::Mutex::new(()),
         });
 
         if let Ok(mut guard) = self.repos.write() {

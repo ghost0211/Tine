@@ -126,6 +126,7 @@ export function App() {
     void refetchOverview();
     void refetchStatus();
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "graph"] });
+    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "diff"] });
     void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
   }, [activeRepoId, queryClient, refetchOverview, refetchStatus]);
 
@@ -294,6 +295,7 @@ export function App() {
                 <CommitGraphView repoId={currentRepo.repoId} />
               ) : (
                 <ChangesPanel
+                  repoId={currentRepo.repoId}
                   status={status}
                   isLoading={statusLoading}
                   isBare={currentRepo.info.isBare}

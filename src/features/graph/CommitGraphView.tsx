@@ -2,10 +2,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDownWideNarrow,
-  Copy,
   GitBranch,
   GitCommitHorizontal,
-  GitMerge,
   Loader2,
   Search,
   Tag,
@@ -16,6 +14,7 @@ import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import type { GraphRow, RefInfo } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+import { CommitDetailPane } from "./CommitDetailPane";
 import { GraphLaneCell } from "./GraphLaneCell";
 import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
 
@@ -134,11 +133,6 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
       void fetchNextPage();
     }
   }, [virtualItems, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
-
-  const selectedRow = useMemo(
-    () => rows.find((r) => r.commit.oid === selectedCommitOid) ?? null,
-    [rows, selectedCommitOid],
-  );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
@@ -307,45 +301,13 @@ export function CommitGraphView({ repoId }: CommitGraphViewProps) {
         )}
       </div>
 
-      {/* Selected commit inspector strip */}
-      {selectedRow && (
-        <div className="border-t border-slate-800 bg-[var(--tine-panel)] px-4 py-3 text-xs">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                {selectedRow.isMerge ? (
-                  <GitMerge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                ) : (
-                  <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                )}
-                <h3 className="truncate text-sm font-medium text-slate-100">
-                  {selectedRow.commit.subject || "(no commit message)"}
-                </h3>
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-400">
-                <span>
-                  {selectedRow.commit.authorName}{" "}
-                  <span className="text-slate-500">&lt;{selectedRow.commit.authorEmail}&gt;</span>
-                </span>
-                <span>{formatExactDate(selectedRow.commit.commitTime)}</span>
-                {selectedRow.commit.parents.length > 0 && (
-                  <span className="font-mono text-[11px] text-slate-500">
-                    parents: {selectedRow.commit.parents.map((p) => p.slice(0, 7)).join(", ")}
-                  </span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => void navigator.clipboard?.writeText(selectedRow.commit.oid)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
-              title="Copy full commit SHA"
-            >
-              <Copy className="h-3 w-3" />
-              {selectedRow.commit.shortOid}
-            </button>
-          </div>
-        </div>
+      {/* Selected commit detail & file diff pane */}
+      {selectedCommitOid && (
+        <CommitDetailPane
+          repoId={repoId}
+          oid={selectedCommitOid}
+          onClose={() => setSelectedCommitOid(null)}
+        />
       )}
     </div>
   );

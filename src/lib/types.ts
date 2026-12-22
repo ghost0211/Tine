@@ -185,3 +185,72 @@ export interface CommandLogEntry {
   stderrPreview: string | null;
   succeeded: boolean;
 }
+
+export type DiffLineKind = "context" | "addition" | "deletion" | "noNewline";
+
+export interface DiffLine {
+  kind: DiffLineKind;
+  oldLineNo: number | null;
+  newLineNo: number | null;
+  content: string;
+  eol: string;
+}
+
+export interface DiffHunk {
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: DiffLine[];
+}
+
+export interface FileDiff {
+  oldPath: string | null;
+  newPath: string | null;
+  status: FileChangeKind;
+  isBinary: boolean;
+  isTruncated: boolean;
+  totalBytes: number;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+  rawHeaders: string[];
+}
+
+export type DiffTarget =
+  | { kind: "worktreeUnstaged"; path: string }
+  | { kind: "worktreeStaged"; path: string }
+  | { kind: "untracked"; path: string }
+  | { kind: "commitFile"; oid: string; path: string };
+
+export interface CommitFileChange {
+  path: string;
+  origPath: string | null;
+  status: FileChangeKind;
+  additions: number | null;
+  deletions: number | null;
+  isBinary: boolean;
+}
+
+export interface CommitDetail {
+  oid: string;
+  shortOid: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  committerName: string;
+  committerEmail: string;
+  commitTime: number;
+  subject: string;
+  body: string;
+  files: CommitFileChange[];
+}
+
+export interface CommitResult {
+  oid: string | null;
+  summary: string;
+}
+
+export type DiffViewMode = "unified" | "split";
