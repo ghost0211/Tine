@@ -41,6 +41,7 @@ interface UiState {
   selectedCommitOid: string | null;
   graphRevealOid: string | null;
   pendingChangesPath: string | null;
+  pendingCommitFile: { oid: string; path: string } | null;
   graphScope: GraphScope;
   graphSort: GraphSortOrder;
   graphSearch: string;
@@ -72,6 +73,7 @@ export const useUiStore = create<UiState>((set) => ({
   selectedCommitOid: null,
   graphRevealOid: null,
   pendingChangesPath: null,
+  pendingCommitFile: null,
   graphScope: "allRefs",
   graphSort: "commitTime",
   graphSearch: "",
@@ -98,6 +100,8 @@ export const useUiStore = create<UiState>((set) => ({
         recentRepoPaths,
         selectedCommitOid: null,
         graphRevealOid: null,
+        pendingChangesPath: null,
+        pendingCommitFile: null,
         lastError: null,
       };
     }),
@@ -112,10 +116,12 @@ export const useUiStore = create<UiState>((set) => ({
         activeRepoId,
         selectedCommitOid: null,
         graphRevealOid: null,
+        pendingChangesPath: null,
+        pendingCommitFile: null,
       };
     }),
 
-  setActiveRepoId: (repoId) => set({ activeRepoId: repoId, selectedCommitOid: null }),
+  setActiveRepoId: (repoId) => set({ activeRepoId: repoId, selectedCommitOid: null, graphRevealOid: null, pendingChangesPath: null, pendingCommitFile: null }),
   setActiveView: (activeView) => set({ activeView }),
   setSelectedCommitOid: (selectedCommitOid) => set({ selectedCommitOid }),
   setGraphRevealOid: (graphRevealOid) => set({ graphRevealOid }),

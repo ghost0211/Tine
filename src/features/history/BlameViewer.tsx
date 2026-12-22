@@ -128,7 +128,7 @@ export function BlameViewer({
       ),
     enabled: Boolean(target) && ipc.isDesktop(),
     staleTime: target?.mode === "worktree" ? 5_000 : 5 * 60_000,
-    gcTime: 30 * 60_000,
+    gcTime: workspace.blameForceLarge ? 0 : 5 * 60_000,
   });
 
   const rows = useMemo(
@@ -142,6 +142,10 @@ export function BlameViewer({
     estimateSize: () => ROW_HEIGHT,
     overscan: 28,
   });
+
+  useEffect(() => () => {
+    previousSeqRef.current += 1;
+  }, [targetKey, workspace.blameOptions]);
 
   useEffect(() => {
     setPopover(null);
@@ -242,9 +246,10 @@ export function BlameViewer({
       path: workspace.historyPath,
     };
   };
-  const headVersionLabel = workspace.fromHead
-    ? "HEAD"
-    : workspace.start.oid.slice(0, 7);
+  const headVersionLabel =
+    workspace.fromHead && workspace.start.oid === worktreeHeadOid
+      ? "HEAD"
+      : workspace.start.oid.slice(0, 7);
   const canBlameHeadVersion = target.mode === "worktree" && headVersionTarget() !== null;
 
   const handleBlameHeadVersion = () => {
@@ -294,6 +299,7 @@ export function BlameViewer({
     } catch (err) {
       const current = useHistoryStore.getState().workspace;
       if (
+        seq === previousSeqRef.current &&
         current &&
         current.id === workspace.id &&
         current.repoId === repoId &&

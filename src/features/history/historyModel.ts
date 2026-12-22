@@ -416,6 +416,7 @@ export interface BlameRow {
 export function buildBlameRows(
   result: Pick<BlameResult, "lines" | "groups" | "commits">,
 ): BlameRow[] {
+  const dates = result.commits.map((commit) => formatBlameDate(commit.authorTime));
   const rows: BlameRow[] = result.lines.map((line, index) => {
     const origin = result.groups[line.groupIndex] ?? null;
     const commit =
@@ -430,7 +431,7 @@ export function buildBlameRows(
       commit,
       commitKey,
       authorLabel: formatBlameAuthor(commit),
-      dateLabel: formatBlameDate(commit?.authorTime ?? 0),
+      dateLabel: origin?.commitIndex != null ? dates[origin.commitIndex] ?? "" : "",
       commitLabel: formatBlameCommitLabel(commit),
       isGroupStart: false,
       isGroupEnd: false,

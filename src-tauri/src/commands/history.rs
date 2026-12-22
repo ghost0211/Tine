@@ -37,10 +37,6 @@ impl TaskCancel {
         self.rx.clone()
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.rx.as_ref().is_some_and(|rx| *rx.borrow())
-    }
-
     async fn wait_cancelled(&mut self) {
         match self.rx.as_mut() {
             Some(rx) => loop {
@@ -73,7 +69,7 @@ pub async fn start_file_history(
     task_id: Option<String>,
 ) -> Result<FileHistoryPage, SerializableError> {
     let state_arc = Arc::clone(&state);
-    let task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
+    let mut task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
     let session = Arc::new(
@@ -81,16 +77,16 @@ pub async fn start_file_history(
             .await
             .map_err(|e| e.to_serializable())?,
     );
-    let page = session
-        .next_page(page_size.unwrap_or(DEFAULT_HISTORY_PAGE_SIZE), None)
-        .await
-        .map_err(|e| e.to_serializable())?;
-    if task.is_cancelled() {
-        session.shutdown();
-        return Err(GitError::Cancelled.to_serializable());
+    // Register before reading so closing the repository also stops a slow first page.
+    state.register_history_session(&repo_id, Arc::clone(&session));
+    let page = tokio::select! {
+        result = session.next_page(page_size.unwrap_or(DEFAULT_HISTORY_PAGE_SIZE), None) => result,
+        _ = task.wait_cancelled() => Err(GitError::Cancelled),
+    };
+    if !matches!(&page, Ok(page) if page.has_more) {
+        let _ = state.close_history_session(&repo_id, session.session_id());
     }
-    state.register_history_session(&repo_id, session);
-    Ok(page)
+    page.map_err(|err| err.to_serializable())
 }
 
 #[tauri::command]
@@ -109,6 +105,9 @@ pub async fn get_file_history_next_page(
         .map_err(|e| e.to_serializable())?;
     tokio::select! {
         result = session.next_page(page_size.unwrap_or(DEFAULT_HISTORY_PAGE_SIZE), cursor) => {
+            if matches!(&result, Ok(page) if !page.has_more) {
+                let _ = state.close_history_session(&repo_id, &session_id);
+            }
             result.map_err(|e| e.to_serializable())
         }
         _ = task.wait_cancelled() => {

@@ -53,7 +53,7 @@ export function HistoryFilePane({
       ),
     enabled: Boolean(target) && ipc.isDesktop(),
     staleTime: 5 * 60_000,
-    gcTime: 30 * 60_000,
+    gcTime: workspace.fileForceLarge ? 0 : 5 * 60_000,
   });
 
   if (!target) {

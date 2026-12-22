@@ -23,7 +23,7 @@ use crate::types::{
 };
 
 const MAX_COMMAND_LOG_ENTRIES: usize = 500;
-const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_STREAM_STDERR_BYTES: usize = 1024 * 1024;
 

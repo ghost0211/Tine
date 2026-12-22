@@ -75,7 +75,7 @@ export function HistoryChangesPane({
       ipc.getHistoricalFileDiff(repoId, request!, signal),
     enabled: Boolean(request) && ipc.isDesktop(),
     staleTime: 60_000,
-    gcTime: 30 * 60_000,
+    gcTime: forceLarge ? 0 : 5 * 60_000,
   });
 
   if (!target) {

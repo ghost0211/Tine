@@ -1758,3 +1758,91 @@ async fn all_history_read_apis_keep_repository_state_unchanged() {
         "read-only history APIs changed repository state"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn blame_uses_real_paths_for_git_quoted_rename_and_previous() {
+    let fx = Fixture::new();
+    let old = "old\t名.txt";
+    let new = "now\"\\名.txt";
+    fx.write(old, b"one\ntwo\nthree\nfour\n");
+    fx.commit_all("first");
+    let root = fx.head();
+    fx.git(&["mv", old, new]);
+    fx.write(new, b"one\nNEW\nthree\nfour\n");
+    fx.commit_all("change while renaming");
+    let result = fx.blame_result(Some(fx.head()), new).await;
+    let group = &result.groups[result.lines[1].group_index as usize];
+    assert_eq!(group.path, new);
+    let previous = group.previous.as_ref().unwrap();
+    assert_eq!(previous.path, old);
+    let target = get_previous_blame_target(
+        &fx.handle,
+        &PreviousBlameRequest {
+            commit_oid: fx.head(),
+            previous_oid: previous.oid.clone(),
+            path: group.path.clone(),
+            previous_path: previous.path.clone(),
+            original_line_no: 2,
+        },
+    )
+    .unwrap();
+    assert_eq!(target.oid, root);
+    assert_eq!(target.path, old);
+    assert_eq!(target.line, Some(2));
+}
+
+#[tokio::test]
+async fn history_allows_record_separator_in_subject() {
+    let fx = Fixture::new();
+    fx.write("f", b"one\n");
+    fx.commit_all("\u{1e}literal subject");
+    let (entries, _) = fx.collect_history(None, "f", 1).await;
+    assert_eq!(entries[0].subject, "\u{1e}literal subject");
+}
+
+#[tokio::test]
+async fn history_blame_disables_textconv() {
+    let fx = Fixture::new();
+    fx.write("f.txt", b"one\ntwo\n");
+    fx.write(".gitattributes", b"*.txt diff=convert\n");
+    fx.git(&["config", "diff.convert.textconv", "git version"]);
+    fx.commit_all("original");
+    let result = fx.blame_result(Some(fx.head()), "f.txt").await;
+    assert_eq!(result.lines[0].content, "one");
+    assert_eq!(result.lines[1].content, "two");
+}
+
+#[tokio::test]
+async fn shallow_boundary_is_a_local_root_for_both_diff_views() {
+    let fx = Fixture::new();
+    fx.write("f", b"base\n");
+    fx.commit_all("base");
+    fx.write("f", b"changed\n");
+    fx.commit_all("boundary");
+    let oid = fx.head();
+    // Model a shallow boundary even when another ref has retained the parent object.
+    fs::write(fx.handle.git_dir().join("shallow"), format!("{oid}\n")).unwrap();
+    let detail = tine_git::cli::diff::get_commit_detail(&fx.handle, &fx.runner, fx.path(), &oid)
+        .await
+        .unwrap();
+    assert!(detail.parents.is_empty());
+    let diff = get_historical_file_diff(
+        &fx.runner,
+        &fx.handle,
+        fx.path(),
+        &HistoricalFileDiffRequest {
+            oid,
+            path: "f".to_string(),
+            old_path: None,
+            parent_index: None,
+            force_large: false,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(diff.base_oid.is_none());
+    assert_eq!(diff.diff.additions, 1);
+    assert_eq!(diff.diff.deletions, 0);
+}

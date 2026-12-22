@@ -371,6 +371,10 @@ impl AppState {
         if let (Ok(mut sessions), Ok(mut order)) =
             (self.history_sessions.lock(), self.history_order.lock())
         {
+            if self.get_repo(repo_id).is_err() {
+                session.shutdown();
+                return;
+            }
             while order.len() >= MAX_ACTIVE_HISTORY_SESSIONS {
                 if let Some(evicted) = order.pop_front()
                     && let Some(entry) = sessions.remove(&evicted)

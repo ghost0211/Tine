@@ -65,19 +65,17 @@ fn metadata_text(line: &[u8]) -> Result<&str> {
     std::str::from_utf8(line).map_err(|_| invalid("Blame metadata is not valid UTF-8."))
 }
 
-fn split_line_endings(input: &[u8]) -> Vec<&[u8]> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for (idx, &byte) in input.iter().enumerate() {
-        if byte == b'\n' {
-            lines.push(&input[start..idx]);
-            start = idx + 1;
-        }
+// Git C-quotes control characters, quotes and backslashes even with core.quotePath=false.
+fn parse_filename(raw: &str) -> Result<String> {
+    if !raw.starts_with('"') {
+        return Ok(raw.to_owned());
     }
-    if start < input.len() {
-        lines.push(&input[start..]);
+    let (decoded, used) = gix::quote::ansi_c::undo(raw.as_bytes().into())
+        .map_err(|_| invalid("Malformed quoted blame path."))?;
+    if used != raw.len() {
+        return Err(invalid("Unexpected data after quoted blame path."));
     }
-    lines
+    Ok(metadata_text(decoded.as_ref())?.to_owned())
 }
 
 fn parse_metadata_line(raw: &[u8], metadata: &mut RawMetadata) -> Result<()> {
@@ -117,7 +115,7 @@ fn parse_metadata_line(raw: &[u8], metadata: &mut RawMetadata) -> Result<()> {
     } else if let Some(rest) = line.strip_prefix("summary ") {
         metadata.summary = Some(rest.to_string());
     } else if let Some(rest) = line.strip_prefix("filename ") {
-        metadata.filename = Some(rest.to_string());
+        metadata.filename = Some(parse_filename(rest)?);
     } else if let Some(rest) = line.strip_prefix("previous ") {
         let (oid, path) = rest
             .split_once(' ')
@@ -127,7 +125,7 @@ fn parse_metadata_line(raw: &[u8], metadata: &mut RawMetadata) -> Result<()> {
         }
         metadata.previous = Some(BlamePrevious {
             oid: oid.to_string(),
-            path: path.to_string(),
+            path: parse_filename(path)?,
         });
     } else if line == "boundary" {
         metadata.boundary = true;
@@ -176,9 +174,7 @@ fn resolve_group_origin(
     commits: &mut Vec<BlameCommit>,
     commit_index_by_oid: &mut HashMap<String, u32>,
     origin_by_oid: &mut HashMap<String, BlameOriginGroup>,
-    expected_path: &str,
-    group_index: u32,
-) -> Result<u32> {
+) -> Result<BlameOriginGroup> {
     let zero = is_zero_oid(oid);
     if zero {
         let path = if let Some(path) = metadata.filename.clone() {
@@ -190,16 +186,14 @@ fn resolve_group_origin(
                 "Uncommitted blame group is missing filename metadata.",
             ));
         };
-        origin_by_oid.insert(
-            oid.to_string(),
-            BlameOriginGroup {
-                commit_index: None,
-                path,
-                previous: None,
-                boundary: false,
-            },
-        );
-        return Ok(group_index);
+        let origin = BlameOriginGroup {
+            commit_index: None,
+            path,
+            previous: None,
+            boundary: false,
+        };
+        origin_by_oid.insert(oid.to_string(), origin.clone());
+        return Ok(origin);
     }
 
     let commit_index = if let Some(&idx) = commit_index_by_oid.get(oid) {
@@ -261,13 +255,7 @@ fn resolve_group_origin(
             ))
         })?
     };
-    let _ = expected_path;
-
-    // Each contiguous porcelain group gets its own origin group entry even when
-    // the same commit metadata is reused, so per-block filename/previous data is
-    // never conflated across groups.
-    let _ = origin;
-    Ok(group_index)
+    Ok(origin)
 }
 
 /// Parses `git blame --porcelain` output.
@@ -277,7 +265,7 @@ fn resolve_group_origin(
 /// final line's EOL is corrected from that source-level fact.
 pub fn parse_blame_porcelain(
     input: &[u8],
-    expected_path: &str,
+    _expected_path: &str,
     trailing_newline: bool,
 ) -> Result<ParsedBlame> {
     let mut commits: Vec<BlameCommit> = Vec::new();
@@ -290,7 +278,7 @@ pub fn parse_blame_porcelain(
     let mut open: Option<OpenGroup> = None;
     let mut last_final_line = 0u32;
 
-    for raw_line in split_line_endings(input) {
+    for raw_line in input.split(|&b| b == b'\n') {
         if raw_line.is_empty() {
             continue;
         }
@@ -303,38 +291,13 @@ pub fn parse_blame_porcelain(
             };
             if group.origin_index.is_none() {
                 let group_index = groups.len() as u32;
-                let _ = resolve_group_origin(
+                groups.push(resolve_group_origin(
                     &group.oid,
                     &group.metadata,
                     &mut commits,
                     &mut commit_index_by_oid,
                     &mut origin_by_oid,
-                    expected_path,
-                    group_index,
-                )?;
-                let origin = if is_zero_oid(&group.oid) {
-                    origin_by_oid
-                        .get(&group.oid)
-                        .cloned()
-                        .ok_or_else(|| invalid("missing uncommitted origin metadata"))?
-                } else if group.metadata.any {
-                    origin_by_oid
-                        .get(&group.oid)
-                        .cloned()
-                        .ok_or_else(|| invalid("missing blame origin metadata"))?
-                } else {
-                    origin_by_oid
-                        .get(&group.oid)
-                        .cloned()
-                        .ok_or_else(|| invalid("missing blame origin metadata"))?
-                };
-                let _ = origin;
-                // Build a fresh group entry from the cached metadata for this block.
-                let cached = origin_by_oid
-                    .get(&group.oid)
-                    .cloned()
-                    .ok_or_else(|| invalid("missing blame origin metadata"))?;
-                groups.push(cached);
+                )?);
                 group.origin_index = Some(group_index);
             }
             let group_index = group.origin_index.unwrap_or(0);
@@ -347,14 +310,8 @@ pub fn parse_blame_porcelain(
             let content = std::str::from_utf8(content_bytes)
                 .map_err(|_| invalid("Blame line content is not valid UTF-8."))?
                 .to_string();
-            if pending.final_line != last_final_line.saturating_add(1) && last_final_line != 0 {
+            if pending.final_line != last_final_line.saturating_add(1) {
                 return Err(invalid("Blame final line numbers are not contiguous."));
-            }
-            if pending.final_line == 1 && last_final_line != 0 {
-                return Err(invalid("Blame final line numbers restarted unexpectedly."));
-            }
-            if pending.final_line == 0 {
-                return Err(invalid("Blame line number must be positive."));
             }
             last_final_line = pending.final_line;
             if is_zero_oid(&pending.oid) {
@@ -379,11 +336,10 @@ pub fn parse_blame_porcelain(
 
         // A header line starts with a hex digit or a-z? OID is hex; metadata lines
         // start with known field names. Distinguish headers by first token hex OID.
-        let mut first_space = raw_line
+        let first_space = raw_line
             .iter()
             .position(|&b| b == b' ')
             .unwrap_or(raw_line.len());
-        let _ = &mut first_space;
         let first = &raw_line[..first_space];
         let is_header = is_valid_oid(std::str::from_utf8(first).unwrap_or(""));
         if is_header {

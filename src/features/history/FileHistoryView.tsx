@@ -63,14 +63,15 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
       workspace.historyPath,
     ),
     initialPageParam: null as { sessionId: string; cursor: string } | null,
-    queryFn: ({ pageParam, signal }) =>
-      pageParam
+    // A consumed cursor cannot be replayed. Keep a pending next page in the
+    // query cache across Show Commit. Closing the workspace stops its session.
+    queryFn: (context) =>
+      context.pageParam
         ? ipc.getFileHistoryNextPage(
             repoId,
-            pageParam.sessionId,
-            pageParam.cursor,
+            context.pageParam.sessionId,
+            context.pageParam.cursor,
             PAGE_SIZE,
-            signal,
           )
         : ipc.startFileHistory(
             repoId,
@@ -79,14 +80,15 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
               path: workspace.historyPath,
             },
             PAGE_SIZE,
-            signal,
+            context.signal,
           ),
     getNextPageParam: (lastPage) =>
       lastPage.hasMore && lastPage.nextCursor
         ? { sessionId: lastPage.sessionId, cursor: lastPage.nextCursor }
         : undefined,
     staleTime: Number.POSITIVE_INFINITY,
-    gcTime: 30 * 60_000,
+    retry: false,
+    gcTime: 5 * 60_000,
     enabled: ipc.isDesktop(),
   });
 
@@ -95,7 +97,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
     [query.data],
   );
   const sessionId = query.data?.pages[0]?.sessionId ?? null;
-  const hasNextPage = Boolean(query.hasNextPage);
+  const hasNextPage = Boolean(query.hasNextPage) && !query.isFetchNextPageError;
   const isFetchingNextPage = query.isFetchingNextPage;
 
   useEffect(() => {
@@ -336,7 +338,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
             <span>
-              {workspace.fromHead ? "History from HEAD" : "History at commit"}{" "}
+              {workspace.fromHead && headOid === workspace.start.oid ? "History from HEAD" : "History at commit"}{" "}
               <span className="font-mono text-slate-400">
                 {workspace.start.oid.slice(0, 7)}
               </span>
@@ -356,7 +358,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
             )}
           </div>
         </div>
-        {!workspace.fromHead && headOid && headOid !== workspace.start.oid && (
+        {headOid && headOid !== workspace.start.oid && (
           <button
             type="button"
             onClick={() => switchHistoryToHead(repoId)}

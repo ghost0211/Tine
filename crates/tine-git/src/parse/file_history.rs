@@ -257,13 +257,12 @@ impl FileHistoryStreamParser {
     }
 
     fn push_token(&mut self, token: &[u8]) -> Result<Option<FileHistoryEntry>> {
-        if token.starts_with(&[0x1e]) {
-            if matches!(self.state, ParseState::NeedCommit | ParseState::DiffOrNext) {
-                return self.start_commit(token);
-            }
-            return Err(invalid(
-                "File history commit marker appeared inside a commit record.",
-            ));
+        // Only a record boundary can introduce the next commit. Subjects
+        // and NUL-delimited file names may themselves begin with 0x1e.
+        if token.starts_with(&[0x1e])
+            && matches!(self.state, ParseState::NeedCommit | ParseState::DiffOrNext)
+        {
+            return self.start_commit(token);
         }
 
         match std::mem::replace(&mut self.state, ParseState::NeedCommit) {

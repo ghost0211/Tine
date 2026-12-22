@@ -83,6 +83,9 @@ impl FileHistorySession {
             "--literal-pathspecs",
             "log",
             "--follow",
+            "--no-show-signature",
+            "--no-notes",
+            "--root",
             "-M",
             "--no-color",
             "--no-ext-diff",
@@ -158,9 +161,23 @@ impl FileHistorySession {
             .map_err(|_| GitError::InvalidInput {
                 message: "File history session has ended. Reopen file history.".into(),
             })?;
-        reply_rx.await.map_err(|_| GitError::InvalidInput {
-            message: "File history session has ended. Reopen file history.".into(),
-        })?
+        // Limit active page reads, not the time the user spends browsing a page.
+        tokio::time::timeout(crate::cli::DEFAULT_READ_TIMEOUT, reply_rx)
+            .await
+            .map_err(|_| {
+                self.shutdown();
+                GitError::CommandFailed {
+                    code: crate::error::ErrorCode::CommandFailed,
+                    command: "git log --follow".into(),
+                    message: "File history timed out. Reopen file history to retry.".into(),
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                }
+            })?
+            .map_err(|_| GitError::InvalidInput {
+                message: "File history session has ended. Reopen file history.".into(),
+            })?
     }
 }
 

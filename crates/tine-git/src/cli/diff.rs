@@ -271,7 +271,7 @@ pub async fn get_commit_detail(
     oid: &str,
 ) -> Result<CommitDetail> {
     validate_oid(oid)?;
-    let meta = handle.read_commit_metadata(oid)?;
+    let meta = handle.read_diff_metadata(oid)?;
     let mut args: Vec<&str> = vec![
         "--literal-pathspecs",
         "diff-tree",

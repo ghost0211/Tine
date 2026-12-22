@@ -185,6 +185,26 @@ impl GixRepoHandle {
         })
     }
 
+    /// The raw commit object retains parents beyond a shallow clone's boundary.
+    /// Use the same local ancestry as Git's log, blame and diff-tree.
+    pub(crate) fn read_diff_metadata(&self, oid: &str) -> Result<CommitMetadata> {
+        let mut meta = self.read_commit_metadata(oid)?;
+        let boundaries = self
+            .open_local()
+            .shallow_commits()
+            .map_err(|e| GitError::Internal(format!("failed to read shallow boundaries: {e}")))?;
+        if let Some(boundaries) = boundaries {
+            let id =
+                ObjectId::from_hex(meta.oid.as_bytes()).map_err(|_| GitError::InvalidInput {
+                    message: "Invalid commit id.".into(),
+                })?;
+            if boundaries.binary_search(&id).is_ok() {
+                meta.parents.clear();
+            }
+        }
+        Ok(meta)
+    }
+
     pub fn start_graph_session(&self, session_id: String, query: GraphQuery) -> GraphWalkSession {
         GraphWalkSession::spawn(self.inner.clone(), session_id, query)
     }

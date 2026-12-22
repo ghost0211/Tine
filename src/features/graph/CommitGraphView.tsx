@@ -11,7 +11,7 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type {
@@ -25,10 +25,13 @@ import { CommitOperationDialog } from "@/features/commit-operation/CommitOperati
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
 import { returnToSuspendedHistory } from "@/features/history/openHistory";
 import { useHistoryStore } from "@/features/history/historyStore";
-import { CommitDetailPane } from "./CommitDetailPane";
 import { CommitContextMenu, type CommitContextTarget } from "./CommitContextMenu";
 import { GraphLaneCell } from "./GraphLaneCell";
 import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
+
+const CommitDetailPane = lazy(() =>
+  import("./CommitDetailPane").then((module) => ({ default: module.CommitDetailPane })),
+);
 
 interface CommitGraphViewProps {
   repoId: string;
@@ -491,13 +494,15 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
 
       {/* Selected commit detail & file diff pane */}
       {selectedCommitOid && (
-        <CommitDetailPane
-          repoId={repoId}
-          oid={selectedCommitOid}
-          onClose={() => setSelectedCommitOid(null)}
-          onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
-          onRevert={(oid) => openOperationDialog("revert", oid)}
-        />
+        <Suspense fallback={<div className="p-3 text-xs text-slate-400">Loading commit details…</div>}>
+          <CommitDetailPane
+            repoId={repoId}
+            oid={selectedCommitOid}
+            onClose={() => setSelectedCommitOid(null)}
+            onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
+            onRevert={(oid) => openOperationDialog("revert", oid)}
+          />
+        </Suspense>
       )}
 
       {contextMenu && (

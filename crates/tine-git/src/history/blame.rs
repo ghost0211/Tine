@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use similar::{Algorithm, DiffOp, capture_diff_slices};
+use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 use tokio::sync::watch;
 
 use crate::cli::GitCommandRunner;
@@ -48,7 +48,12 @@ fn base_result(
 }
 
 fn blame_args<'a>(oid: Option<&'a str>, path: &'a str, options: BlameOptions) -> Vec<&'a str> {
-    let mut args = vec!["--literal-pathspecs", "blame", "--porcelain"];
+    let mut args = vec![
+        "--literal-pathspecs",
+        "blame",
+        "--porcelain",
+        "--no-textconv",
+    ];
     if options.ignore_whitespace {
         args.push("-w");
     }
@@ -452,7 +457,12 @@ fn map_line_with_diff(old_lines: &[&str], new_lines: &[&str], line_no: u32) -> (
         return (None, false);
     }
     let target = (line_no - 1) as usize;
-    let ops = capture_diff_slices(Algorithm::Myers, old_lines, new_lines);
+    let ops = capture_diff_slices_deadline(
+        Algorithm::Myers,
+        old_lines,
+        new_lines,
+        Some(std::time::Instant::now() + std::time::Duration::from_millis(500)),
+    );
     for op in ops {
         let (_, old_range, new_range) = op.as_tag_tuple();
         if !new_range.contains(&target) {
@@ -464,7 +474,15 @@ fn map_line_with_diff(old_lines: &[&str], new_lines: &[&str], line_no: u32) -> (
                 new_index,
                 ..
             } => {
-                return (Some((old_index + (target - new_index) + 1) as u32), true);
+                // A matching run alone cannot disambiguate repeated text.
+                let text = new_lines[target];
+                let unique = |lines: &[&str]| {
+                    lines.iter().filter(|&&line| line == text).take(2).count() == 1
+                };
+                return (
+                    Some((old_index + (target - new_index) + 1) as u32),
+                    unique(old_lines) && unique(new_lines),
+                );
             }
             DiffOp::Insert { .. } | DiffOp::Replace { .. } => {
                 let fallback = if old_lines.is_empty() {
@@ -525,6 +543,15 @@ pub fn get_previous_blame_target(
                     message: format!("Could not read previous blob for {path}."),
                 }
             })?;
+        let (lines, width) = count_lines_and_max_width(&bytes);
+        if has_binary_sniff(&bytes)
+            || lines as usize > MAX_HISTORY_FILE_HARD_LINES
+            || width > MAX_HISTORY_LINE_HARD_BYTES
+        {
+            return Err(GitError::InvalidInput {
+                message: format!("{label} file is binary or exceeds the line safety limits."),
+            });
+        }
         String::from_utf8(bytes).map_err(|_| GitError::InvalidInput {
             message: format!("{label} file {path} is not valid UTF-8 text."),
         })
@@ -551,7 +578,7 @@ pub fn get_previous_blame_target(
         None
     } else if line.is_some() {
         Some(format!(
-            "The line was added or rewritten in {}. Opened the previous revision near the change; locate the original line manually.",
+            "No unique line match in {}. Opened the previous revision near the change; locate the original line manually.",
             short_oid(&request.commit_oid)
         ))
     } else {
@@ -584,6 +611,13 @@ mod tests {
         assert_eq!(map_line_with_diff(&old, &new, 4), (Some(3), false));
         assert_eq!(map_line_with_diff(&old, &new, 0), (None, false));
         assert_eq!(map_line_with_diff(&old, &new, 99), (None, false));
+    }
+
+    #[test]
+    fn repeated_lines_are_not_a_unique_match() {
+        let (line, exact) = map_line_with_diff(&["repeat", "other", "repeat"], &["repeat"], 1);
+        assert!(line.is_some());
+        assert!(!exact);
     }
 
     #[test]

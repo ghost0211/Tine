@@ -14,6 +14,7 @@ import {
   type ChangesSection,
   type HistorySourceContext,
   type HistoryWorkspace,
+  type OpenHistoryInput,
 } from "./historyModel";
 import { useHistoryStore } from "./historyStore";
 
@@ -57,6 +58,12 @@ export function currentSourceContext(
   };
 }
 
+function openWorkspace(input: OpenHistoryInput): void {
+  const store = useHistoryStore.getState();
+  closeWorkspaceSession(store.suspended);
+  store.open(input);
+}
+
 export function startChangesFileHistory(
   repoId: string,
   entry: Pick<StatusEntry, "path" | "origPath" | "indexStatus" | "worktreeStatus">,
@@ -81,7 +88,7 @@ export function startChangesFileHistory(
     }
   }
   const source = currentSourceContext(repoId, "changes", entry.path);
-  const opened = useHistoryStore.getState().open({
+  openWorkspace({
     repoId,
     source,
     displayPath: entry.path,
@@ -94,7 +101,6 @@ export function startChangesFileHistory(
     initialBlameTarget:
       mode === "blame" ? { mode: "worktree", path: entry.path } : null,
   });
-  void opened;
   return true;
 }
 
@@ -135,8 +141,7 @@ export function startCommitFileHistory(
         ? { mode: "commit" as const, oid: commitOid, path: file.path }
         : null,
   };
-  const opened = useHistoryStore.getState().open(input);
-  void opened;
+  openWorkspace(input);
   return true;
 }
 
@@ -153,7 +158,7 @@ export function startHistoryAtCommit(
       store.close();
     }
   }
-  const opened = useHistoryStore.getState().open({
+  openWorkspace({
     repoId,
     source: source ?? currentSourceContext(repoId, "graph", path),
     displayPath: path,
@@ -165,7 +170,6 @@ export function startHistoryAtCommit(
     initialTab: "changes",
     initialBlameTarget: null,
   });
-  void opened;
   return true;
 }
 
@@ -174,7 +178,12 @@ export function restoreHistorySourceView(workspace: HistoryWorkspace): void {
   if (ui.activeRepoId !== workspace.repoId) return;
   ui.setActiveView(workspace.source.view);
   if (workspace.source.view === "graph") {
-    ui.setSelectedCommitOid(workspace.source.selectedCommitOid);
+    const { selectedCommitOid, selectedFile } = workspace.source;
+    if (ui.selectedCommitOid !== selectedCommitOid) ui.setGraphRevealOid(selectedCommitOid);
+    ui.setSelectedCommitOid(selectedCommitOid);
+    if (selectedCommitOid && selectedFile) {
+      useUiStore.setState({ pendingCommitFile: { oid: selectedCommitOid, path: selectedFile } });
+    }
   }
   ui.setDiffViewMode(workspace.source.diffViewMode);
 }
@@ -197,7 +206,7 @@ export function switchHistoryToHead(repoId: string): boolean {
     unavailable("The repository has no commits yet.");
     return false;
   }
-  useHistoryStore.getState().open({
+  openWorkspace({
     repoId,
     source: workspace.source,
     displayPath: workspace.historyPath,

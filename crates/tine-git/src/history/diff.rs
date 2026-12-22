@@ -24,12 +24,11 @@ pub async fn get_historical_file_diff(
     if let Some(old_path) = request.old_path.as_deref() {
         validate_history_path(old_path)?;
     }
-    let metadata =
-        handle
-            .read_commit_metadata(&request.oid)
-            .map_err(|_| GitError::InvalidInput {
-                message: "The selected commit no longer exists in this repository.".into(),
-            })?;
+    let metadata = handle
+        .read_diff_metadata(&request.oid)
+        .map_err(|_| GitError::InvalidInput {
+            message: "The selected commit no longer exists in this repository.".into(),
+        })?;
 
     let is_merge = metadata.parents.len() > 1;
     let (base_oid, base_short_oid, base_subject, parent_index) = if metadata.parents.is_empty() {

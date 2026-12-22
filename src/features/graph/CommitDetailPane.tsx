@@ -56,17 +56,20 @@ export function CommitDetailPane({
     staleTime: 60_000,
   });
 
-  // Auto-select first changed file when switching commits
+  const pendingFile = useUiStore((s) => s.pendingCommitFile);
   useEffect(() => {
     setFileMenu(null);
     if (!detail || detail.files.length === 0) {
       setSelectedPath(null);
       return;
     }
-    setSelectedPath((prev) =>
-      prev && detail.files.some((f) => f.path === prev) ? prev : detail.files[0].path,
-    );
-  }, [detail]);
+    const restored = pendingFile?.oid === oid ? pendingFile.path : null;
+    if (pendingFile) useUiStore.setState({ pendingCommitFile: null });
+    setSelectedPath((prev) => {
+      const path = restored ?? prev;
+      return path && detail.files.some((f) => f.path === path) ? path : detail.files[0].path;
+    });
+  }, [detail, oid, pendingFile]);
 
   const selectedFile = useMemo(
     () => detail?.files.find((file) => file.path === selectedPath) ?? null,
