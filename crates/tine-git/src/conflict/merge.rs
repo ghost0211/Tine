@@ -714,24 +714,31 @@ pub fn build_merge_document(
                 }
             } else {
                 let computed = &core.blocks;
-                let mut matched = vec![false; computed.len()];
+                let matches = |ci: usize, marker: &ParsedMarkerBlock| {
+                    computed[ci].ours_content == marker.ours_lines
+                        && computed[ci].theirs_content == marker.theirs_lines
+                };
                 let mut ranges: Vec<Option<LineRange>> = vec![None; computed.len()];
-                let mut cursor = 0usize;
-                let mut exact_all = true;
-                for marker in &parsed {
-                    let exact = (cursor..computed.len()).find(|&ci| {
-                        !matched[ci]
-                            && computed[ci].ours_content == marker.ours_lines
-                            && computed[ci].theirs_content == marker.theirs_lines
+                let mut cursor = 0;
+                let mut exact_all = parsed.iter().all(|marker| {
+                    let Some(ci) = (cursor..computed.len()).find(|&i| matches(i, marker)) else {
+                        return false;
+                    };
+                    ranges[ci] = Some(LineRange::new(marker.start_line, marker.end_line));
+                    cursor = ci + 1;
+                    true
+                });
+                // Partial saves can leave identical Ours/Theirs blocks with different
+                // bases. Only trust the mapping if both ordered scans agree.
+                if exact_all && parsed.len() < computed.len() {
+                    cursor = computed.len();
+                    exact_all = parsed.iter().rev().all(|marker| {
+                        let Some(ci) = (0..cursor).rev().find(|&i| matches(i, marker)) else {
+                            return false;
+                        };
+                        cursor = ci;
+                        ranges[ci] == Some(LineRange::new(marker.start_line, marker.end_line))
                     });
-                    if let Some(ci) = exact {
-                        matched[ci] = true;
-                        ranges[ci] = Some(LineRange::new(marker.start_line, marker.end_line));
-                        cursor = ci + 1;
-                    } else {
-                        exact_all = false;
-                        break;
-                    }
                 }
                 let pristine_coalesced =
                     !exact_all && inputs.conflict_style == ConflictStyleConfig::Merge && {
@@ -751,7 +758,7 @@ pub fn build_merge_document(
                     result_line_count = lines.len();
                     for (idx, block) in blocks.iter_mut().enumerate() {
                         block.result_range = ranges[idx];
-                        block.assumed_resolved = !matched[idx];
+                        block.assumed_resolved = ranges[idx].is_none();
                     }
                 } else if pristine_coalesced {
                     mapping = DocumentMapping::Generated;
@@ -1187,6 +1194,31 @@ mod tests {
         assert_eq!(doc2.result_text, resolved);
         assert!(doc2.blocks[0].result_range.is_none());
         assert!(!doc2.notices.is_empty());
+    }
+
+    #[test]
+    fn partial_progress_with_repeated_sides_does_not_guess_the_base() {
+        let worktree = "manual first\nb\nc\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n";
+        let doc = build_merge_document(
+            dummy_file(7),
+            MergeRawInputs {
+                base_raw: Some("first\nb\nc\nlast\n"),
+                ours_raw: "ours\nb\nc\nours\n",
+                theirs_raw: "theirs\nb\nc\ntheirs\n",
+                worktree_raw: Some(worktree),
+                use_worktree: true,
+                base_bom: false,
+                ours_bom: false,
+                theirs_bom: false,
+                worktree_bom: false,
+                conflict_style: ConflictStyleConfig::Merge,
+            },
+        )
+        .unwrap();
+        assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(doc.result_text, worktree);
+        assert_eq!(doc.mapping, DocumentMapping::Manual);
+        assert!(doc.blocks.iter().all(|block| block.result_range.is_none()));
     }
 
     #[test]

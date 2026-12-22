@@ -46,7 +46,7 @@
 - [x] Rebase / Merge / Cherry-pick / Revert 仓库操作状态横幅与 Continue / Skip / Abort
 - [x] 三方冲突合并编辑器：Ours / Base / Theirs 只读对照、CodeMirror 6 结果编辑、逐块解决、撤销重做与冲突块位置跟踪
 - [x] 冲突保存与标记解决分离、过期快照保护、换行符/BOM 保留、二进制/修改删除/大文件/特殊文件降级处理
-- [x] Rebase / Merge / Cherry-pick / Revert / Stash 冲突解决并联动操作横幅与 Continue
+- [x] Rebase / Merge / Cherry-pick / Revert 的冲突解决与继续操作，以及 Stash 冲突处理
 
 在 **Local Changes** 中打开文件，点击行号旁的复选框选择改动，按住 Shift 点击可跨块连续选择。并排视图里的删除行和新增行可以分别选中。切换视图会保留选区。使用 **Stage Selected** 暂存选中行，在暂存区使用 **Unstage Selected** 撤回。每个块的标题栏也提供整块操作。
 
@@ -64,11 +64,11 @@ Rebase 暂停在冲突或 `edit` 时，顶部状态横幅会显示进度与暂�
 
 下方 **Result** 使用 CodeMirror 6 编辑：支持行号、语法高亮（按文件类型懒加载）、搜索替换、选区、自动缩进、撤销/重做、关联滚动和调整面板尺寸。每个冲突块支持 **Accept Ours**、**Accept Theirs**、**Both（Ours → Theirs）**、**Both（Theirs → Ours）**、**Use Base**、**Mark Resolved**、**Reset Block** 和直接手动编辑；批量 **Accept All Ours / Theirs** 只替换冲突块并保留自动合并的非冲突内容，与整文件 **Use Ours / Use Theirs** 明确区分。手动编辑或已解决的块在批量覆盖前会二次确认。
 
-**Save** 只写入工作区，保留 Git index 中的冲突阶段；**Save & Mark Resolved** 才通过 Git 暂存该文件并标记解决。若仍有未解决的冲突块或冲突标记，会要求明确确认；合法的代码字符串不会阻止保存。保存部分进度后重新打开会保留工作区已有的手动修改，无法可靠映射冲突标记时以原始编辑模式提示并可从 **Reset to Merge** 重新生成冲突块。文件被外部修改、在终端被暂存/解决或原 Git 操作已中止时，旧快照会被拒绝并提示复制当前结果或重新加载，不会静默覆盖。
+**Save** 只写入工作区，保留 Git index 中的冲突阶段；**Save & Mark Resolved** 才通过 Git 暂存该文件并标记解决。若仍有未解决的冲突块或冲突标记，会要求明确确认；合法的代码字符串不会阻止保存。保存部分进度后重新打开会保留工作区已有的手动修改，剩余冲突块重复且无法唯一匹配等情况下会保留原文，提示手动编辑并可从 **Reset to Merge** 重新生成冲突块。文件被外部修改、在终端被暂存/解决或原 Git 操作已中止时，旧快照会被拒绝并提示复制当前结果或重新加载，不会静默覆盖。
 
 二进制、非 UTF-8、超大文件以及自定义 filter / LFS / working-tree-encoding 等无法安全按文本写回的文件只提供整文件版本、保留工作区或删除等安全操作；符号链接与子模块提示使用外部工具或 Git CLI。修改/删除（UD/DU/AU/UA）与双方删除（DD）冲突清楚标记缺失版本，不显示无效的采纳按钮。
 
-快捷键：`F7` 下一个冲突、`Shift+F7` 上一个冲突、`Ctrl/Cmd+S` 保存、`Ctrl/Cmd+F` 搜索、`Esc` 请求关闭（有未保存修改会确认）。切换仓库、关闭标签、切换视图或退出时会保护未保存的合并结果。所有冲突清空后需手动点击操作横幅中的 **Continue**，不会自动继续。
+快捷键：`F7` 下一个冲突、`Shift+F7` 上一个冲突、`Ctrl/Cmd+S` 保存、`Ctrl/Cmd+F` 搜索、`Esc` 请求关闭（有未保存修改会确认）。切换仓库、关闭标签、切换视图或退出时会保护未保存的合并结果。**Stage All** 和 **Unstage All** 会跳过尚未解决的冲突文件。所有冲突清空后，若有进行中的 Git 操作，点击横幅中的 **Continue** 继续。Stash Apply / Pop 发生冲突时可直接从 **Conflicts** 列表处理，无需 Continue。
 
 ## 快速开始
 

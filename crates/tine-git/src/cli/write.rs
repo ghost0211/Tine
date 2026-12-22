@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::cli::GitCommandRunner;
@@ -34,9 +35,31 @@ pub async fn stage_files(
     Ok(())
 }
 
-pub async fn stage_all(runner: &GitCommandRunner, workdir: &Path) -> Result<()> {
-    runner.run_write(workdir, &["add", "-A"], None).await?;
+// Bulk actions in the changes list must never resolve unmerged entries.
+async fn bulk_action(runner: &GitCommandRunner, workdir: &Path, command: &[&str]) -> Result<()> {
+    let index = runner.run_read(workdir, &["ls-files", "-u", "-z"]).await?;
+    let mut exclusions = BTreeSet::new();
+    for record in index.stdout.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+        let path = std::str::from_utf8(record)
+            .ok()
+            .and_then(|r| r.split_once('\t'))
+            .map(|(_, path)| path)
+            .ok_or_else(|| GitError::InvalidInput {
+                message: "Cannot safely exclude an unmerged path. Select files individually."
+                    .into(),
+            })?;
+        exclusions.insert(format!(":(top,exclude,literal){path}"));
+    }
+    let mut args = command.to_vec();
+    // Always use the path form of reset to avoid ending an in-progress merge.
+    args.extend(["--", "."]);
+    args.extend(exclusions.iter().map(String::as_str));
+    runner.run_write(workdir, &args, None).await?;
     Ok(())
+}
+
+pub async fn stage_all(runner: &GitCommandRunner, workdir: &Path) -> Result<()> {
+    bulk_action(runner, workdir, &["add", "-A"]).await
 }
 
 pub async fn unstage_files(
@@ -73,19 +96,15 @@ pub async fn unstage_files(
 
 pub async fn unstage_all(runner: &GitCommandRunner, workdir: &Path, has_head: bool) -> Result<()> {
     if has_head {
-        runner
-            .run_write(workdir, &["reset", "-q", "HEAD"], None)
-            .await?;
+        bulk_action(runner, workdir, &["reset", "-q", "HEAD"]).await
     } else {
-        runner
-            .run_write(
-                workdir,
-                &["rm", "--cached", "-r", "--ignore-unmatch", "--", "."],
-                None,
-            )
-            .await?;
+        bulk_action(
+            runner,
+            workdir,
+            &["rm", "--cached", "-r", "--ignore-unmatch"],
+        )
+        .await
     }
-    Ok(())
 }
 
 pub async fn discard_files(

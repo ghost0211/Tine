@@ -375,3 +375,42 @@ describe("CodeMirror conflict range tracking", () => {
     expect(reset.doc.toString()).toBe(s0.doc.toString());
   });
 });
+
+describe("manual edits at conflict boundaries", () => {
+  it("keeps adjacent hand-written lines when accepting, resetting and undoing", () => {
+    const { model, state } = initial();
+    const first = model.blocks[0];
+    const { from, to } = trackedBlock(state, first.id)!;
+    const edited = dispatch(state, {
+      changes: [
+        { from, insert: "before block\n" },
+        { from: to, insert: "after block\n" },
+      ],
+    });
+    const accepted = dispatch(edited, acceptBlockSpec(edited, first, "ours"));
+    expect(accepted.doc.toString()).toContain("head\nbefore block\nours one\nafter block\nmiddle\n");
+    const reset = dispatch(accepted, resetBlockSpec(accepted, first));
+    expect(reset.doc.toString()).toBe(edited.doc.toString());
+    const undone = runCommand(undo, reset).state;
+    expect(undone.doc.toString()).toBe(accepted.doc.toString());
+    expect(trackedBlocks(undone)).toEqual(trackedBlocks(accepted));
+  });
+
+  it("restores exact conflict boundaries on undo after replacing the entire document", () => {
+    const { state } = initial();
+    const edited = dispatch(state, { changes: { from: 0, to: state.doc.length, insert: "manual\n" } });
+    const restored = runCommand(undo, edited).state;
+    expect(trackedBlocks(restored)).toEqual(trackedBlocks(state));
+    expect(trackedBlocks(runCommand(redo, restored).state)).toEqual(trackedBlocks(edited));
+  });
+
+  it("lets a deleted block be restored and accepted again", () => {
+    const { state, model } = initial();
+    const first = { ...model.blocks[0], oursText: "" };
+    const deleted = dispatch(state, acceptBlockSpec(state, first, "ours"));
+    const restored = dispatch(deleted, resetBlockSpec(deleted, first));
+    expect(trackedBlocks(restored)).toEqual(trackedBlocks(state));
+    expect(dispatch(restored, acceptBlockSpec(restored, first, "theirs")).doc.toString())
+      .toContain("head\ntheirs one\nmiddle\n");
+  });
+});

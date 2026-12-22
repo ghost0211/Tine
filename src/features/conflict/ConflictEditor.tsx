@@ -927,7 +927,7 @@ export function ConflictEditor({
               activeRange={activeOursRange}
               showAccept
               acceptLabel="Accept Ours"
-              acceptDisabled={!blockActionsAvailable}
+              acceptDisabled={busy !== null || !blockActionsAvailable}
               onAccept={() => handleAcceptActive("ours")}
               onScrollerReady={(el) => registerScroller("ours", el)}
             />
@@ -967,7 +967,7 @@ export function ConflictEditor({
               activeRange={activeTheirsRange}
               showAccept
               acceptLabel="Accept Theirs"
-              acceptDisabled={!blockActionsAvailable}
+              acceptDisabled={busy !== null || !blockActionsAvailable}
               onAccept={() => handleAcceptActive("theirs")}
               onScrollerReady={(el) => registerScroller("theirs", el)}
             />
@@ -982,7 +982,7 @@ export function ConflictEditor({
           title="Drag to resize merge panes and result editor"
         />
 
-        <div className="flex min-h-[160px] min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-[190px] min-w-0 flex-1 flex-col">
           <ConflictResultToolbar
             mapping={doc.mapping}
             activeBlock={activeBlock}
@@ -1022,7 +1022,7 @@ export function ConflictEditor({
             onResetToMerge={requestResetToMerge}
           />
 
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-hidden" inert={busy !== null || modal !== null}>
             <ConflictResultEditor
               key={editorKey}
               document={doc}
@@ -1035,7 +1035,7 @@ export function ConflictEditor({
             />
           </div>
 
-          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-[var(--tine-panel)] px-3 py-2 text-[11px]">
+          <footer className="hidden [@media(min-height:760px)]:flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-[var(--tine-panel)] px-3 py-2 text-[11px]">
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-slate-400">
               {progress.manualMapping ? (
                 <span className="inline-flex flex-wrap items-center gap-1.5 text-amber-300">

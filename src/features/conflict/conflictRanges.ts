@@ -1,4 +1,4 @@
-import { invertedEffects } from "@codemirror/commands";
+import { invertedEffects, isolateHistory } from "@codemirror/commands";
 import {
   Annotation,
   EditorState,
@@ -56,23 +56,22 @@ export function createInitialConflictState(model: ConflictModel): ConflictEditor
   };
 }
 
+// A deletion that spans multiple blocks is not invertible from positions alone.
+const restoreBlocks = StateEffect.define<TrackedBlock[]>();
+
 export function mapBlocks(
   blocks: readonly TrackedBlock[],
-  changes: Parameters<typeof changesMapPos>[0],
+  changes: Transaction["changes"],
+  targets: ReadonlySet<string> = new Set(),
 ): TrackedBlock[] {
   return blocks.map((block) => {
-    const from = changesMapPos(changes, block.from, -1);
-    const to = changesMapPos(changes, block.to, 1);
+    // Keep adjacent manual insertions outside the block. An explicit accept/reset
+    // into an empty range, however, must own the text that it just inserted.
+    const expand = block.from === block.to && targets.has(block.id);
+    const from = changes.mapPos(block.from, expand ? -1 : 1);
+    const to = changes.mapPos(block.to, expand ? 1 : -1);
     return { ...block, from, to: Math.max(from, to) };
   });
-}
-
-function changesMapPos(
-  changes: Transaction["changes"],
-  pos: number,
-  assoc: -1 | 1,
-): number {
-  return changes.mapPos(pos, assoc);
 }
 
 export const conflictStateField = StateField.define<ConflictEditorState>({
@@ -83,11 +82,16 @@ export const conflictStateField = StateField.define<ConflictEditorState>({
     if (!tr.docChanged && tr.effects.length === 0) return value;
     let blocks = value.blocks;
     if (tr.docChanged) {
-      blocks = mapBlocks(blocks, tr.changes);
+      const targets = new Set(
+        tr.effects.flatMap((e) => (e.is(setBlockStatusEffect) ? [e.value.id] : [])),
+      );
+      blocks = mapBlocks(blocks, tr.changes, targets);
     }
     let activeBlockId = value.activeBlockId;
     for (const effect of tr.effects) {
-      if (effect.is(setBlockStatusEffect)) {
+      if (effect.is(restoreBlocks)) {
+        blocks = effect.value;
+      } else if (effect.is(setBlockStatusEffect)) {
         const { id, status } = effect.value;
         blocks = blocks.map((block) =>
           block.id === id ? { ...block, status } : block,
@@ -102,22 +106,10 @@ export const conflictStateField = StateField.define<ConflictEditorState>({
 
 /** Keeps block status changes synchronized with CodeMirror's undo/redo history. */
 export const conflictHistoryExtension = invertedEffects.of((tr) => {
-  const inverses: StateEffect<unknown>[] = [];
-  const startBlocks = tr.startState.field(conflictStateField).blocks;
-  for (const effect of tr.effects) {
-    if (effect.is(setBlockStatusEffect)) {
-      const before = startBlocks.find((block) => block.id === effect.value.id);
-      if (before) {
-        inverses.push(
-          setBlockStatusEffect.of({
-            id: effect.value.id,
-            status: before.status,
-          }),
-        );
-      }
-    }
+  if (!tr.docChanged && !tr.effects.some((e) => e.is(setBlockStatusEffect) || e.is(restoreBlocks))) {
+    return [];
   }
-  return inverses;
+  return [restoreBlocks.of(tr.startState.field(conflictStateField).blocks)];
 });
 
 export function trackedBlocks(state: EditorState): readonly TrackedBlock[] {
@@ -197,6 +189,7 @@ export function acceptBlockSpec(
       setBlockStatusEffect.of({ id: meta.id, status: "resolved" }),
     ],
     annotations: [
+      isolateHistory.of("full"),
       Transaction.userEvent.of("input.conflict-accept"),
       conflictActionAnnotation.of(choice),
     ],
@@ -227,6 +220,7 @@ export function resetBlockSpec(
       setBlockStatusEffect.of({ id: meta.id, status: "unresolved" }),
     ],
     annotations: [
+      isolateHistory.of("full"),
       Transaction.userEvent.of("input.conflict-reset"),
       conflictActionAnnotation.of("reset"),
     ],
@@ -270,6 +264,7 @@ export function acceptAllSpec(
     changes,
     effects,
     annotations: [
+      isolateHistory.of("full"),
       Transaction.userEvent.of("input.conflict-accept-all"),
       conflictActionAnnotation.of(`all-${choice}`),
     ],

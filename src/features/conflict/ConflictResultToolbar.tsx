@@ -113,7 +113,7 @@ export function ConflictResultToolbar({
             Result
           </span>
           <span
-            className={`rounded border px-1.5 py-0.5 text-[10px] ${
+            className={`hidden xl:inline rounded border px-1.5 py-0.5 text-[10px] ${
               mapping === "manual"
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
                 : "border-slate-700 bg-slate-900 text-slate-300"
@@ -126,7 +126,7 @@ export function ConflictResultToolbar({
           >
             {mappingLabel}
           </span>
-          <span className="hidden rounded border border-slate-800 bg-slate-900/60 px-1.5 py-0.5 text-[10px] text-slate-400 sm:inline">
+          <span className="hidden rounded border border-slate-800 bg-slate-900/60 px-1.5 py-0.5 text-[10px] text-slate-400 xl:inline">
             {eolLabel}
             {bom ? " · BOM" : ""}
           </span>
@@ -207,7 +207,7 @@ export function ConflictResultToolbar({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-1 xl:gap-1.5 border-t border-slate-800/80 px-2 xl:px-3 py-1.5 max-xl:[&_button]:px-1.5 max-xl:[&>button>svg]:hidden">
         <button
           type="button"
           disabled={blockDisabled}
@@ -215,7 +215,7 @@ export function ConflictResultToolbar({
           className={`${actionButton} border-sky-500/40 text-sky-100 hover:bg-sky-500/15`}
           title="Accept Ours for the active conflict block"
         >
-          Accept Ours
+          <span className="hidden xl:inline">Accept</span> Ours
         </button>
         <button
           type="button"
@@ -224,7 +224,7 @@ export function ConflictResultToolbar({
           className={`${actionButton} border-violet-500/40 text-violet-100 hover:bg-violet-500/15`}
           title="Accept Theirs for the active conflict block"
         >
-          Accept Theirs
+          <span className="hidden xl:inline">Accept</span> Theirs
         </button>
         <button
           type="button"
@@ -298,11 +298,12 @@ export function ConflictResultToolbar({
               title="Batch and whole-file actions"
             >
               <ArrowDownAZ className="h-3.5 w-3.5" />
-              Batch / Whole File
+              <span className="hidden xl:inline">Batch / Whole File</span>
+              <span className="xl:hidden">More</span>
               <ChevronDown className="h-3 w-3" />
             </button>
             {menuOpen && (
-              <div className="absolute top-full right-0 z-30 mt-1 w-80 overflow-hidden rounded-lg border border-slate-700 bg-slate-950 py-1 text-[11px] shadow-2xl">
+              <div className="absolute bottom-full right-0 z-30 mb-1 max-h-[38vh] w-80 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950 py-1 text-[11px] shadow-2xl">
                 <p className="px-3 pt-1.5 pb-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
                   All conflict blocks in editor
                 </p>

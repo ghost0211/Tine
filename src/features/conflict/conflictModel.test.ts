@@ -107,6 +107,9 @@ describe("conflict resolution availability", () => {
       canDelete: true,
     });
 
+    const special = fileOf({ contentKind: "special" });
+    expect(Object.values(resolutionAvailability(special)).every((enabled) => !enabled)).toBe(true);
+
     const submodule = fileOf({
       conflictKind: "bothModified",
       ours: { ...fileOf().ours, mode: 0o160000 },

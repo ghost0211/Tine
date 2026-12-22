@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertCircle,
   Clock,
@@ -62,6 +63,28 @@ export function App() {
   const cancelLeave = useConflictGuardStore((s) => s.cancelLeave);
 
   const isDesktop = ipc.isDesktop();
+
+  // A native window close can bypass the browser's beforeunload event.
+  useEffect(() => {
+    if (!isDesktop) return;
+    const appWindow = getCurrentWindow();
+    const unlisten = appWindow.onCloseRequested((event) => {
+      const repoId = useUiStore.getState().activeRepoId;
+      const guard = useConflictGuardStore.getState();
+      if (!repoId || !guard.dirty[repoId]) return;
+      event.preventDefault();
+      guard.requestLeave(repoId, "Quit Tine", () => {
+        void appWindow.destroy().catch((err) => {
+          guard.setDirty(repoId, guard.dirty[repoId].path, true);
+          setLastError(normalizeAppError(err));
+        });
+      });
+    });
+    void unlisten.catch((err) => setLastError(normalizeAppError(err)));
+    return () => {
+      void unlisten.then((stop) => stop()).catch(() => {});
+    };
+  }, [isDesktop, setLastError]);
 
   const { data: gitEnv } = useQuery({
     queryKey: ["gitEnv"],

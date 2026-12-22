@@ -126,6 +126,11 @@ async fn load_for_write(
     }
     let loaded = load_conflict(runner, handle, workdir, git_dir, path).await?;
     verify_snapshot(&loaded.file.snapshot, snapshot_id)?;
+    if loaded.file.content_kind == ConflictContentKind::Special {
+        return Err(GitError::InvalidInput {
+            message: "Resolve symlinks, submodules and other special entries with Git or an external tool.".into(),
+        });
+    }
     Ok(loaded)
 }
 
@@ -310,6 +315,7 @@ fn atomic_write_worktree(
     let current = inspect_worktree(workdir, path)?;
     if current.exists != expected.exists
         || current.kind != expected.kind
+        || current.mode != expected.mode
         || current.sha256 != expected.sha256
     {
         return Err(GitError::StaleSnapshot {
@@ -359,6 +365,7 @@ fn atomic_write_worktree(
         let latest = inspect_worktree(workdir, path)?;
         if latest.exists != expected.exists
             || latest.kind != expected.kind
+            || latest.mode != expected.mode
             || latest.sha256 != expected.sha256
         {
             return Err(GitError::StaleSnapshot {
@@ -544,7 +551,13 @@ pub async fn resolve_conflict_current(
     confirm_unresolved: bool,
 ) -> Result<ResolveConflictResult> {
     let loaded = load_for_write(runner, handle, workdir, git_dir, path, snapshot_id).await?;
+    if !loaded.file.worktree.is_regular_file {
+        return Err(GitError::InvalidInput {
+            message: "Only a regular file can be staged here. Confirm deletion separately.".into(),
+        });
+    }
     if !confirm_unresolved {
+        require_complete_marker_scan(&loaded.file.worktree)?;
         let markers = if loaded.file.worktree.is_regular_file
             && let Some(bytes) = loaded.worktree_bytes.as_ref()
             && let Ok((raw, _)) = decode_stage_text(bytes)
@@ -608,20 +621,6 @@ pub async fn resolve_conflict_with_side(
             ),
         });
     }
-    let any_submodule = [
-        loaded.entry.base_mode,
-        loaded.entry.ours_mode,
-        loaded.entry.theirs_mode,
-    ]
-    .into_iter()
-    .flatten()
-    .any(|mode| mode == 0o160000);
-    if any_submodule || loaded.file.worktree.is_dir {
-        return Err(GitError::InvalidInput {
-            message: "Submodule conflicts cannot be resolved with the built-in side action. Resolve them in Git CLI or a dedicated tool."
-                .into(),
-        });
-    }
     let flag = match side {
         ConflictSide::Ours => "--ours",
         ConflictSide::Theirs => "--theirs",
@@ -661,20 +660,6 @@ pub async fn resolve_conflict_as_deleted(
     snapshot_id: &str,
 ) -> Result<ResolveConflictResult> {
     let loaded = load_for_write(runner, handle, workdir, git_dir, path, snapshot_id).await?;
-    let any_submodule = [
-        loaded.entry.base_mode,
-        loaded.entry.ours_mode,
-        loaded.entry.theirs_mode,
-    ]
-    .into_iter()
-    .flatten()
-    .any(|mode| mode == 0o160000);
-    if any_submodule || loaded.file.worktree.is_dir {
-        return Err(GitError::InvalidInput {
-            message: "Submodule or directory conflicts cannot be deleted as a single file here. Resolve them in Git CLI or a dedicated tool."
-                .into(),
-        });
-    }
     let snapshot = loaded.file.snapshot.clone();
     runner
         .run_write(
@@ -690,13 +675,24 @@ pub async fn resolve_conflict_as_deleted(
             None,
         )
         .await?;
-    let _ = fs::remove_file(resolve_worktree_entry_path(workdir, path)?);
     Ok(ResolveConflictResult {
         resolved: true,
         snapshot,
         stage_error: None,
         notice: Some("Deleted the file and marked the conflict resolved.".into()),
     })
+}
+
+fn require_complete_marker_scan(info: &WorktreeFileInfo) -> Result<()> {
+    if info
+        .size
+        .is_some_and(|n| n > MAX_CONFLICT_MERGE_BYTES as u64)
+    {
+        return Err(GitError::UnresolvedConflicts {
+            message: "This file exceeds the text scan limit. Review the entire file externally and confirm that all conflicts are resolved.".into(),
+        });
+    }
+    Ok(())
 }
 
 /// Prevents generic staging commands from silently staging conflict markers.
@@ -717,12 +713,11 @@ pub async fn ensure_no_unresolved_marker_blocks(
         .or(config.conflict_marker_size)
         .unwrap_or(DEFAULT_CONFLICT_MARKER_SIZE);
     let info = inspect_worktree(workdir, path)?;
-    if !info.is_regular_file
-        || info
-            .size
-            .is_some_and(|size| size > MAX_CONFLICT_MERGE_BYTES as u64)
-    {
-        return Ok(());
+    require_complete_marker_scan(&info)?;
+    if !info.is_regular_file {
+        return Err(GitError::UnresolvedConflicts {
+            message: "Use the conflict editor to resolve a missing or special file.".into(),
+        });
     }
     let bytes = read_worktree_bytes(workdir, path)?;
     let Some(bytes) = bytes else {

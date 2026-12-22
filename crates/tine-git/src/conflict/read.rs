@@ -354,7 +354,10 @@ pub(crate) async fn probe_config(
             "core.autocrlf" => probe.autocrlf = Some(value.to_ascii_lowercase()),
             "core.eol" => probe.eol = Some(value.to_ascii_lowercase()),
             "merge.conflictmarkersize" => {
-                probe.conflict_marker_size = value.parse::<usize>().ok().filter(|v| *v > 0);
+                probe.conflict_marker_size = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|v| (1..=1024).contains(v));
             }
             "merge.conflictstyle" => {
                 probe.conflict_style = match value.to_ascii_lowercase().as_str() {
@@ -407,6 +410,16 @@ fn parse_stage_info(
     let Some(oid_hex) = oid.as_deref() else {
         return Ok(StageInfo::absent());
     };
+    // A gitlink names a commit in a different object database.
+    if *mode == Some(0o160000) {
+        return Ok(StageInfo {
+            present: true,
+            oid: Some(oid_hex.to_string()),
+            mode: *mode,
+            size: None,
+            executable: false,
+        });
+    }
     let object_id = ObjectId::from_hex(oid_hex.as_bytes()).map_err(|_| GitError::InvalidInput {
         message: format!("invalid conflict stage OID: {oid_hex}"),
     })?;
@@ -858,7 +871,6 @@ fn operation_context_digest(handle: &GixRepoHandle, git_dir: &Path) -> String {
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
         "REBASE_HEAD",
-        "REBASE_HEAD",
     ] {
         let path = git_dir.join(marker);
         if let Some(value) = read_trimmed(&path) {
@@ -954,6 +966,10 @@ pub fn build_snapshot(
         );
     }
     hash_field(&mut hasher, worktree_kind_key(worktree.kind).as_bytes());
+    hash_field(
+        &mut hasher,
+        &worktree.mode.unwrap_or_default().to_le_bytes(),
+    );
     hash_field(
         &mut hasher,
         worktree.sha256.as_deref().unwrap_or("<none>").as_bytes(),
@@ -1075,7 +1091,7 @@ pub async fn load_conflict(
                 "special file type"
             };
             special_reason = Some(format!(
-                "The {name} side is a {desc} (mode {mode:o}). It cannot be edited as regular text; use a whole-file version action or an external tool."
+                "The {name} side is a {desc} (mode {mode:o}). Resolve it using Git or an external tool."
             ));
             break;
         }
@@ -1083,7 +1099,7 @@ pub async fn load_conflict(
     if special_reason.is_none() {
         if worktree_info.is_symlink {
             special_reason = Some(
-                "The working tree entry is a symbolic link. It cannot be edited as regular text; use a whole-file version action or an external tool."
+                "The working tree entry is a symbolic link. Resolve it using Git or an external tool."
                     .into(),
             );
         } else if worktree_info.is_dir {

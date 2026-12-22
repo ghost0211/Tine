@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { ConflictFile } from "@/lib/types";
 import type { BlockStatus, ConflictModel } from "./conflictModel";
 
@@ -16,9 +17,13 @@ export function ConflictNavigator({
   activeBlockId,
   onSelect,
 }: ConflictNavigatorProps) {
+  const activeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeButton.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeBlockId]);
   if (model.blocks.length === 0) return null;
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/60 px-3 py-1.5">
+    <div className="flex shrink-0 overflow-x-auto whitespace-nowrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/60 px-3 py-1.5">
       <span className="mr-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
         Conflict blocks
       </span>
@@ -36,12 +41,13 @@ export function ConflictNavigator({
         return (
           <button
             key={block.id}
+            ref={active ? activeButton : undefined}
             type="button"
             title={label}
             aria-label={label}
             aria-pressed={active}
             onClick={() => onSelect(block.id)}
-            className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-semibold transition ${
+            className={`inline-flex shrink-0 h-6 min-w-6 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-semibold transition ${
               active ? "ring-2 ring-amber-300 ring-offset-1 ring-offset-slate-950" : ""
             } ${
               unmapped

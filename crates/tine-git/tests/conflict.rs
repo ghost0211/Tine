@@ -1084,9 +1084,9 @@ async fn unsupported_submodule_fixture_is_never_written_as_text() {
     git(p, &["commit", "-qm", "base"]);
     let base = hash_blob(p, "base\n");
     let ours = hash_blob(p, "ours\n");
-    let theirs = hash_blob(p, "theirs\n");
+    // The superproject need not contain the referenced submodule commit.
+    let theirs = "0123456789abcdef0123456789abcdef01234567".to_string();
     let marker = "sub";
-    // mode 160000 (gitlink) conflict fixture with regular stage content just to exercise classification.
     set_unmerged_index(
         p,
         marker,
@@ -1103,6 +1103,20 @@ async fn unsupported_submodule_fixture_is_never_written_as_text() {
     let file = get_conflict_file(&runner, &handle, p, &git_dir, marker)
         .await
         .unwrap();
+    assert!(file.theirs.present && file.theirs.size.is_none());
+    assert!(
+        resolve_conflict_current(
+            &runner,
+            &handle,
+            p,
+            &git_dir,
+            marker,
+            &file.snapshot.snapshot_id,
+            true
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(file.content_kind, ConflictContentKind::Special);
     assert!(!file.can_text_merge);
     assert!(file.unsupported_reason.is_some());
@@ -1427,6 +1441,20 @@ async fn large_file_limit_degrades_to_whole_file_actions() {
     assert!(file.is_large);
     assert!(!file.can_text_merge);
     assert!(file.unsupported_reason.is_some());
+    let guard = tine_git::conflict::ensure_no_unresolved_marker_blocks(&runner, p, "big.txt").await;
+    assert!(matches!(guard, Err(GitError::UnresolvedConflicts { .. })));
+    let keep = resolve_conflict_current(
+        &runner,
+        &handle,
+        p,
+        &git_dir,
+        "big.txt",
+        &file.snapshot.snapshot_id,
+        false,
+    )
+    .await;
+    assert!(matches!(keep, Err(GitError::UnresolvedConflicts { .. })));
+    assert!(!git(p, &["ls-files", "-u"]).is_empty());
     let original = fs::metadata(p.join("big.txt")).unwrap().len();
     assert!(
         save_conflict_result(
@@ -2123,4 +2151,26 @@ async fn executable_mode_is_preserved_when_saving_manual_resolution() {
     assert_eq!(mode & 0o111, 0o111, "mode {mode:o}");
     let ls = git(p, &["ls-files", "-s", "--", "run.sh"]);
     assert!(ls.starts_with("100755 "), "{ls}");
+}
+
+#[tokio::test]
+async fn bulk_staging_keeps_unmerged_stages_and_merge_state() {
+    use tine_git::cli::write::{stage_all, unstage_all};
+    let dir = make_merge_conflict();
+    let p = dir.path();
+    let runner = test_runner();
+    let stages = git(p, &["ls-files", "-u"]);
+    assert!(!stages.is_empty());
+    fs::write(p.join("separate.txt"), "separate\n").unwrap();
+    stage_all(&runner, p).await.unwrap();
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    assert_eq!(git(p, &["show", ":separate.txt"]), "separate\n");
+    unstage_all(&runner, p, true).await.unwrap();
+    assert!(git(p, &["ls-files", "--", "separate.txt"]).is_empty());
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    assert!(p.join(".git/MERGE_HEAD").is_file());
+    fs::write(p.join("f.txt"), "solved\n").unwrap();
+    git(p, &["add", "--", "f.txt"]);
+    unstage_all(&runner, p, true).await.unwrap();
+    assert!(p.join(".git/MERGE_HEAD").is_file());
 }

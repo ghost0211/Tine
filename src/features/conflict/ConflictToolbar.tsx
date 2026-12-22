@@ -41,7 +41,7 @@ export function ConflictToolbar({
   return (
     <header className="shrink-0 border-b border-slate-800 bg-[var(--tine-panel)]">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             disabled={disabled}
@@ -58,11 +58,11 @@ export function ConflictToolbar({
           >
             {file.path}
           </span>
-          <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-200">
+          <span className="hidden xl:inline shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-200">
             {conflictLabel(file.conflictKind)}
           </span>
           <span
-            className="hidden shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 sm:inline"
+            className="hidden shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 xl:inline"
             title={file.sources.operationLabel}
           >
             {file.sources.operationLabel}
@@ -70,7 +70,7 @@ export function ConflictToolbar({
           {dirty && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-              Unsaved changes
+              Unsaved
             </span>
           )}
         </div>
@@ -78,12 +78,12 @@ export function ConflictToolbar({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {progress && (
             <span
-              className="mr-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
-              title="Conflict resolution progress"
+              className="mr-1 max-w-[135px] truncate xl:max-w-none rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
+              title={progress.manualMapping ? "Manual resolution required" : `${progress.remaining} conflicts remaining`}
             >
               {progress.manualMapping
-                ? `${progress.total} conflict block${progress.total === 1 ? "" : "s"} · mapping unavailable`
-                : `${progress.resolved}/${progress.total} resolved · ${progress.remaining} remaining`}
+                ? `${progress.total} blocks · manual`
+                : `${progress.resolved}/${progress.total} resolved`}
             </span>
           )}
           <div className="flex items-center overflow-hidden rounded-md border border-slate-700 bg-slate-900">
@@ -141,7 +141,7 @@ export function ConflictToolbar({
       </div>
 
       {doc && (
-        <div className="flex items-center gap-2 border-t border-slate-800/80 px-3 py-1 text-[10px] text-slate-500">
+        <div className="hidden min-[1200px]:flex items-center gap-2 border-t border-slate-800/80 px-3 py-1 text-[10px] text-slate-500">
           <Info className="h-3 w-3 shrink-0" />
           <span className="truncate" title={file.sources.note}>
             {file.sources.ours.title} · {file.sources.ours.description}

@@ -237,12 +237,12 @@ export function resolutionAvailability(file: ConflictFile): ResolutionViewAvaila
   const isSubmodule = [file.base.mode, file.ours.mode, file.theirs.mode].some(
     (mode) => mode === 0o160000,
   );
-  const isDirectory = file.worktree.isDir;
+  const unsupported = isSubmodule || file.worktree.isDir || file.contentKind === "special";
   return {
-    canUseOurs: file.ours.present && !isSubmodule && !isDirectory,
-    canUseTheirs: file.theirs.present && !isSubmodule && !isDirectory,
-    canKeepWorktree: file.worktree.exists && !isDirectory,
-    canDelete: !isSubmodule && !isDirectory,
+    canUseOurs: file.ours.present && !unsupported,
+    canUseTheirs: file.theirs.present && !unsupported,
+    canKeepWorktree: file.worktree.exists && !unsupported,
+    canDelete: !unsupported,
   };
 }
 

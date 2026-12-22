@@ -210,14 +210,6 @@ pub async fn stage_all(
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
     let _guard = ctx.try_write()?;
     let runner = state.runner();
-    let status = cli_get_status(&runner, &workdir)
-        .await
-        .map_err(|e| e.to_serializable())?;
-    for entry in &status.conflicted {
-        tine_git::conflict::ensure_no_unresolved_marker_blocks(&runner, &workdir, &entry.path)
-            .await
-            .map_err(|e| e.to_serializable())?;
-    }
     cli_stage_all(&runner, &workdir)
         .await
         .map_err(|e| e.to_serializable())

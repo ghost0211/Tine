@@ -283,7 +283,7 @@ export function ConflictResolutionView({
 
       {unresolvedDialog && (
         <ConflictDialog
-          title="Conflict markers still present"
+          title="Confirm conflict resolution"
           tone="warning"
           onCancel={() => setUnresolvedDialog(null)}
           footer={
@@ -307,8 +307,7 @@ export function ConflictResolutionView({
         >
           <p>{unresolvedDialog.message}</p>
           <p className="text-[11px] text-amber-100">
-            If you intentionally wrote conflict-marker-like text in this file,
-            you can explicitly confirm marking it resolved.
+            Only continue if you have reviewed the full working tree file.
           </p>
         </ConflictDialog>
       )}
