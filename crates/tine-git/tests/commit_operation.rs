@@ -173,6 +173,7 @@ impl Fixture {
             Some(self.path()),
             &self.git_dir(),
             &CommitOperationPreviewRequest {
+                mainline_parent: None,
                 kind,
                 source_oid: oid.to_string(),
             },
@@ -892,6 +893,7 @@ async fn detached_unborn_and_bare_repositories_are_blocked() {
         None,
         &git_dir,
         &CommitOperationPreviewRequest {
+            mainline_parent: None,
             kind: CommitOperationKind::CherryPick,
             source_oid: source.clone(),
         },
@@ -1734,6 +1736,7 @@ async fn linked_worktree_uses_its_actual_git_dir_for_operations() {
         Some(&wt_path),
         &wt_git_dir,
         &CommitOperationPreviewRequest {
+            mainline_parent: None,
             kind: CommitOperationKind::CherryPick,
             source_oid: source.clone(),
         },
@@ -1980,4 +1983,126 @@ async fn ordinary_git_failure_is_not_misclassified_as_empty() {
     assert!(!f.git_dir().join("CHERRY_PICK_HEAD").exists());
     assert!(lock.is_file());
     fs::remove_file(&lock).unwrap();
+}
+
+#[tokio::test]
+async fn preview_uses_selected_parent_and_operation_direction() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit_all("base");
+    f.git(&["checkout", "-qb", "topic"]);
+    f.write("topic.txt", "topic\n");
+    f.commit_all("topic");
+    f.git(&["checkout", "-q", "main"]);
+    f.write("main.txt", "one\ntwo\n");
+    f.commit_all("main");
+    f.git(&["merge", "--no-ff", "topic", "-m", "merge"]);
+    let merge = f.head();
+    for (kind, parent, path, added, deleted) in [
+        (CommitOperationKind::CherryPick, 2, "main.txt", 2, 0),
+        (CommitOperationKind::CherryPick, 1, "topic.txt", 1, 0),
+        (CommitOperationKind::Revert, 1, "topic.txt", 0, 1),
+        (CommitOperationKind::Revert, 2, "main.txt", 0, 2),
+    ] {
+        let preview = preview_commit_operation(
+            &f.runner,
+            &f.handle,
+            Some(f.path()),
+            &f.git_dir(),
+            &CommitOperationPreviewRequest {
+                kind,
+                source_oid: merge.clone(),
+                mainline_parent: Some(parent),
+            },
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.changed_files.len(), 1);
+        assert_eq!(preview.changed_files[0].path, path);
+        assert_eq!((preview.additions, preview.deletions), (added, deleted));
+        assert!(preview.can_execute);
+    }
+    assert_eq!(f.head(), merge);
+    assert_eq!(f.status(), "");
+}
+
+#[tokio::test]
+async fn malformed_expected_oid_is_rejected_without_panicking() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit_all("base");
+    let preview = f
+        .preview_for(CommitOperationKind::Revert, &f.head())
+        .await
+        .unwrap();
+    let mut request = f.request(&preview, None, false);
+    request.expected_head_oid = "123456错误".into();
+    assert!(matches!(
+        f.execute(request).await,
+        Err(GitError::InvalidInput { .. })
+    ));
+}
+
+#[tokio::test]
+async fn symbolic_head_outside_local_branches_is_not_a_target() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit_all("base");
+    let before = f.head();
+    f.git(&["tag", "stable"]);
+    f.git(&["symbolic-ref", "HEAD", "refs/tags/stable"]);
+    let preview = f
+        .preview_for(CommitOperationKind::Revert, &before)
+        .await
+        .unwrap();
+    assert!(!preview.can_execute);
+    assert!(f.execute(f.request(&preview, None, false)).await.is_err());
+    assert_eq!(f.head(), before);
+}
+
+#[tokio::test]
+async fn stale_abort_must_not_cancel_a_new_merge() {
+    let (f, source) = init_conflict_fixture();
+    assert!(
+        !git_run(f.path(), &["cherry-pick", &source], &[])
+            .status
+            .success()
+    );
+    let old = f.inspect().await.unwrap().unwrap();
+    f.git(&["cherry-pick", "--abort"]);
+    assert!(!git_run(f.path(), &["merge", "side"], &[]).status.success());
+    let index = f.unmerged();
+    let err = tine_git::rebase::state::apply_checked_operation_action(
+        &f.runner,
+        f.path(),
+        &f.git_dir(),
+        Some(&f.handle),
+        OperationAction::Abort,
+        Some(&old),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, GitError::StaleSnapshot { .. }));
+    assert_eq!(f.unmerged(), index);
+    assert!(f.git_dir().join("MERGE_HEAD").is_file());
+}
+
+#[tokio::test]
+async fn partial_sequencer_metadata_blocks_new_operations() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit_all("base");
+    let head = f.head();
+    let dir = f.git_dir().join("sequencer");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("head"), format!("{head}\n")).unwrap();
+    let preview = f
+        .preview_for(CommitOperationKind::Revert, &head)
+        .await
+        .unwrap();
+    assert!(!preview.can_execute);
+    assert!(f.execute(f.request(&preview, None, false)).await.is_err());
+    assert_eq!(f.head(), head);
+    assert!(dir.join("head").is_file());
 }

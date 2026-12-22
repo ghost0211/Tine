@@ -65,7 +65,7 @@ Rebase 暂停在冲突或 `edit` 时，顶部状态横幅会显示进度与暂�
 
 - **Cherry-pick**：通过系统 Git 的 `git cherry-pick` 语义把所选提交应用到当前检出的本地分支，保留原作者与提交消息；可勾选 **Record source commit in message (-x)** 在消息中记录来源提交。来源分支、远程跟踪分支和 Tag 指向的历史提交均可选择。
 - **Revert**：始终调用 `git revert --no-edit` 在当前分支创建反向提交并保留原有历史，使用 Git 原生生成的默认 Revert 消息，不会通过 reset 或手工反向 patch 模拟。
-- **合并提交 Mainline Parent**：当所选提交有多个 parent 时，弹窗列出所有 parent 的序号、短 SHA、标题以及指向它们的本地分支 / 远程分支 / Tag 引用，并解释 Mainline Parent 的含义。必须明确选择 Parent 1..N 后才能执行，后端会以 `-m <n>` 传给 Git 并再次校验范围；普通提交与根提交不会要求选择。Revert 合并提交时界面会提示可能影响后续再次合并该分支的行为。
+- **合并提交 Mainline Parent**：当所选提交有多个 parent 时，弹窗列出所有 parent 的序号、短 SHA、标题以及指向它们的本地分支 / 远程分支 / Tag 引用，并解释 Mainline Parent 的含义。必须明确选择 Parent 1..N 后才能执行，后端会以 `-m <n>` 传给 Git 并再次校验范围；普通提交与根提交不会要求选择。选择或切换父节点后，弹窗会重新计算相对于该父节点的变更。Revert 的增删统计按反向操作显示。Revert 合并提交时界面会提示可能影响后续再次合并该分支的行为。
 - **前置条件**：仅支持工作区干净的本地分支，且仓库没有进行中的 Merge / Rebase / Cherry-pick / Revert、sequencer 操作或 Tine Rebase 编辑会话；Bare 仓库、尚无首个提交、Detached HEAD、暂存/未暂存修改、未追踪文件与未解决冲突都会在弹窗中显示具体阻止原因，执行时后端在获取每仓库写锁后重新校验。Tine 不会自动 stash、reset、clean 或 checkout 来绕过这些条件。预览后 HEAD、分支或工作区状态变化会拒绝执行并要求重新确认。
 - **冲突与恢复**：发生冲突时不会作为普通红色错误处理，而是返回“已暂停”结果、更新仓库操作横幅并切换到 **Local Changes**，可直接打开三方冲突合并编辑器。支持多冲突文件、部分解决、保存但尚未标记解决、**Continue**（确认冲突全部解决后才可继续）、**Skip** 与 **Abort**（横幅中二次确认）。`CHERRY_PICK_HEAD`、`REVERT_HEAD`、`MERGE_MSG`、`sequencer/` 均按仓库实际 Git 目录（含 linked worktree）读取，应用重启或外部终端发起/继续/中止后状态可恢复与刷新。
 - **空结果与失败**：重复 Cherry-pick、空提交、已应用过的修改、Revert 空结果，以及冲突解决后结果与 HEAD 相同都会被识别为空结果并提示，不会自动创建空提交，也不会自动跳过。若 Git 保留了进行中状态（如 `CHERRY_PICK_HEAD`），横幅提供 **Skip / Abort** 而不提供无意义的 Continue；若 Git 没有留下状态（如部分 Git 版本的 Revert 空结果），不会显示虚假的操作横幅。普通命令失败仍以结构化错误与命令日志呈现，不会被误判为空结果。

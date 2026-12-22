@@ -34,6 +34,7 @@ import type {
 import { useUiStore } from "@/stores/uiStore";
 import {
   buildExecuteRequest,
+  samePreviewDestination,
   buildPreviewRequest,
   canSubmitCommitOperation,
   classifyCommitOperationError,
@@ -95,12 +96,12 @@ export function CommitOperationDialog({
   busyRef.current = submitting;
 
   const loadPreview = useCallback(
-    async (showLoading: boolean) => {
+    async (parent: number | null = null, previous?: CommitOperationPreview) => {
       const seq = ++seqRef.current;
-      if (showLoading) setPreviewLoading(true);
+      setPreviewLoading(true);
       setPreviewError(null);
       try {
-        const request = buildPreviewRequest(target);
+        const request = buildPreviewRequest(target, parent);
         const data = await ipc.previewCommitOperation(target.repoId, request);
         if (
           !shouldAcceptPreviewResponse(
@@ -112,8 +113,11 @@ export function CommitOperationDialog({
         ) {
           return;
         }
+        if (previous && !samePreviewDestination(previous, data)) {
+          throw new Error("The target branch or HEAD changed. Retry the preview and review the new target.");
+        }
         setPreview(data);
-        if (!data.requiresMainlineParent) setMainlineParent(null);
+        setMainlineParent(parent);
       } catch (err) {
         if (seq !== seqRef.current) return;
         setPreview(null);
@@ -133,7 +137,7 @@ export function CommitOperationDialog({
     setPreviewError(null);
     setSubmitting(false);
     submitGateRef.current = new SubmitGate();
-    void loadPreview(true);
+    void loadPreview();
     return () => {
       seqRef.current += 1;
     };
@@ -185,7 +189,7 @@ export function CommitOperationDialog({
   }, []);
 
   useEffect(() => {
-    if (!preview || previewLoading) return;
+    if (previewLoading && preview) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (!dialog.contains(document.activeElement)) {
@@ -216,7 +220,7 @@ export function CommitOperationDialog({
   };
 
   const handleExecute = async () => {
-    if (!preview || !canSubmitCommitOperation(preview, mainlineParent, submitting)) {
+    if (!canExecute || !preview || useUiStore.getState().activeRepoId !== repoId) {
       return;
     }
     if (!submitGateRef.current.tryAcquire()) return;
@@ -242,13 +246,11 @@ export function CommitOperationDialog({
       const error = normalizeAppError(err);
       const view = classifyCommitOperationError(error);
       setLocalError({ view, error });
-      if (!view.refreshPreview) {
-        setLastError(error);
-      } else {
-        void queryClient.invalidateQueries({
-          queryKey: ["repo", repoId, "rebaseState"],
-        });
-        await loadPreview(false);
+      // Git may have changed the index or started a sequencer even on failure.
+      void refreshRepo(queryClient, repoId, true);
+      void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
+      if (useUiStore.getState().activeRepoId === repoId) {
+        await loadPreview();
       }
     } finally {
       submitGateRef.current.release();
@@ -329,7 +331,7 @@ export function CommitOperationDialog({
               <div className="flex justify-center">
                 <button
                   type="button"
-                  onClick={() => void loadPreview(true)}
+                  onClick={() => void loadPreview()}
                   className={dialogSecondaryButton}
                 >
                   Retry Preview
@@ -422,52 +424,6 @@ export function CommitOperationDialog({
                 </div>
               </div>
 
-              <div className="rounded-md border border-slate-800 bg-slate-900/60 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-medium text-slate-200">
-                    <FileText className="h-3.5 w-3.5 text-slate-400" />
-                    {preview.changedFiles.length} changed file
-                    {preview.changedFiles.length === 1 ? "" : "s"}
-                  </span>
-                  <span className="font-mono text-[11px]">
-                    {preview.changedFiles.length > 0 ? (
-                      <>
-                        <span className="text-emerald-400">+{preview.additions}</span>{" "}
-                        <span className="text-rose-400">-{preview.deletions}</span>
-                      </>
-                    ) : (
-                      <span className="text-slate-500">Empty commit</span>
-                    )}
-                  </span>
-                </div>
-                {preview.changedFiles.length > 0 && (
-                  <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-slate-800 pt-2">
-                    {preview.changedFiles.map((file) => (
-                      <li
-                        key={`${file.path}-${file.origPath ?? ""}`}
-                        className="flex items-center gap-2 text-[11px]"
-                      >
-                        <span className="min-w-0 flex-1 truncate font-mono text-slate-300">
-                          {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
-                        </span>
-                        {file.isBinary ? (
-                          <span className="text-[10px] text-slate-500">binary</span>
-                        ) : (
-                          <span className="shrink-0 font-mono text-[10px]">
-                            {file.additions !== null && (
-                              <span className="text-emerald-400">+{file.additions}</span>
-                            )}{" "}
-                            {file.deletions !== null && (
-                              <span className="text-rose-400">-{file.deletions}</span>
-                            )}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
               {isMerge && (
                 <fieldset className="rounded-md border border-amber-500/35 bg-amber-950/25 p-3">
                   <legend className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-amber-100">
@@ -502,8 +458,8 @@ export function CommitOperationDialog({
                             name="mainline-parent"
                             value={parent.number}
                             checked={selected}
-                            disabled={submitting}
-                            onChange={() => setMainlineParent(parent.number)}
+                            disabled={busy}
+                            onChange={() => void loadPreview(parent.number, preview)}
                             className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
                           />
                           <span className="min-w-0 flex-1">
@@ -546,6 +502,54 @@ export function CommitOperationDialog({
                     </p>
                   )}
                 </fieldset>
+              )}
+
+              {(!isMerge || mainlineParent !== null) && !previewLoading && (
+                <div className="rounded-md border border-slate-800 bg-slate-900/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-medium text-slate-200">
+                      <FileText className="h-3.5 w-3.5 text-slate-400" />
+                      {preview.changedFiles.length} changed file
+                      {preview.changedFiles.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="font-mono text-[11px]">
+                      {preview.changedFiles.length > 0 ? (
+                        <>
+                          <span className="text-emerald-400">+{preview.additions}</span>{" "}
+                          <span className="text-rose-400">-{preview.deletions}</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">No changes</span>
+                      )}
+                    </span>
+                  </div>
+                  {preview.changedFiles.length > 0 && (
+                    <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-slate-800 pt-2">
+                      {preview.changedFiles.map((file) => (
+                        <li
+                          key={`${file.path}-${file.origPath ?? ""}`}
+                          className="flex items-center gap-2 text-[11px]"
+                        >
+                          <span className="min-w-0 flex-1 truncate font-mono text-slate-300">
+                            {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+                          </span>
+                          {file.isBinary ? (
+                            <span className="text-[10px] text-slate-500">binary</span>
+                          ) : (
+                            <span className="shrink-0 font-mono text-[10px]">
+                              {file.additions !== null && (
+                                <span className="text-emerald-400">+{file.additions}</span>
+                              )}{" "}
+                              {file.deletions !== null && (
+                                <span className="text-rose-400">-{file.deletions}</span>
+                              )}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
 
               {preview.isRoot && (

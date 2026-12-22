@@ -45,8 +45,20 @@ export function sameOperationTarget(
 
 export function buildPreviewRequest(
   target: Pick<OperationTarget, "kind" | "sourceOid">,
+  mainlineParent: number | null = null,
 ): CommitOperationPreviewRequest {
-  return { kind: target.kind, sourceOid: target.sourceOid };
+  return { kind: target.kind, sourceOid: target.sourceOid, mainlineParent };
+}
+
+export function samePreviewDestination(
+  previous: CommitOperationPreview,
+  next: CommitOperationPreview,
+): boolean {
+  return (
+    previous.repoIdentity === next.repoIdentity &&
+    previous.targetBranch === next.targetBranch &&
+    previous.targetHeadOid === next.targetHeadOid
+  );
 }
 
 export function buildExecuteRequest(

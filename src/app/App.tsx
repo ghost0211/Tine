@@ -24,10 +24,9 @@ import {
   useConflictGuardStore,
 } from "@/features/conflict/conflictGuard";
 import { refreshRepo, useRepoWatch } from "@/lib/repoRefresh";
-import { formatOperationProgress } from "@/features/rebase/rebasePlan";
 import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
-import { ChangesPanel } from "@/features/changes/ChangesPanel";
+import { ChangesPanel, type ChangesPanelHandle } from "@/features/changes/ChangesPanel";
 import { CommandLogDrawer } from "@/features/command-log/CommandLogDrawer";
 import { CommitGraphView } from "@/features/graph/CommitGraphView";
 import { RebaseMessageDialog } from "@/features/rebase/RebaseMessageDialog";
@@ -55,6 +54,7 @@ export function App() {
   const toggleCommandLog = useUiStore((s) => s.toggleCommandLog);
   const setLastError = useUiStore((s) => s.setLastError);
 
+  const changesPanel = useRef<ChangesPanelHandle>(null);
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
   const [notice, setNotice] = useState<{
@@ -278,17 +278,10 @@ export function App() {
     (status?.unstaged.length ?? 0) +
     (status?.untracked.length ?? 0);
   const conflictCount = status?.conflicted.length ?? 0;
-  const prevConflictCountRef = useRef(conflictCount);
   useEffect(() => {
-    const previous = prevConflictCountRef.current;
-    prevConflictCountRef.current = conflictCount;
-    if (previous > 0 && conflictCount === 0 && rebaseState?.operation) {
-      setNotice({
-        message: `All conflicts resolved. Continue ${formatOperationProgress(rebaseState.operation)} from the banner.`,
-        tone: "warning",
-      });
-    }
-  }, [conflictCount, rebaseState?.operation]);
+    setNotice(null);
+  }, [activeRepoId]);
+
   const stateTag = currentRepo ? repoStateLabel(currentRepo.info.state) : null;
   const isRefreshing = overviewFetching || statusFetching;
 
@@ -394,6 +387,11 @@ export function App() {
           operation={rebaseState.operation}
           conflictCount={conflictCount}
           onOpenChanges={() => setActiveView("changes")}
+          onCompleted={(message) => setNotice({ message, tone: "success" })}
+          onLeaveConflict={() => {
+            changesPanel.current?.closeConflict();
+            setNotice(null);
+          }}
         />
       )}
 
@@ -454,6 +452,7 @@ export function App() {
             <main className="min-w-0 flex-1 overflow-hidden">
               {activeView === "graph" ? (
                 <CommitGraphView
+                  key={currentRepo.repoId}
                   repoId={currentRepo.repoId}
                   onNotice={(message, tone = "success") =>
                     setNotice({ message, tone })
@@ -461,6 +460,7 @@ export function App() {
                 />
               ) : (
                 <ChangesPanel
+                  ref={changesPanel}
                   key={currentRepo.repoId}
                   repoId={currentRepo.repoId}
                   status={status}

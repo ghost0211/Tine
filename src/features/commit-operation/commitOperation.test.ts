@@ -9,6 +9,7 @@ import type {
 } from "@/lib/types";
 import {
   buildExecuteRequest,
+  samePreviewDestination,
   buildPreviewRequest,
   canSubmitCommitOperation,
   classifyCommitOperationError,
@@ -141,9 +142,30 @@ describe("commit operation preview and request construction", () => {
   it("builds preview requests and labels operations", () => {
     expect(
       buildPreviewRequest({ kind: "cherryPick", sourceOid: "abcdef" }),
-    ).toEqual({ kind: "cherryPick", sourceOid: "abcdef" });
+    ).toEqual({ kind: "cherryPick", sourceOid: "abcdef", mainlineParent: null });
     expect(operationKindLabel("cherryPick")).toBe("Cherry-pick");
     expect(operationKindLabel("revert")).toBe("Revert");
+  });
+
+  it("previews the same mainline that will be applied", () => {
+    const merge = mergePreview();
+    for (const parent of [1, 2]) {
+      expect(buildPreviewRequest(merge, parent).mainlineParent).toBe(
+        buildExecuteRequest(merge, parent, false).mainlineParent,
+      );
+    }
+  });
+
+  it("does not silently change the target when selecting a parent", () => {
+    const previous = mergePreview();
+    expect(samePreviewDestination(previous, { ...previous, additions: 8 })).toBe(true);
+    for (const change of [
+      { targetBranch: "different-branch" },
+      { targetHeadOid: "a".repeat(40) },
+      { repoIdentity: "/other/.git" },
+    ]) {
+      expect(samePreviewDestination(previous, { ...previous, ...change })).toBe(false);
+    }
   });
 
   it("builds execute requests with expected repository state and optional -x", () => {

@@ -25,6 +25,7 @@ import type {
   SaveConflictResult,
   RebaseStartResult,
   RebaseStateResponse,
+  RepoOperationState,
   RefAction,
   RemoteInfo,
   StatusSummary,
@@ -270,14 +271,14 @@ export const ipc = {
   abortRebase: (repoId: string): Promise<RebaseStateResponse> =>
     call<RebaseStateResponse>("abort_rebase", { repoId }),
 
-  continueRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
-    call<RebaseStateResponse>("continue_repo_operation", { repoId }),
+  continueRepoOperation: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("continue_repo_operation", { repoId, expected }),
 
-  skipRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
-    call<RebaseStateResponse>("skip_repo_operation", { repoId }),
+  skipRepoOperation: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("skip_repo_operation", { repoId, expected }),
 
-  abortRepoOperation: (repoId: string): Promise<RebaseStateResponse> =>
-    call<RebaseStateResponse>("abort_repo_operation", { repoId }),
+  abortRepoOperation: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("abort_repo_operation", { repoId, expected }),
 
   previewCommitOperation: (
     repoId: string,

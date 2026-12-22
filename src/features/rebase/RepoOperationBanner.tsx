@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
+import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
 import type { RepoOperationState } from "@/lib/types";
@@ -27,6 +28,8 @@ interface RepoOperationBannerProps {
   operation: RepoOperationState;
   conflictCount: number;
   onOpenChanges: () => void;
+  onLeaveConflict: () => void;
+  onCompleted: (message: string) => void;
 }
 
 type ActionKind = "continue" | "skip" | "abort";
@@ -36,6 +39,8 @@ export function RepoOperationBanner({
   operation,
   conflictCount,
   onOpenChanges,
+  onLeaveConflict,
+  onCompleted,
 }: RepoOperationBannerProps) {
   const queryClient = useQueryClient();
   const setLastError = useUiStore((s) => s.setLastError);
@@ -51,6 +56,16 @@ export function RepoOperationBanner({
       ? null
       : pauseReasonLabel(operation.pauseReason);
   const isConflict = effectiveConflicts > 0;
+
+  const requestAction = (kind: ActionKind) => {
+    if (busy) return;
+    const purpose = { continue: "Continuing", skip: "Skipping", abort: "Aborting" }[kind];
+    guardConflictLeave(repoId, purpose, () => {
+      if (useUiStore.getState().activeRepoId !== repoId) return;
+      onLeaveConflict();
+      void runAction(kind);
+    });
+  };
 
   const runAction = async (kind: ActionKind) => {
     if (busy) return;
@@ -69,22 +84,30 @@ export function RepoOperationBanner({
       } else {
         response =
           kind === "continue"
-            ? await ipc.continueRepoOperation(repoId)
+            ? await ipc.continueRepoOperation(repoId, operation)
             : kind === "skip"
-              ? await ipc.skipRepoOperation(repoId)
-              : await ipc.abortRepoOperation(repoId);
+              ? await ipc.skipRepoOperation(repoId, operation)
+              : await ipc.abortRepoOperation(repoId, operation);
       }
       queryClient.setQueryData(["repo", repoId, "rebaseState"], response);
       await refreshRepo(queryClient, repoId, true);
-      void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
+      if (
+        !response.operation &&
+        (operation.kind === "cherryPick" || operation.kind === "revert") &&
+        useUiStore.getState().activeRepoId === repoId
+      ) {
+        const outcome = { continue: "completed", skip: "skipped", abort: "aborted" }[kind];
+        onCompleted(`${operationTitle(operation.kind)} ${outcome}.`);
+      }
     } catch (err) {
       const error = normalizeAppError(err);
-      setLastError(error);
+      if (useUiStore.getState().activeRepoId === repoId) setLastError(error);
       void queryClient.invalidateQueries({
         queryKey: ["repo", repoId, "rebaseState"],
       });
       void refreshRepo(queryClient, repoId, true);
     } finally {
+      void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
       setBusy(null);
     }
   };
@@ -172,7 +195,7 @@ export function RepoOperationBanner({
           <button
             type="button"
             disabled={!canContinue || busy !== null}
-            onClick={() => void runAction("continue")}
+            onClick={() => requestAction("continue")}
             title={
               effectiveConflicts > 0
                 ? "Resolve and stage all conflicts before continuing"
@@ -223,7 +246,7 @@ export function RepoOperationBanner({
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => void runAction(confirmation)}
+                onClick={() => requestAction(confirmation)}
                 className="inline-flex items-center gap-1 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
               >
                 {busy === "abort" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

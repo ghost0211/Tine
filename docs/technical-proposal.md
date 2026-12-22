@@ -266,10 +266,11 @@ sequenceDiagram
 1. **后端模块**：`tine-git::commit_operation` 独立承载 `types / preview / execute`，复用既有 `RepoOperationKind / RepoOperationState`、结构化 `GitError` 与 `GixRepoHandle` 提交元数据读取；Tauri 命令层仅做仓库上下文解析、每仓库写锁与序列化，不在命令或前端堆积 Git 逻辑。
 2. **预览与执行分离**：
    - `preview_commit_operation` 严格只读：校验完整 Commit OID 且对象确为 commit，读取作者/时间/消息/parents、每个 parent 的引用信息、`git diff-tree` 文件与增删统计，并检查 Bare、Unborn HEAD、Detached HEAD、进行中的 Git 操作/sequencer、Tine Rebase 编辑会话、暂存/未暂存/未追踪/冲突状态及 merge commit 的 Mainline Parent 要求，返回结构化 blockers。
+   - 合并提交选定主线后才计算文件列表，使用所选父提交与合并提交的两棵树做比较。Revert 使用 `-R` 展示反向变更。切换主线时若目标分支或 HEAD 已变化，必须重新预览。
    - `execute_commit_operation` 在 Tauri 命令层持有每仓库写锁后重新校验仓库身份、HEAD OID、当前分支（因此切换到指向同一 HEAD 的另一分支也会被识别）、来源提交、Mainline Parent 序号、进行中操作与工作区/索引状态；预览后的状态变化返回 `StaleSnapshot`，不会修改仓库。
    - 仅通过独立 argv 调用 `git cherry-pick [-x] [-m N] <oid>` 与 `git revert --no-edit [-m N] <oid>`，不拼接 shell，不接受任意 refs/参数；设置 `GIT_EDITOR=:`、`GIT_SEQUENCE_EDITOR=:` 与 `GIT_MERGE_AUTOEDIT=no` 避免终端交互，并保留 Git 自身 hooks/配置语义与命令日志。兼容 Git 2.30（不使用较新版本才有的 `--empty` 参数）。
 3. **空结果与普通失败区分**：执行后结合退出码、Git 元数据（`CHERRY_PICK_HEAD / REVERT_HEAD / sequencer/`，按真实 Git 目录解析，兼容 linked worktree）、`git status --porcelain=v2`、HEAD 是否变化以及 Git 空结果提示综合判断；重复/空 Cherry-pick 与空 Revert 返回 `outcome = empty`，若 Git 保留了操作状态则横幅标记 `pauseReason = empty`、禁用 Continue 并提供 Skip/Abort，若未保留状态则不显示虚假横幅；其他非零退出保留为 `CommandFailed` 与 stderr/命令日志。
-4. **冲突恢复**：Cherry-pick/Revert 冲突沿用既有 `RepoOperationState` 横幅与 Local Changes / 三方合并编辑器。`Continue` 前校验冲突已清空并暂存；冲突解决后结果为空时进入 empty 暂停，`Continue` 返回明确错误，需 Skip 或 Abort。`Skip / Abort` 在 UI 二次确认，均使用 Git 原生命令清理状态；外部终端操作后由状态读取与文件监听（新增 `sequencer/`、`MERGE_MSG`、`AUTO_MERGE` 元数据监听）自动刷新。
+4. **冲突恢复**：跳过或中止前检查未保存的冲突编辑。后端持有写锁时核对横幅中的操作类型、暂停提交和分支，拒绝用过期的确认操作另一场合并。Cherry-pick/Revert 冲突沿用既有 `RepoOperationState` 横幅与 Local Changes / 三方合并编辑器。`Continue` 前校验冲突已清空并暂存；冲突解决后结果为空时进入 empty 暂停，`Continue` 返回明确错误，需 Skip 或 Abort。`Skip / Abort` 在 UI 二次确认，均使用 Git 原生命令清理状态；外部终端操作后由状态读取与文件监听（新增 `sequencer/`、`MERGE_MSG`、`AUTO_MERGE` 元数据监听）自动刷新。
 5. **前端交互**：提交图行右键菜单与提交详情面板按钮作为统一入口；可复用的 `CommitOperationDialog` 展示提交/目标/统计信息、Mainline Parent 单选与引用、Cherry-pick `-x`、具体禁用原因及影响说明。异步预览响应带递增序号与仓库/目标校验，防止旧响应覆盖或跨仓库误用；执行使用提交闸门与 loading 禁用避免重复提交；冲突结果自动切到 Local Changes，完成结果刷新缓存并选中、滚动到新提交，空结果与失败分别以非错误提示/结构化错误呈现。
 
 ### 4.4 冲突三方合并（3-Way Merge）

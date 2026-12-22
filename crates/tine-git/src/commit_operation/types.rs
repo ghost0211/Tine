@@ -29,6 +29,7 @@ impl CommitOperationKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitOperationPreviewRequest {
+    pub mainline_parent: Option<u32>,
     pub kind: CommitOperationKind,
     pub source_oid: String,
 }

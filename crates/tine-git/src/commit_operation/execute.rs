@@ -11,7 +11,7 @@ use crate::types::StatusSummary;
 
 use super::preview::{
     operation_in_progress_label, repo_blockers, repo_identity, repo_state_in_progress_label,
-    short_oid, validate_full_commit_oid,
+    short_oid, validate_full_commit_oid, validate_mainline,
 };
 use super::types::*;
 
@@ -141,32 +141,6 @@ async fn read_head_oid(runner: &GitCommandRunner, workdir: &Path) -> Result<Stri
     Ok(oid)
 }
 
-fn validate_mainline(parents: &[String], requested: Option<u32>) -> Result<Option<u32>> {
-    if parents.len() > 1 {
-        let Some(parent) = requested else {
-            return Err(GitError::InvalidInput {
-                message: "Select a mainline parent before applying this merge commit.".into(),
-            });
-        };
-        if parent == 0 || parent as usize > parents.len() {
-            return Err(GitError::InvalidInput {
-                message: format!(
-                    "Mainline parent must be between 1 and {} for this merge commit.",
-                    parents.len()
-                ),
-            });
-        }
-        Ok(Some(parent))
-    } else {
-        if requested.is_some() {
-            return Err(GitError::InvalidInput {
-                message: "A mainline parent is only valid for merge commits.".into(),
-            });
-        }
-        Ok(None)
-    }
-}
-
 pub async fn execute_commit_operation(
     runner: &GitCommandRunner,
     handle: &GixRepoHandle,
@@ -191,7 +165,7 @@ pub async fn execute_commit_operation(
     }
 
     let info = handle.repo_info()?;
-    let static_blockers = repo_blockers(&info);
+    let static_blockers = repo_blockers(handle, &info);
     if !static_blockers.is_empty() {
         return Err(GitError::InvalidInput {
             message: static_blockers
@@ -212,6 +186,7 @@ pub async fn execute_commit_operation(
         });
     };
 
+    validate_full_commit_oid(&request.expected_head_oid)?;
     if head_before != request.expected_head_oid {
         return Err(GitError::StaleSnapshot {
             message: format!(

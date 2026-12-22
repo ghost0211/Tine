@@ -7,8 +7,8 @@ use tine_git::rebase::helper::{EditorHelperCommand, HELPER_MARKER_ARG};
 use tine_git::rebase::{
     OperationAction, RebasePlanSubmission, RebaseResumeAction, RebaseSession, RebaseSessionConfig,
     RebaseSessionUpdate, RebaseStartResult, RebaseStateResponse, RebaseUpdateKind,
-    RepoOperationKind, SubmitRebaseMessage, abort_rebase_operation, apply_operation_action,
-    inspect_repo_operation,
+    RepoOperationKind, RepoOperationState, SubmitRebaseMessage, abort_rebase_operation,
+    inspect_repo_operation, state::apply_checked_operation_action,
 };
 use tokio::sync::broadcast;
 
@@ -387,16 +387,18 @@ async fn apply_other_operation(
     state: &AppState,
     repo_id: &str,
     action: OperationAction,
+    expected: RepoOperationState,
 ) -> Result<RebaseStateResponse, SerializableError> {
     let ctx = state.get_repo(repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
     let _guard = ctx.try_write_owned()?;
-    let after = apply_operation_action(
+    let after = apply_checked_operation_action(
         &state.runner(),
         &workdir,
         &ctx.canonical_git_dir,
         Some(&ctx.handle),
         action,
+        Some(&expected),
     )
     .await
     .map_err(|err| err.to_serializable())?;
@@ -408,24 +410,27 @@ async fn apply_other_operation(
 
 #[tauri::command]
 pub async fn continue_repo_operation(
+    expected: RepoOperationState,
     state: State<'_, Arc<AppState>>,
     repo_id: String,
 ) -> Result<RebaseStateResponse, SerializableError> {
-    apply_other_operation(&state, &repo_id, OperationAction::Continue).await
+    apply_other_operation(&state, &repo_id, OperationAction::Continue, expected).await
 }
 
 #[tauri::command]
 pub async fn skip_repo_operation(
+    expected: RepoOperationState,
     state: State<'_, Arc<AppState>>,
     repo_id: String,
 ) -> Result<RebaseStateResponse, SerializableError> {
-    apply_other_operation(&state, &repo_id, OperationAction::Skip).await
+    apply_other_operation(&state, &repo_id, OperationAction::Skip, expected).await
 }
 
 #[tauri::command]
 pub async fn abort_repo_operation(
+    expected: RepoOperationState,
     state: State<'_, Arc<AppState>>,
     repo_id: String,
 ) -> Result<RebaseStateResponse, SerializableError> {
-    apply_other_operation(&state, &repo_id, OperationAction::Abort).await
+    apply_other_operation(&state, &repo_id, OperationAction::Abort, expected).await
 }

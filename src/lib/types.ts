@@ -394,6 +394,7 @@ export interface RebaseStartResult {
 export type CommitOperationKind = "cherryPick" | "revert";
 
 export interface CommitOperationPreviewRequest {
+  mainlineParent: number | null;
   kind: CommitOperationKind;
   sourceOid: string;
 }

@@ -190,7 +190,8 @@ async fn inspect_other_operation(
     let conflict_count = status.conflicted.len();
     let no_tracked_changes =
         status.staged.is_empty() && status.unstaged.is_empty() && status.conflicted.is_empty();
-    let empty_pause = conflict_count == 0
+    // A sequencer without a current commit can be waiting to start the next step.
+    let empty_pause = head_oid_file.is_file()
         && no_tracked_changes
         && matches!(
             kind,
@@ -309,11 +310,36 @@ pub async fn apply_operation_action(
     handle: Option<&GixRepoHandle>,
     action: OperationAction,
 ) -> Result<Option<RepoOperationState>> {
+    apply_checked_operation_action(runner, workdir, git_dir, handle, action, None).await
+}
+
+/// A banner can outlive the operation it describes if another Git client intervenes.
+pub async fn apply_checked_operation_action(
+    runner: &GitCommandRunner,
+    workdir: &Path,
+    git_dir: &Path,
+    handle: Option<&GixRepoHandle>,
+    action: OperationAction,
+    expected: Option<&RepoOperationState>,
+) -> Result<Option<RepoOperationState>> {
     let Some(state) = inspect_repo_operation(runner, workdir, git_dir, handle).await? else {
         return Err(GitError::InvalidInput {
             message: "No Git operation is in progress.".into(),
         });
     };
+    if expected.is_some_and(|op| {
+        op.kind != state.kind
+            || op.stopped_oid != state.stopped_oid
+            || op.head_branch != state.head_branch
+            || (action != OperationAction::Continue
+                && (op.conflict_count != state.conflict_count
+                    || op.pause_reason != state.pause_reason))
+    }) {
+        return Err(GitError::StaleSnapshot {
+            message: "The Git operation changed. Review the updated banner before continuing."
+                .into(),
+        });
+    }
     if state.kind == RepoOperationKind::Rebase {
         return Err(GitError::InvalidInput {
             message: "Use the Rebase controls to continue, skip, or abort this rebase.".into(),
@@ -376,9 +402,17 @@ pub async fn apply_operation_action(
     match result {
         Ok(_) => Ok(after),
         Err(err) => {
-            if action == OperationAction::Continue
+            if matches!(
+                err,
+                GitError::CommandFailed {
+                    exit_code: Some(1),
+                    ..
+                }
+            ) && action != OperationAction::Abort
                 && after.as_ref().is_some_and(|op| {
                     op.kind == state.kind
+                        && (action == OperationAction::Continue
+                            || op.stopped_oid != state.stopped_oid)
                         && matches!(
                             op.pause_reason,
                             Some(OperationPauseReason::Conflict | OperationPauseReason::Empty)

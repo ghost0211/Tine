@@ -16,6 +16,8 @@ import {
   lazy,
   Suspense,
   type KeyboardEvent,
+  type Ref,
+  useImperativeHandle,
   useCallback,
   useEffect,
   useMemo,
@@ -34,6 +36,7 @@ const ConflictEditor = lazy(() =>
 );
 
 interface ChangesPanelProps {
+  ref: Ref<ChangesPanelHandle>;
   repoId: string;
   status: StatusSummary | undefined;
   isLoading: boolean;
@@ -50,13 +53,24 @@ function selectionKey(sel: SelectedChange | null): string | null {
   return `${sel.section}:${sel.entry.path}:${sel.entry.origPath ?? ""}`;
 }
 
-export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanelProps) {
+export interface ChangesPanelHandle {
+  closeConflict: () => void;
+}
+
+export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: ChangesPanelProps) {
   const queryClient = useQueryClient();
   const setLastError = useUiStore((s) => s.setLastError);
 
   const [selected, setSelected] = useState<SelectedChange | null>(null);
   const [openConflictPath, setOpenConflictPath] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  useImperativeHandle(ref, () => ({
+    closeConflict() {
+      setOpenConflictPath(null);
+      setConflictNotice(null);
+    },
+  }), []);
+
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
 
@@ -246,9 +260,7 @@ export function ChangesPanel({ repoId, status, isLoading, isBare }: ChangesPanel
           onClose={() => setOpenConflictPath(null)}
           onResolved={({ path }) => {
             setOpenConflictPath(null);
-            setConflictNotice(
-              `Resolved ${path}. Continue the Git operation from the banner when no conflicts remain.`,
-            );
+            setConflictNotice(`Resolved ${path}.`);
           }}
         />
       </Suspense>

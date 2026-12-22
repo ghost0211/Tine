@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use crate::cli::GitCommandRunner;
-use crate::cli::diff::get_commit_detail;
 use crate::cli::status::get_status;
 use crate::error::{GitError, Result};
+use crate::parse::diff::parse_diff_tree_raw_numstat_z;
 use crate::read::GixRepoHandle;
 use crate::rebase::{RepoOperationKind, RepoOperationState, inspect_repo_operation};
-use crate::types::{CommitFileChange, RefInfo, RepoInfo, RepoState};
+use crate::types::{RefInfo, RepoInfo, RepoState};
 
 use super::types::*;
 
@@ -51,7 +51,10 @@ pub(crate) fn repo_state_in_progress_label(state: RepoState) -> Option<&'static 
     }
 }
 
-pub(crate) fn repo_blockers(info: &RepoInfo) -> Vec<CommitOperationBlocker> {
+pub(crate) fn repo_blockers(
+    handle: &GixRepoHandle,
+    info: &RepoInfo,
+) -> Vec<CommitOperationBlocker> {
     let mut blockers = Vec::new();
     if info.is_bare {
         blockers.push(CommitOperationBlocker::new(
@@ -69,7 +72,28 @@ pub(crate) fn repo_blockers(info: &RepoInfo) -> Vec<CommitOperationBlocker> {
             CommitOperationBlockerCode::DetachedHead,
             "Detached HEAD is not supported. Check out a local branch first.",
         )),
-        _ => {}
+        (Some(_), false, Some(branch)) => {
+            // A symbolic HEAD may point at a tag or remote ref with the same short name.
+            let expected = format!("refs/heads/{branch}");
+            let local = handle.open_local().head().is_ok_and(|head| {
+                head.referent_name()
+                    .is_some_and(|name| name.as_bstr() == expected.as_bytes())
+            });
+            if !local {
+                blockers.push(CommitOperationBlocker::new(
+                    CommitOperationBlockerCode::DetachedHead,
+                    "HEAD must point to a checked-out local branch.",
+                ));
+            }
+        }
+    }
+    if handle.git_dir().join("sequencer").is_dir()
+        && !handle.git_dir().join("sequencer/todo").is_file()
+    {
+        blockers.push(CommitOperationBlocker::new(
+            CommitOperationBlockerCode::OperationInProgress,
+            "Unfinished Git sequencer state detected. Check the repository before proceeding.",
+        ));
     }
     blockers
 }
@@ -106,6 +130,32 @@ fn load_parents(
     parents
 }
 
+pub(super) fn validate_mainline(parents: &[String], requested: Option<u32>) -> Result<Option<u32>> {
+    if parents.len() > 1 {
+        let Some(parent) = requested else {
+            return Err(GitError::InvalidInput {
+                message: "Select a mainline parent before applying this merge commit.".into(),
+            });
+        };
+        if parent == 0 || parent as usize > parents.len() {
+            return Err(GitError::InvalidInput {
+                message: format!(
+                    "Mainline parent must be between 1 and {} for this merge commit.",
+                    parents.len()
+                ),
+            });
+        }
+        Ok(Some(parent))
+    } else {
+        if requested.is_some() {
+            return Err(GitError::InvalidInput {
+                message: "A mainline parent is only valid for merge commits.".into(),
+            });
+        }
+        Ok(None)
+    }
+}
+
 pub async fn preview_commit_operation(
     runner: &GitCommandRunner,
     handle: &GixRepoHandle,
@@ -127,7 +177,7 @@ pub async fn preview_commit_operation(
     let is_merge = metadata.parents.len() > 1;
     let is_root = metadata.parents.is_empty();
 
-    let mut blockers = repo_blockers(&info);
+    let mut blockers = repo_blockers(handle, &info);
     if session_active {
         blockers.push(CommitOperationBlocker::new(
             CommitOperationBlockerCode::ActiveSession,
@@ -195,16 +245,39 @@ pub async fn preview_commit_operation(
         ));
     }
 
-    if is_merge {
+    let needs_parent = is_merge && request.mainline_parent.is_none();
+    if needs_parent {
         blockers.push(CommitOperationBlocker::new(
             CommitOperationBlockerCode::MainlineRequired,
             "Select a mainline parent before applying this merge commit.",
         ));
     }
 
-    let diff_repo_path = workdir.unwrap_or(git_dir);
-    let detail = get_commit_detail(handle, runner, diff_repo_path, &metadata.oid).await?;
-    let changed_files: Vec<CommitFileChange> = detail.files;
+    // A merge has no single patch until a mainline has been chosen.
+    let changed_files = if needs_parent {
+        Vec::new()
+    } else {
+        let mainline = validate_mainline(&metadata.parents, request.mainline_parent)?;
+        let mut args = vec![
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "-r",
+            "-M",
+            "--raw",
+            "--numstat",
+            "-z",
+        ];
+        if request.kind == CommitOperationKind::Revert {
+            args.push("-R");
+        }
+        if let Some(number) = mainline {
+            args.push(&metadata.parents[number as usize - 1]);
+        }
+        args.extend([metadata.oid.as_str(), "--"]);
+        let out = runner.run_read(workdir.unwrap_or(git_dir), &args).await?;
+        parse_diff_tree_raw_numstat_z(&out.stdout)
+    };
     let additions = changed_files
         .iter()
         .filter_map(|file| file.additions)
