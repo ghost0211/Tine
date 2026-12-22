@@ -20,7 +20,7 @@
 
 - [x] **M0 原型与性能验证**：Workspace 与 Tauri 2 脚手架、`tine-git` 核心能力（Git 检测 / `open_repo` / `status v2` / `gix` 分页图遍历与增量 Lane 布局）、虚拟滚动提交图与状态界面、100k 提交仓库基准压测
 - [x] **M1 日常可用**：暂存/提交、分支/远程/标签/Stash、Fetch/Pull/Push（含进度与取消）、Diff、文件监听、Command Log
-- [ ] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame
+- [ ] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame 与 File History（File History / Blame 已完成，阶段整体待验收）
 - [ ] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、自动更新与多平台安装包
 
 ### M1 当前进度
@@ -48,6 +48,9 @@
 - [x] 冲突保存与标记解决分离、过期快照保护、换行符/BOM 保留、二进制/修改删除/大文件/特殊文件降级处理
 - [x] Rebase / Merge / Cherry-pick / Revert 的冲突解决与继续操作，以及 Stash 冲突处理
 - [x] 单提交 Cherry-pick / Revert：提交历史右键菜单与提交详情入口、合并提交 Mainline Parent 选择、Cherry-pick `-x`、原生 Revert 消息、空结果提示与冲突闭环
+- [x] File History：独立文件历史工作区、`git log --follow` 跨重命名/多次重命名/跨分页追踪、固定起始 Commit OID 的流式分页会话、历史起点切换与返回导航
+- [x] 历史版本只读查看：只读 CodeMirror 6 历史文件内容、只读 Unified / Side-by-Side 历史文件 Diff、合并提交第一父提交比较与 Parent 选择、删除/重命名/二进制/大文件降级
+- [x] Blame：虚拟化行级 Blame、相邻提交视觉分组与同提交高亮、提交 Popover 行操作、工作区 Blame 与未提交行、Ignore Whitespace / Moved / Copied 选项、Previous Revision 连续追溯与 Back trail
 
 在 **Local Changes** 中打开文件，点击行号旁的复选框选择改动，按住 Shift 点击可跨块连续选择。并排视图里的删除行和新增行可以分别选中。切换视图会保留选区。使用 **Stage Selected** 暂存选中行，在暂存区使用 **Unstage Selected** 撤回。每个块的标题栏也提供整块操作。
 
@@ -83,6 +86,24 @@ Rebase 暂停在冲突或 `edit` 时，顶部状态横幅会显示进度与暂�
 
 快捷键：`F7` 下一个冲突、`Shift+F7` 上一个冲突、`Ctrl/Cmd+S` 保存、`Ctrl/Cmd+F` 搜索、`Esc` 请求关闭（有未保存修改会确认）。切换仓库、关闭标签、切换视图或退出时会保护未保存的合并结果。**Stage All** 和 **Unstage All** 会跳过尚未解决的冲突文件。所有冲突清空后，若有进行中的 Git 操作，点击横幅中的 **Continue** 继续。Stash Apply / Pop 发生冲突时可直接从 **Conflicts** 列表处理，无需 Continue。
 
+### File History、Blame 与历史版本（M2 Part 5）
+
+- **File History 入口**：在 Commit History 选中提交 → 打开 Changed Files 文件操作按钮或右键菜单（`File History at This Commit` / `File History from HEAD` / `Blame This Version`）；在 Local Changes 的 Staged / Unstaged / Untracked 文件行右键；或在 Diff 查看器头部点击 History / Blame 图标。文件操作始终针对实际点击/选中的文件，未跟踪、新增未提交、删除等状态会明确显示可用性或禁用原因。
+- **独立文件历史工作区**：保留应用顶部导航与仓库侧边栏，主区域以独立工作区打开并保留底层视图状态；**Back** 返回来源视图并恢复选中提交/文件（必要时滚动到原文件）与 Diff 模式。Show Commit 跳转到 Commit History 后，工具栏显示 **Return to File History**，可返回之前的历史/Blame 视图、选中位置与滚动位置；切换仓库或关闭仓库标签时会关闭并清理历史会话。
+- **历史列表**：使用 TanStack Virtual 虚拟滚动。每项显示短 SHA、完整 SHA（可复制）、提交标题、作者、日期、变更类型、该历史提交中的真实路径、重命名前后的 `oldPath → newPath` 以及可低成本取得时的增删行数；支持单击或键盘 `↑/↓/Home/End` 选择、右键操作、无限滚动加载下一页（每页 50 条，最多 200 条）与加载更多按钮。选中提交后可查看 **Changes**（历史 Diff）、**File**（该版本完整文件）或 **Blame**（该版本行级追溯）。
+- **历史起点与分页**：从 Commit Detail 打开默认基于选中的历史提交（保留该提交当时真实路径，即使文件现在已重命名或删除）；在历史头部或右键菜单可切换到 `History from HEAD`。从 Local Changes 打开固定基于当前 HEAD（打开时的 Commit OID），并明确提示工作区存在未提交修改。后端为每个会话启动一个持久 `git log --follow -M --raw --numstat -z` 流式子进程，起始 OID 固定，使用游标校验下一页请求；跨页测试覆盖重命名边界、无重复/遗漏，以及 HEAD 变化不会污染旧分页会话。
+- **重命名追踪**：复用 Git 原生 `--follow` 与 `-M` 重命名检测，支持普通重命名、跨目录移动、连续多次重命名、重命名同时修改内容、中文/空格/方括号/前导短横线文件名以及 Unix 允许的换行文件名；历史条目保留所处版本的路径，旧路径内容、Diff 和 Blame 均按真实历史路径读取。删除文件的历史保留删除提交（D），File 标签提示文件在该提交不存在并提供查看父提交（删除前）版本入口；同一路径删除后重新创建会显示独立的 Added / Deleted 记录。
+- **Historical File Content**：File 标签使用只读 CodeMirror 6 查看历史文件完整内容，支持复制原始内容（保留 CRLF 与无末尾换行语义）、懒加载语法高亮、**Blame This Version**；全程只读，不 checkout、不修改工作区/暂存区、不切换分支、不创建提交。二进制、非 UTF-8、符号链接、submodule gitlink、目录、Git LFS 指针与缺失文件都会明确说明；缺失时提供父提交版本入口。
+- **Historical Diff**：Changes 标签只读复用现有虚拟化 Unified / Side-by-Side DiffViewer 与 DiffHunk/DiffLine 渲染，不显示 Stage / Unstage / Discard 操作。覆盖根提交、新增、删除、修改、重命名、二进制和大文件；合并提交默认与显式第一父提交比较，界面展示比较基准，并可选择其他 Parent，不会把多个父提交差异混合到同一个 Diff 中（同时修复了原有 `DiffTarget::CommitFile` 的合并提交/重命名比较）。
+- **Blame 视图**：使用 `git blame --porcelain` 解析，虚拟化单列表渲染，元数据列（Author / Date / Commit / Line）在列表横向滚动时以 sticky 方式冻结，代码列使用等宽字体、默认不折行并支持横向滚动；保留 Tab、空格、缩进、空行、Unicode、CRLF 和无末尾换行。代码文本可选择/复制，长行不会撑破应用布局。
+- **Blame 分组与行操作**：相邻同一提交连续行共享分组样式并减少作者/日期重复，保留提交短 SHA、左侧色条与低饱和分组底色，虚拟滚动进入分组中间仍可识别来源；悬停/选中会高亮同一提交的其他行。点击或右键代码行打开 Popover/菜单，显示完整 Commit SHA、提交标题、作者姓名/邮箱、提交时间、原始文件路径、原始行号与当前行号，并提供 **Copy Line**、**Copy Commit SHA**、**Show Commit**、**Show File History**、**Show Changes**、**Blame Previous Revision**。
+- **Blame Previous Revision**：后端依据 porcelain 的 `previous`、`filename`、原始行号结合上一提交与当前提交文件的 Myers 行级差异映射位置；只有唯一映射时才标记精确行并定位高亮，行被新增或重写时打开上一版本并显示"可能为近似位置，请手动定位"的明确提示，不伪造精确行号。支持连续向前追溯多个版本，并通过工具栏 **Back** trail 返回之前的 Blame 目标、选中行和滚动位置；根提交、boundary 行、无 previous 记录或无行号映射时禁用并解释原因。
+- **工作区 Blame**：在 Local Changes 右键已跟踪文本文件选择 **Blame**，直接对工作区版本运行 `git blame --porcelain`；未提交行显示为 `Uncommitted Changes`，不显示虚假作者、SHA 或时间，Git 全零 OID 不产生可跳转提交，工具栏显示未提交行数与 **View HEAD version** 切换；工作区文件已删除或在工作区重命名时会给出明确提示及 HEAD/删除前版本入口。未跟踪文件和未提交的新增文件显示明确禁用原因，不伪造历史。
+- **Blame 选项**：支持 `-w` Ignore Whitespace（已实现）、`-M` Detect Moved Lines、`-C` Detect Copied Lines（默认关闭；移动到/复制检测成本较高，需用户主动启用）。选项变化会刷新 Blame 并按选项隔离缓存。
+- **大文件与安全保护**：沿用 Diff 2 MiB / 20,000 行默认阈值，并额外保护单行超长文件（默认 50,000 字节/行）；硬上限 16 MiB / 200,000 行 / 1,000,000 字节/行，Blame 输出 64 MiB 有界读取，超出时返回明确说明而不是卡死或无限加载。历史内容与工作区读取均在内存/边界内保护，工作区读取拒绝符号链接及指向仓库外的父目录链接。Git 子进程统一通过 `GitCommandRunner` 执行（`LC_ALL=C`、`GIT_OPTIONAL_LOCKS=0`、`GIT_TERMINAL_PROMPT=0`、Windows 无控制台窗口、独立 argv、`--` 与 `--literal-pathspecs`），历史/Blame 读取支持取消与超时。
+- **性能验证**：仓库包含可复现的 benchmark：`cargo run --release -p tine-git --example bench_history`。该示例在独立临时仓库生成 1,000+ 单文件历史提交、4 次重命名、10,000 行文本和超过 2 MiB 的文件，并输出真实耗时。当前开发环境 Linux x86_64 release 一次运行结果：1,004 条历史（21 页/每页 50）首屏 2.07 ms、后续页平均 0.52 ms（最大 0.62 ms，全部后续页合计 10.37 ms）；10,000 行 Blame 10.33 ms；超大文件保护检查 0.11 ms / 0.06 ms。实际数字随机器与仓库变化，以本地运行为准。
+- **已知限制**：Blame porcelain 为文本行协议，包含换行/回车字符的文件名会被明确拒绝；`git log --follow` 按 Git 原生启发式处理重命名，并默认可能省略部分合并提交，复制文件不会自动跨复制追踪；Previous Revision 对新增/重写行采用上一版本近似定位（带提示）而非精确行对应；Shallow Clone 的 boundary 行无法继续向前追溯；工作区 Blame 仅适用于已跟踪普通文本文件，Bare 仓库仅支持已提交版本只读操作；`-C` 全仓库复制检测可能较慢；本阶段不包含目录级历史、多文件历史聚合、在线 PR 集成或 IDE 编辑能力。
+
 ## 快速开始
 
 ```bash
@@ -97,6 +118,9 @@ cargo test --workspace
 
 # 运行 100k 提交仓库图遍历与 Lane 布局基准测试
 cargo run --release -p tine-git --example bench_100k
+
+# 运行文件历史 / Blame 性能基准测试（独立临时仓库）
+cargo run --release -p tine-git --example bench_history
 
 # 前端类型检查、单测与构建
 pnpm typecheck && pnpm test && pnpm build

@@ -3,6 +3,7 @@ pub mod commit_operation;
 pub mod conflict;
 pub mod error;
 pub mod graph;
+pub mod history;
 pub mod parse;
 pub mod patch;
 pub mod read;

@@ -1,0 +1,127 @@
+import { useQuery } from "@tanstack/react-query";
+import { FileCode2, RotateCcw } from "lucide-react";
+import { normalizeAppError } from "@/lib/ipc";
+import { ipc } from "@/lib/ipc";
+import type { FileHistoryEntry } from "@/lib/types";
+import { useUiStore } from "@/stores/uiStore";
+import { HistoricalFileViewer } from "./HistoricalFileViewer";
+import { useHistoryStore } from "./historyStore";
+import {
+  historicalFileQueryKey,
+  type HistoryWorkspace,
+} from "./historyModel";
+
+interface HistoryFilePaneProps {
+  repoId: string;
+  workspace: HistoryWorkspace;
+  selectedEntry: FileHistoryEntry | null;
+}
+
+export function HistoryFilePane({
+  repoId,
+  workspace,
+  selectedEntry,
+}: HistoryFilePaneProps) {
+  const patch = (updater: Partial<HistoryWorkspace>) => {
+    useHistoryStore.getState().patch(repoId, workspace.id, updater);
+  };
+
+  const override = workspace.fileOverride;
+  const target = override
+    ? { oid: override.oid, path: override.path }
+    : selectedEntry
+      ? { oid: selectedEntry.oid, path: selectedEntry.path }
+      : null;
+  const forceLarge = workspace.fileForceLarge;
+
+  const query = useQuery({
+    queryKey: historicalFileQueryKey(
+      repoId,
+      target?.oid ?? "",
+      target?.path ?? "",
+      forceLarge,
+    ),
+    queryFn: ({ signal }) =>
+      ipc.getHistoricalFile(
+        repoId,
+        {
+          oid: target!.oid,
+          path: target!.path,
+          forceLarge,
+        },
+        signal,
+      ),
+    enabled: Boolean(target) && ipc.isDesktop(),
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+  });
+
+  if (!target) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-500">
+        <FileCode2 className="h-8 w-8 text-slate-700" />
+        <p>Select a history commit to view the file at that revision.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {override && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/25 px-3 py-1 text-[11px] text-sky-200">
+          <span className="min-w-0 truncate">
+            Viewing {override.oid.slice(0, 7)} version · {override.path}
+          </span>
+          <button
+            type="button"
+            onClick={() => patch({ fileOverride: null, fileForceLarge: false })}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300 hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Back to selected entry
+          </button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <HistoricalFileViewer
+          content={query.data ?? null}
+          isLoading={query.isLoading}
+          error={query.error}
+          requestedPath={target.path}
+          requestedOid={target.oid}
+          onForceLarge={() => patch({ fileForceLarge: true })}
+          onCopyContent={() => {
+            if (query.data?.content === null || query.data?.content === undefined) return;
+            void ipc.copyText(query.data.content).catch((err) =>
+              useUiStore.getState().setLastError(normalizeAppError(err)),
+            );
+          }}
+          onBlameVersion={() =>
+            patch({
+              activeTab: "blame",
+              blameTarget: {
+                mode: "commit",
+                oid: target.oid,
+                path: target.path,
+              },
+              blameTrail: [],
+              blameSelectedLine: null,
+              blameNotice: null,
+              blameLineScrollRequest: null,
+              blameForceLarge: false,
+              blameScrollTop: 0,
+              fileOverride: null,
+              fileForceLarge: false,
+            })
+          }
+          onOpenFallback={(fallback) =>
+            patch({
+              fileOverride: { oid: fallback.oid, path: fallback.path },
+              fileForceLarge: false,
+            })
+          }
+        />
+      </div>
+    </div>
+  );
+}

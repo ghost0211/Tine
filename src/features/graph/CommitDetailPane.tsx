@@ -4,17 +4,25 @@ import {
   FileText,
   GitCommitHorizontal,
   GitMerge,
+  History as HistoryIcon,
   Loader2,
   RotateCcw,
   Undo2,
+  User,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
+import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
+import {
+  resolveCommitBlameAccess,
+  resolveCommitHistoryAccess,
+} from "@/features/history/historyModel";
+import { startCommitFileHistory } from "@/features/history/openHistory";
 import { formatExactDate, statusBadgeMeta } from "@/lib/format";
 import { useUiStore } from "@/stores/uiStore";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import type { DiffTarget } from "@/lib/types";
+import type { CommitFileChange, DiffTarget } from "@/lib/types";
 
 interface CommitDetailPaneProps {
   repoId: string;
@@ -32,6 +40,14 @@ export function CommitDetailPane({
   onRevert,
 }: CommitDetailPaneProps) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [fileMenu, setFileMenu] = useState<{
+    file: CommitFileChange;
+    x: number;
+    y: number;
+  } | null>(null);
+  const headOid = useUiStore(
+    (s) => s.openRepos.find((r) => r.repoId === repoId)?.info.headOid ?? null,
+  );
 
   const { data: detail, isLoading, error } = useQuery({
     queryKey: ["repo", repoId, "commitDetail", oid],
@@ -42,6 +58,7 @@ export function CommitDetailPane({
 
   // Auto-select first changed file when switching commits
   useEffect(() => {
+    setFileMenu(null);
     if (!detail || detail.files.length === 0) {
       setSelectedPath(null);
       return;
@@ -51,10 +68,62 @@ export function CommitDetailPane({
     );
   }, [detail]);
 
-  const diffTarget: DiffTarget | null = useMemo(
-    () => (selectedPath ? { kind: "commitFile", oid, path: selectedPath } : null),
-    [oid, selectedPath],
+  const selectedFile = useMemo(
+    () => detail?.files.find((file) => file.path === selectedPath) ?? null,
+    [detail, selectedPath],
   );
+  const diffTarget: DiffTarget | null = useMemo(
+    () =>
+      selectedFile
+        ? {
+            kind: "commitFile",
+            oid,
+            path: selectedFile.path,
+            oldPath: selectedFile.origPath,
+            parentIndex: null,
+          }
+        : null,
+    [oid, selectedFile],
+  );
+  const blameAccess = selectedFile ? resolveCommitBlameAccess(selectedFile) : null;
+  const menuItems: FileContextMenuItem[] = useMemo(() => {
+    if (!fileMenu) return [];
+    const file = fileMenu.file;
+    const historyAccess = resolveCommitHistoryAccess(file, oid);
+    const blame = resolveCommitBlameAccess(file);
+    return [
+      {
+        id: "history-commit",
+        label: "File History at This Commit",
+        description: `Start history at ${oid.slice(0, 7)} for ${file.path}`,
+        icon: <HistoryIcon className="h-3.5 w-3.5" />,
+        disabledReason: historyAccess.enabled ? null : historyAccess.reason,
+        onSelect: () => {
+          startCommitFileHistory(repoId, oid, file, "history");
+        },
+      },
+      {
+        id: "history-head",
+        label: "File History from HEAD",
+        description: `Trace ${file.path} starting from current HEAD`,
+        icon: <HistoryIcon className="h-3.5 w-3.5" />,
+        disabledReason: headOid ? null : "The repository has no commits yet.",
+        onSelect: () => {
+          startCommitFileHistory(repoId, oid, file, "historyHead");
+        },
+      },
+      {
+        id: "blame",
+        label: "Blame This Version",
+        description: `Line attribution for ${file.path} at ${oid.slice(0, 7)}`,
+        icon: <User className="h-3.5 w-3.5" />,
+        disabledReason: blame.reason,
+        onSelect: () => {
+          startCommitFileHistory(repoId, oid, file, "blame");
+        },
+      },
+    ];
+  }, [fileMenu, headOid, oid, repoId]);
 
   return (
     <div className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-slate-700/80 bg-[var(--tine-panel)]">
@@ -143,8 +212,35 @@ export function CommitDetailPane({
       {/* Changed files + Diff split */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex w-72 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
-          <div className="shrink-0 border-b border-slate-800/80 bg-slate-900/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
-            Changed Files ({detail?.files.length ?? 0})
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-900/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+            <span>Changed Files ({detail?.files.length ?? 0})</span>
+            {selectedFile && (
+              <span className="flex items-center gap-0.5 normal-case">
+                <button
+                  type="button"
+                  onClick={() =>
+                    startCommitFileHistory(repoId, oid, selectedFile, "history")
+                  }
+                  title="Open File History at this commit"
+                  aria-label="Open File History at this commit"
+                  className="rounded border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:border-slate-600 hover:text-white"
+                >
+                  <HistoryIcon className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!blameAccess?.enabled}
+                  onClick={() =>
+                    startCommitFileHistory(repoId, oid, selectedFile, "blame")
+                  }
+                  title={blameAccess?.reason ?? "Blame this file version"}
+                  aria-label="Blame this file version"
+                  className="rounded border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:border-slate-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <User className="h-3 w-3" />
+                </button>
+              </span>
+            )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {detail && detail.files.length === 0 ? (
@@ -158,6 +254,16 @@ export function CommitDetailPane({
                     <li
                       key={`${file.path}-${file.origPath ?? ""}`}
                       onClick={() => setSelectedPath(file.path)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setSelectedPath(file.path);
+                        setFileMenu({
+                          file,
+                          x: event.clientX,
+                          y: event.clientY,
+                        });
+                      }}
                       className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
                         active
                           ? "bg-emerald-500/15 text-white"
@@ -201,9 +307,37 @@ export function CommitDetailPane({
             repoId={repoId}
             target={diffTarget}
             emptyMessage="Select a changed file to inspect its commit diff."
+            onOpenFileHistory={
+              selectedFile
+                ? () =>
+                    startCommitFileHistory(repoId, oid, selectedFile, "history")
+                : undefined
+            }
+            onOpenBlame={
+              selectedFile
+                ? () =>
+                    startCommitFileHistory(repoId, oid, selectedFile, "blame")
+                : undefined
+            }
+            historyDisabledReason={null}
+            blameDisabledReason={blameAccess?.reason ?? null}
           />
         </div>
       </div>
+      {fileMenu && (
+        <FileContextMenu
+          title={fileMenu.file.path}
+          subtitle={
+            fileMenu.file.origPath
+              ? `${fileMenu.file.origPath} → ${fileMenu.file.path}`
+              : `${oid.slice(0, 7)} · ${fileMenu.file.status}`
+          }
+          items={menuItems}
+          x={fileMenu.x}
+          y={fileMenu.y}
+          onClose={() => setFileMenu(null)}
+        />
+      )}
     </div>
   );
 }

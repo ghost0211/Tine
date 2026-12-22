@@ -39,6 +39,8 @@ interface UiState {
   recentRepoPaths: string[];
   activeView: MainViewMode;
   selectedCommitOid: string | null;
+  graphRevealOid: string | null;
+  pendingChangesPath: string | null;
   graphScope: GraphScope;
   graphSort: GraphSortOrder;
   graphSearch: string;
@@ -51,6 +53,9 @@ interface UiState {
   setActiveRepoId: (repoId: string | null) => void;
   setActiveView: (view: MainViewMode) => void;
   setSelectedCommitOid: (oid: string | null) => void;
+  setGraphRevealOid: (oid: string | null) => void;
+  setPendingChangesPath: (path: string | null) => void;
+  updateRepoOverview: (repo: OpenedRepo) => void;
   setGraphScope: (scope: GraphScope) => void;
   setGraphSort: (sort: GraphSortOrder) => void;
   setGraphSearch: (search: string) => void;
@@ -65,6 +70,8 @@ export const useUiStore = create<UiState>((set) => ({
   recentRepoPaths: loadRecentRepos(),
   activeView: "graph",
   selectedCommitOid: null,
+  graphRevealOid: null,
+  pendingChangesPath: null,
   graphScope: "allRefs",
   graphSort: "commitTime",
   graphSearch: "",
@@ -90,6 +97,7 @@ export const useUiStore = create<UiState>((set) => ({
         activeRepoId: repo.repoId,
         recentRepoPaths,
         selectedCommitOid: null,
+        graphRevealOid: null,
         lastError: null,
       };
     }),
@@ -103,12 +111,21 @@ export const useUiStore = create<UiState>((set) => ({
         openRepos,
         activeRepoId,
         selectedCommitOid: null,
+        graphRevealOid: null,
       };
     }),
 
   setActiveRepoId: (repoId) => set({ activeRepoId: repoId, selectedCommitOid: null }),
   setActiveView: (activeView) => set({ activeView }),
   setSelectedCommitOid: (selectedCommitOid) => set({ selectedCommitOid }),
+  setGraphRevealOid: (graphRevealOid) => set({ graphRevealOid }),
+  setPendingChangesPath: (pendingChangesPath) => set({ pendingChangesPath }),
+  updateRepoOverview: (repo) =>
+    set((state) => ({
+      openRepos: state.openRepos.map((existing) =>
+        existing.repoId === repo.repoId ? repo : existing,
+      ),
+    })),
   setGraphScope: (graphScope) => set({ graphScope, selectedCommitOid: null }),
   setGraphSort: (graphSort) => set({ graphSort, selectedCommitOid: null }),
   setGraphSearch: (graphSearch) => set({ graphSearch }),

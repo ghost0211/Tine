@@ -17,9 +17,12 @@ export function refreshRepo(client: QueryClient, repoId: string, full = true) {
         "commitDetail",
       ]
     : ["status", "diff"];
-  return Promise.all(
-    scopes.map((scope) => client.invalidateQueries({ queryKey: ["repo", repoId, scope] })),
-  );
+  return Promise.all([
+    ...scopes.map((scope) =>
+      client.invalidateQueries({ queryKey: ["repo", repoId, scope] }),
+    ),
+    client.invalidateQueries({ queryKey: ["repo", repoId, "worktreeBlame"] }),
+  ]);
 }
 
 export function useRepoWatch(repoId: string | null) {

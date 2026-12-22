@@ -8,12 +8,13 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranch,
+  Loader2,
   Plus,
   RefreshCw,
   Terminal,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ConflictDialog,
   dialogDangerButton,
@@ -29,6 +30,8 @@ import { Sidebar } from "@/features/branches/Sidebar";
 import { ChangesPanel, type ChangesPanelHandle } from "@/features/changes/ChangesPanel";
 import { CommandLogDrawer } from "@/features/command-log/CommandLogDrawer";
 import { CommitGraphView } from "@/features/graph/CommitGraphView";
+import { useHistoryStore } from "@/features/history/historyStore";
+import { closeAllHistoryForRepo, closeHistoryForRepoSwitch } from "@/features/history/openHistory";
 import { RebaseMessageDialog } from "@/features/rebase/RebaseMessageDialog";
 import { RebasePlanDialog } from "@/features/rebase/RebasePlanDialog";
 import { RepoOperationBanner } from "@/features/rebase/RepoOperationBanner";
@@ -36,6 +39,12 @@ import { repoStateLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { RebaseOutcome, RebaseSessionUpdate } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+
+const FileHistoryView = lazy(() =>
+  import("@/features/history/FileHistoryView").then((module) => ({
+    default: module.FileHistoryView,
+  })),
+);
 
 export function App() {
   const queryClient = useQueryClient();
@@ -47,6 +56,8 @@ export function App() {
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const lastError = useUiStore((s) => s.lastError);
   const setActiveView = useUiStore((s) => s.setActiveView);
+  const updateRepoOverview = useUiStore((s) => s.updateRepoOverview);
+  const historyWorkspace = useHistoryStore((s) => s.workspace);
 
   const upsertOpenedRepo = useUiStore((s) => s.upsertOpenedRepo);
   const removeOpenedRepo = useUiStore((s) => s.removeOpenedRepo);
@@ -128,6 +139,14 @@ export function App() {
     enabled: Boolean(activeRepoId) && isDesktop,
     staleTime: 0,
   });
+
+  useEffect(() => {
+    if (overview) updateRepoOverview(overview);
+  }, [overview, updateRepoOverview]);
+
+  useEffect(() => {
+    closeHistoryForRepoSwitch(activeRepoId);
+  }, [activeRepoId]);
 
   useEffect(() => {
     if (!notice) return;
@@ -218,6 +237,7 @@ export function App() {
 
   const closeTabDirect = useCallback(
     async (repoId: string) => {
+      closeAllHistoryForRepo(repoId);
       removeOpenedRepo(repoId);
       queryClient.removeQueries({ queryKey: ["repo", repoId] });
       if (isDesktop) {
@@ -254,6 +274,7 @@ export function App() {
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "graph"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "diff"] });
     void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "rebaseState"] });
+    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "worktreeBlame"] });
     void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
   }, [activeRepoId, queryClient, refetchOverview, refetchStatus]);
 
@@ -449,7 +470,7 @@ export function App() {
               changesCount={changesCount}
               conflictCount={conflictCount}
             />
-            <main className="min-w-0 flex-1 overflow-hidden">
+            <main className="relative min-w-0 flex-1 overflow-hidden">
               {activeView === "graph" ? (
                 <CommitGraphView
                   key={currentRepo.repoId}
@@ -468,6 +489,25 @@ export function App() {
                   isBare={currentRepo.info.isBare}
                 />
               )}
+              {historyWorkspace &&
+                historyWorkspace.repoId === currentRepo.repoId && (
+                  <div className="absolute inset-0 z-30 overflow-hidden bg-[var(--tine-bg)]">
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-400">
+                          <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                          Loading file history…
+                        </div>
+                      }
+                    >
+                      <FileHistoryView
+                        key={`${currentRepo.repoId}:${historyWorkspace.id}`}
+                        repoId={currentRepo.repoId}
+                        workspace={historyWorkspace}
+                      />
+                    </Suspense>
+                  </div>
+                )}
             </main>
           </>
         ) : (

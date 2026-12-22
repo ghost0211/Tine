@@ -4,6 +4,7 @@ import {
   ArrowDownWideNarrow,
   GitBranch,
   GitCommitHorizontal,
+  History as HistoryIcon,
   Loader2,
   Play,
   Search,
@@ -22,6 +23,8 @@ import type {
 import { useUiStore } from "@/stores/uiStore";
 import { CommitOperationDialog } from "@/features/commit-operation/CommitOperationDialog";
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
+import { returnToSuspendedHistory } from "@/features/history/openHistory";
+import { useHistoryStore } from "@/features/history/historyStore";
 import { CommitDetailPane } from "./CommitDetailPane";
 import { CommitContextMenu, type CommitContextTarget } from "./CommitContextMenu";
 import { GraphLaneCell } from "./GraphLaneCell";
@@ -75,10 +78,13 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   const graphSort = useUiStore((s) => s.graphSort);
   const graphSearch = useUiStore((s) => s.graphSearch);
   const selectedCommitOid = useUiStore((s) => s.selectedCommitOid);
+  const graphRevealOid = useUiStore((s) => s.graphRevealOid);
+  const suspendedHistory = useHistoryStore((s) => s.suspended);
   const setGraphScope = useUiStore((s) => s.setGraphScope);
   const setGraphSort = useUiStore((s) => s.setGraphSort);
   const setGraphSearch = useUiStore((s) => s.setGraphSearch);
   const setSelectedCommitOid = useUiStore((s) => s.setSelectedCommitOid);
+  const setGraphRevealOid = useUiStore((s) => s.setGraphRevealOid);
   const setLastError = useUiStore((s) => s.setLastError);
   const queryClient = useQueryClient();
   const [startingRebase, setStartingRebase] = useState(false);
@@ -90,6 +96,10 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   const [operationDialog, setOperationDialog] =
     useState<OperationDialogTarget | null>(null);
   const [revealOid, setRevealOid] = useState<string | null>(null);
+  const revealGraphFetchesRef = useRef<{ oid: string | null; count: number }>({
+    oid: null,
+    count: 0,
+  });
 
   useEffect(() => {
     setContextMenu(null);
@@ -219,6 +229,43 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
     }
   }, [revealOid, rows, virtualizer]);
 
+  useEffect(() => {
+    if (!graphRevealOid || rows.length === 0) return;
+    const index = rows.findIndex((row) => row.commit.oid === graphRevealOid);
+    if (index >= 0) {
+      virtualizer.scrollToIndex(index, { align: "center" });
+      revealGraphFetchesRef.current = { oid: null, count: 0 };
+      setGraphRevealOid(null);
+      return;
+    }
+    if (hasNextPage && !isFetchingNextPage) {
+      if (revealGraphFetchesRef.current.oid !== graphRevealOid) {
+        revealGraphFetchesRef.current = { oid: graphRevealOid, count: 0 };
+      }
+      if (revealGraphFetchesRef.current.count < 25) {
+        revealGraphFetchesRef.current.count += 1;
+        void fetchNextPage();
+      } else {
+        revealGraphFetchesRef.current = { oid: null, count: 0 };
+        setGraphRevealOid(null);
+      }
+      return;
+    }
+    if (!hasNextPage && !isLoading) {
+      revealGraphFetchesRef.current = { oid: null, count: 0 };
+      setGraphRevealOid(null);
+    }
+  }, [
+    graphRevealOid,
+    rows,
+    hasNextPage,
+    isFetchingNextPage,
+    isLoading,
+    virtualizer,
+    fetchNextPage,
+    setGraphRevealOid,
+  ]);
+
   // Trigger next page fetch smoothly as user approaches the bottom of loaded rows
   useEffect(() => {
     const lastItem = virtualItems[virtualItems.length - 1];
@@ -273,6 +320,18 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
             {hasNextPage ? "+" : ""} commits
             {firstPageMs !== null ? ` · first page ${firstPageMs}ms` : ""}
           </span>
+
+          {suspendedHistory?.repoId === repoId && (
+            <button
+              type="button"
+              onClick={() => returnToSuspendedHistory(repoId)}
+              title="Return to the suspended File History / Blame view"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-500/20 hover:text-white"
+            >
+              <HistoryIcon className="h-3.5 w-3.5" />
+              Return to File History
+            </button>
+          )}
 
           <button
             type="button"

@@ -282,10 +282,25 @@ pub struct FileDiff {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DiffTarget {
-    WorktreeUnstaged { path: String },
-    WorktreeStaged { path: String },
-    Untracked { path: String },
-    CommitFile { oid: String, path: String },
+    WorktreeUnstaged {
+        path: String,
+    },
+    WorktreeStaged {
+        path: String,
+    },
+    Untracked {
+        path: String,
+    },
+    CommitFile {
+        oid: String,
+        path: String,
+        /// Previous path for rename/copy commits so two-tree diff can detect the rename.
+        #[serde(default, rename = "oldPath")]
+        old_path: Option<String>,
+        /// 1-based parent index. Defaults to the first parent for merge commits.
+        #[serde(default, rename = "parentIndex")]
+        parent_index: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,4 +336,43 @@ pub struct CommitDetail {
 pub struct CommitResult {
     pub oid: Option<String>,
     pub summary: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_target_commit_file_accepts_camel_case_optional_fields() {
+        let target: DiffTarget = serde_json::from_str(
+            r#"{"kind":"commitFile","oid":"1111111111111111111111111111111111111111","path":"new.ts","oldPath":"old.ts","parentIndex":2}"#,
+        )
+        .unwrap();
+        match target {
+            DiffTarget::CommitFile {
+                oid,
+                path,
+                old_path,
+                parent_index,
+            } => {
+                assert_eq!(oid, "1111111111111111111111111111111111111111");
+                assert_eq!(path, "new.ts");
+                assert_eq!(old_path.as_deref(), Some("old.ts"));
+                assert_eq!(parent_index, Some(2));
+            }
+            _ => panic!("unexpected variant"),
+        }
+        let legacy: DiffTarget = serde_json::from_str(
+            r#"{"kind":"commitFile","oid":"1111111111111111111111111111111111111111","path":"new.ts"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            legacy,
+            DiffTarget::CommitFile {
+                old_path: None,
+                parent_index: None,
+                ..
+            }
+        ));
+    }
 }

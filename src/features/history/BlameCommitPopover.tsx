@@ -1,0 +1,278 @@
+import {
+  Copy,
+  ExternalLink,
+  FileDiff,
+  History as HistoryIcon,
+  RotateCcw,
+  User,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  formatBlameDateTime,
+  previousBlameAvailability,
+  type BlameRow,
+} from "./historyModel";
+
+interface BlameCommitPopoverProps {
+  row: BlameRow;
+  x: number;
+  y: number;
+  onClose: () => void;
+  onCopySha: (oid: string) => void;
+  onCopyLine: (content: string) => void;
+  onShowCommit: (oid: string) => void;
+  onShowFileHistory: (row: BlameRow) => void;
+  onShowChanges: (row: BlameRow) => void;
+  onPreviousRevision: (row: BlameRow) => void;
+  previousBusy: boolean;
+  onBlameHeadVersion?: () => void;
+  blameHeadLabel?: string | null;
+}
+
+const MARGIN = 8;
+
+function ActionButton({
+  icon,
+  label,
+  description,
+  disabledReason,
+  busy,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  description?: string;
+  disabledReason?: string | null;
+  busy?: boolean;
+  onClick: () => void;
+}) {
+  const disabled = Boolean(disabledReason) || Boolean(busy);
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      title={disabledReason ?? description}
+      onClick={() => {
+        if (disabled) return;
+        onClick();
+      }}
+      className={`flex w-full items-start gap-2 px-3 py-1.5 text-left outline-none focus:bg-slate-800 focus:ring-1 focus:ring-emerald-500/60 focus:ring-inset ${
+        disabled
+          ? "cursor-not-allowed text-slate-600"
+          : "hover:bg-slate-800"
+      }`}
+    >
+      <span className={`mt-0.5 shrink-0 ${disabled ? "text-slate-700" : "text-emerald-400"}`}>
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] font-medium text-slate-100">
+          {busy ? "Resolving previous revision..." : label}
+        </span>
+        {(disabled ? disabledReason : description) && (
+          <span
+            className={`mt-0.5 block text-[10px] leading-4 ${
+              disabled ? "text-slate-600" : "text-slate-500"
+            }`}
+          >
+            {disabled ? disabledReason : description}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+export function BlameCommitPopover({
+  row,
+  x,
+  y,
+  onClose,
+  onCopySha,
+  onCopyLine,
+  onShowCommit,
+  onShowFileHistory,
+  onShowChanges,
+  onPreviousRevision,
+  previousBusy,
+  onBlameHeadVersion,
+  blameHeadLabel,
+}: BlameCommitPopoverProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const [position, setPosition] = useState({ left: x, top: y });
+  const previous = previousBlameAvailability(row);
+  const commit = row.commit;
+  const uncommitted = row.uncommitted || !commit;
+  const uncommittedReason = "Uncommitted lines do not belong to a commit.";
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    const maxLeft = Math.max(MARGIN, window.innerWidth - rect.width - MARGIN);
+    const maxTop = Math.max(MARGIN, window.innerHeight - rect.height - MARGIN);
+    setPosition({
+      left: Math.min(Math.max(MARGIN, x), maxLeft),
+      top: Math.min(Math.max(MARGIN, y), maxTop),
+    });
+  }, [x, y, row.index]);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    panel.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus();
+    const onPointerDown = (event: PointerEvent) => {
+      if (!panel.contains(event.target as Node)) onCloseRef.current();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      const items = Array.from(
+        panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'),
+      );
+      if (items.length === 0) return;
+      const current = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(current + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(current - 1 + items.length) % items.length]?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      ref={panelRef}
+      role="menu"
+      aria-label="Blame line actions"
+      style={{ left: position.left, top: position.top }}
+      className="fixed z-[80] w-80 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border border-slate-700 bg-[var(--tine-panel)] py-1 text-xs text-slate-200 shadow-2xl"
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      {uncommitted ? (
+        <div className="border-b border-slate-800 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+            <User className="h-3.5 w-3.5" />
+            Uncommitted Changes
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">
+            This line is not part of any commit. Author, SHA and commit time are
+            intentionally not shown.
+          </p>
+          <div className="mt-1.5 space-y-0.5 font-mono text-[10px] text-slate-400">
+            <div className="break-all">Path: {row.origin?.path ?? ""}</div>
+            <div>Original line: {row.line.originalLineNo}</div>
+            <div>Current line: {row.line.finalLineNo}</div>
+          </div>
+        </div>
+      ) : (
+        <div className="border-b border-slate-800 px-3 py-2">
+          <div className="break-all font-mono text-[10px] text-emerald-300">
+            {commit!.oid}
+          </div>
+          <div className="mt-0.5 text-[12px] font-medium text-slate-100">
+            {commit!.summary || "(no commit message)"}
+          </div>
+          <div className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+            <div className="break-all">
+              {commit!.authorName}{" "}
+              <span className="text-slate-500">&lt;{commit!.authorEmail}&gt;</span>
+            </div>
+            <div title={formatBlameDateTime(commit!.authorTime)}>
+              {formatBlameDateTime(commit!.authorTime)}
+            </div>
+            <div className="break-all font-mono text-[10px] text-slate-500">
+              Path at commit: {row.origin?.path ?? ""}
+            </div>
+            <div className="font-mono text-[10px] text-slate-500">
+              Original line: {row.line.originalLineNo} · Current line:{" "}
+              {row.line.finalLineNo}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="border-b border-slate-800">
+        <ActionButton
+          icon={<Copy className="h-3.5 w-3.5" />}
+          label="Copy Line"
+          description={row.line.content || "(empty line)"}
+          onClick={() => onCopyLine(row.line.content)}
+        />
+        <ActionButton
+          icon={<Copy className="h-3.5 w-3.5" />}
+          label="Copy Commit SHA"
+          description={uncommitted ? undefined : commit!.oid}
+          disabledReason={uncommitted ? uncommittedReason : null}
+          onClick={() => onCopySha(commit!.oid)}
+        />
+      </div>
+      <div className="border-b border-slate-800">
+        <ActionButton
+          icon={<ExternalLink className="h-3.5 w-3.5" />}
+          label="Show Commit"
+          description="Jump to this commit in Commit History"
+          disabledReason={uncommitted ? uncommittedReason : null}
+          onClick={() => onShowCommit(commit!.oid)}
+        />
+        <ActionButton
+          icon={<HistoryIcon className="h-3.5 w-3.5" />}
+          label="Show File History"
+          description="Select this origin commit in File History"
+          disabledReason={uncommitted ? uncommittedReason : null}
+          onClick={() => onShowFileHistory(row)}
+        />
+        <ActionButton
+          icon={<FileDiff className="h-3.5 w-3.5" />}
+          label="Show Changes"
+          description="View this commit's diff for the file"
+          disabledReason={uncommitted ? uncommittedReason : null}
+          onClick={() => onShowChanges(row)}
+        />
+        <ActionButton
+          icon={<RotateCcw className="h-3.5 w-3.5" />}
+          label="Blame Previous Revision"
+          description={
+            row.origin?.previous
+              ? `Open ${row.origin.previous.oid.slice(0, 7)} · ${row.origin.previous.path}`
+              : undefined
+          }
+          disabledReason={previous.reason}
+          busy={previousBusy}
+          onClick={() => onPreviousRevision(row)}
+        />
+        {uncommitted && onBlameHeadVersion && (
+          <ActionButton
+            icon={<HistoryIcon className="h-3.5 w-3.5" />}
+            label={`View ${blameHeadLabel ?? "HEAD"} Version`}
+            description="Blame the committed file instead of uncommitted working tree lines"
+            onClick={onBlameHeadVersion}
+          />
+        )}
+      </div>
+      <div className="px-3 py-1.5 font-mono text-[10px] text-slate-500">
+        Line {row.line.finalLineNo}
+        {row.line.eol === "\r\n" ? " · CRLF" : row.line.eol === "" ? " · no trailing newline" : ""}
+      </div>
+    </div>
+  );
+}

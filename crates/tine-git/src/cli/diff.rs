@@ -178,29 +178,82 @@ pub async fn get_file_diff(
             }
             Ok(diff)
         }
-        DiffTarget::CommitFile { oid, path } => {
+        DiffTarget::CommitFile {
+            oid,
+            path,
+            old_path,
+            parent_index,
+        } => {
             validate_oid(oid)?;
             validate_repo_relative_path(path)?;
-            let out = runner
-                .run_read(
-                    repo_path,
-                    &[
-                        "--literal-pathspecs",
-                        "diff-tree",
-                        "-p",
-                        "--root",
-                        "-m",
-                        "--first-parent",
-                        "--no-commit-id",
-                        "--no-ext-diff",
-                        "-M",
-                        "-U3",
-                        oid,
-                        "--",
-                        path,
-                    ],
-                )
+            if let Some(old) = old_path.as_deref() {
+                validate_repo_relative_path(old)?;
+            }
+            let parents_out = runner
+                .run_read(repo_path, &["rev-list", "--parents", "-n", "1", oid])
                 .await?;
+            let header = String::from_utf8_lossy(&parents_out.stdout);
+            let mut tokens = header.split_whitespace();
+            let resolved_oid = tokens.next().ok_or_else(|| GitError::InvalidInput {
+                message: format!("Commit not found: {oid}"),
+            })?;
+            validate_oid(resolved_oid)?;
+            let parents: Vec<&str> = tokens.collect();
+            let mut paths: Vec<&str> = Vec::new();
+            if let Some(old) = old_path.as_deref() {
+                paths.push(old);
+            }
+            if !paths.contains(&path.as_str()) {
+                paths.push(path.as_str());
+            }
+            let mut args: Vec<&str> = vec![
+                "--literal-pathspecs",
+                if parents.is_empty() {
+                    "diff-tree"
+                } else {
+                    "diff"
+                },
+            ];
+            if parents.is_empty() {
+                args.extend(["--root", "--no-commit-id"]);
+            }
+            args.extend([
+                "-p",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+                "-U3",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+            ]);
+            if let Some(index) = parent_index {
+                if parents.is_empty() {
+                    return Err(GitError::InvalidInput {
+                        message: "A root commit has no parent to compare against.".to_string(),
+                    });
+                }
+                if *index == 0 || *index as usize > parents.len() {
+                    return Err(GitError::InvalidInput {
+                        message: format!(
+                            "Parent index must be between 1 and {} for this commit.",
+                            parents.len()
+                        ),
+                    });
+                }
+            }
+            let selected = parent_index.unwrap_or(1) as usize;
+            if let Some(parent) = parents.get(selected - 1) {
+                args.push(parent);
+            } else if parent_index.is_some() {
+                return Err(GitError::InvalidInput {
+                    message: "The selected parent no longer exists for this commit.".to_string(),
+                });
+            }
+            args.push(resolved_oid);
+            args.push("--");
+            args.extend(paths);
+            let out = runner.run_read(repo_path, &args).await?;
             Ok(parse_unified_diff(
                 &out.stdout,
                 path,
@@ -219,24 +272,23 @@ pub async fn get_commit_detail(
 ) -> Result<CommitDetail> {
     validate_oid(oid)?;
     let meta = handle.read_commit_metadata(oid)?;
-    let out = runner
-        .run_read(
-            repo_path,
-            &[
-                "diff-tree",
-                "--root",
-                "-m",
-                "--first-parent",
-                "--no-commit-id",
-                "-r",
-                "-M",
-                "--raw",
-                "--numstat",
-                "-z",
-                &meta.oid,
-            ],
-        )
-        .await?;
+    let mut args: Vec<&str> = vec![
+        "--literal-pathspecs",
+        "diff-tree",
+        "-r",
+        "-M",
+        "--raw",
+        "--numstat",
+        "-z",
+        "--no-commit-id",
+    ];
+    if let Some(parent) = meta.parents.first() {
+        args.push(parent.as_str());
+    } else {
+        args.push("--root");
+    }
+    args.push(meta.oid.as_str());
+    let out = runner.run_read(repo_path, &args).await?;
     let files = parse_diff_tree_raw_numstat_z(&out.stdout);
 
     Ok(CommitDetail {

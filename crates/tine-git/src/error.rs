@@ -15,6 +15,7 @@ pub enum ErrorCode {
     Cancelled,
     InvalidInput,
     CommandFailed,
+    OutputLimitExceeded,
     IoError,
     InternalError,
 }
@@ -62,6 +63,9 @@ pub enum GitError {
         stderr: String,
         retryable: bool,
     },
+
+    #[error("git command output exceeded safety limit of {limit} bytes")]
+    OutputLimitExceeded { limit: usize },
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -152,6 +156,17 @@ impl GitError {
                     Some(stderr.clone())
                 },
                 retryable: *retryable,
+            },
+            Self::OutputLimitExceeded { limit } => SerializableError {
+                code: ErrorCode::OutputLimitExceeded,
+                message: format!(
+                    "Git command output exceeded the {} MiB safety limit.",
+                    limit / (1024 * 1024)
+                ),
+                command: None,
+                exit_code: None,
+                stderr: None,
+                retryable: false,
             },
             Self::Io(err) => SerializableError {
                 code: ErrorCode::IoError,

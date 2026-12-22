@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 use crate::error::{ErrorCode, GitError, Result};
@@ -24,6 +25,7 @@ use crate::types::{
 const MAX_COMMAND_LOG_ENTRIES: usize = 500;
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_STREAM_STDERR_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 struct RunPolicy {
@@ -211,6 +213,184 @@ impl GitCommandRunner {
         .await
     }
 
+    /// Spawns a read-only Git CLI process with the standard read environment
+    /// (`GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`,
+    /// `-c core.quotepath=false`, Windows no-window flag) and piped stdout/stderr.
+    /// The caller is responsible for draining stdout and calling `finish` or `terminate`.
+    pub fn spawn_read_process(&self, repo_path: &Path, args: &[&str]) -> Result<GitReadProcess> {
+        let mut cmd = Command::new(&self.executable);
+        cmd.current_dir(repo_path)
+            .arg("-c")
+            .arg("core.quotepath=false")
+            .args(args)
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let display_cmd = format_command_for_log(&self.executable, args);
+        let started = Instant::now();
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                let err_str = err.to_string();
+                self.log_store.record(
+                    Some(repo_path),
+                    display_cmd,
+                    None,
+                    started.elapsed(),
+                    &err_str,
+                    false,
+                );
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    return Err(GitError::GitNotFound { detail: err_str });
+                }
+                return Err(GitError::Io(err));
+            }
+        };
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| GitError::Internal("failed to capture git stdout".into()))?;
+        let mut stderr_pipe = child
+            .stderr
+            .take()
+            .ok_or_else(|| GitError::Internal("failed to capture git stderr".into()))?;
+        let stderr_task = tokio::spawn(async move {
+            let mut collected = Vec::new();
+            let mut chunk = [0u8; 8192];
+            loop {
+                match stderr_pipe.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if collected.len() < MAX_STREAM_STDERR_BYTES {
+                            let remaining = MAX_STREAM_STDERR_BYTES - collected.len();
+                            collected.extend_from_slice(&chunk[..n.min(remaining)]);
+                        }
+                    }
+                }
+            }
+            String::from_utf8_lossy(&collected).into_owned()
+        });
+
+        Ok(GitReadProcess {
+            child,
+            stdout: Some(stdout),
+            stderr_task: Some(stderr_task),
+            display_cmd,
+            started,
+            log_store: Arc::clone(&self.log_store),
+            repo_path: repo_path.to_path_buf(),
+        })
+    }
+
+    /// Runs a read-only command with an explicit cancellation channel and bounded stdout.
+    pub async fn run_read_bounded(
+        &self,
+        repo_path: &Path,
+        args: &[&str],
+        max_stdout_bytes: Option<usize>,
+        cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<CommandOutput> {
+        let mut process = self.spawn_read_process(repo_path, args)?;
+        let display_cmd = process.display_command().to_string();
+        let mut cancel = cancel;
+        let deadline = tokio::time::Instant::from_std(Instant::now() + DEFAULT_READ_TIMEOUT);
+        let mut stdout = Vec::new();
+        let mut chunk = [0u8; 16 * 1024];
+
+        enum Event {
+            Read(std::io::Result<usize>),
+            Timeout,
+            Cancel,
+        }
+
+        loop {
+            let event = tokio::select! {
+                result = process.read_stdout(&mut chunk) => Event::Read(result),
+                _ = tokio::time::sleep_until(deadline) => Event::Timeout,
+                _ = wait_for_cancel(&mut cancel) => Event::Cancel,
+            };
+            match event {
+                Event::Read(Ok(0)) => break,
+                Event::Read(Ok(n)) => {
+                    if let Some(limit) = max_stdout_bytes
+                        && stdout.len().saturating_add(n) > limit
+                    {
+                        process.terminate("git stdout exceeded safety limit").await;
+                        return Err(GitError::OutputLimitExceeded { limit });
+                    }
+                    stdout.extend_from_slice(&chunk[..n]);
+                }
+                Event::Read(Err(err)) => {
+                    process.terminate("git stdout read failed").await;
+                    return Err(GitError::Io(err));
+                }
+                Event::Timeout => {
+                    let message = format!(
+                        "Command timed out after {}s",
+                        DEFAULT_READ_TIMEOUT.as_secs()
+                    );
+                    process.terminate(&message).await;
+                    return Err(GitError::CommandFailed {
+                        code: ErrorCode::CommandFailed,
+                        message,
+                        command: display_cmd,
+                        exit_code: None,
+                        stderr: String::new(),
+                        retryable: true,
+                    });
+                }
+                Event::Cancel => {
+                    process.terminate("Operation was cancelled").await;
+                    return Err(GitError::Cancelled);
+                }
+            }
+        }
+
+        let output = process.finish().await?;
+        if output.exit_code == 0 {
+            Ok(CommandOutput { stdout, ..output })
+        } else {
+            let stderr = &output.stderr;
+            let (code, retryable) = classify_stderr(stderr);
+            let first_line = stderr
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("git command exited with non-zero status")
+                .trim()
+                .to_string();
+            Err(GitError::CommandFailed {
+                code,
+                message: first_line,
+                command: display_cmd,
+                exit_code: Some(output.exit_code),
+                stderr: stderr.clone(),
+                retryable,
+            })
+        }
+    }
+
+    pub async fn run_read_cancellable(
+        &self,
+        repo_path: &Path,
+        args: &[&str],
+        cancel: Option<watch::Receiver<bool>>,
+    ) -> Result<CommandOutput> {
+        self.run_read_bounded(repo_path, args, None, cancel).await
+    }
+
     async fn run_inner(
         &self,
         repo_path: &Path,
@@ -345,6 +525,100 @@ impl GitCommandRunner {
                 retryable,
             })
         }
+    }
+}
+
+/// A streaming, read-only Git CLI process with bounded stderr draining and command logging.
+pub struct GitReadProcess {
+    child: tokio::process::Child,
+    stdout: Option<tokio::process::ChildStdout>,
+    stderr_task: Option<tokio::task::JoinHandle<String>>,
+    display_cmd: String,
+    started: Instant,
+    log_store: Arc<CommandLogStore>,
+    repo_path: PathBuf,
+}
+
+impl GitReadProcess {
+    pub fn display_command(&self) -> &str {
+        &self.display_cmd
+    }
+
+    pub async fn read_stdout(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.stdout.as_mut() {
+            Some(stdout) => stdout.read(buf).await,
+            None => Ok(0),
+        }
+    }
+
+    /// Waits for the process to exit and records the completed command in the log store.
+    pub async fn finish(mut self) -> Result<CommandOutput> {
+        let status = self.child.wait().await.map_err(GitError::Io)?;
+        let stderr = match self.stderr_task.take() {
+            Some(task) => task.await.unwrap_or_default(),
+            None => String::new(),
+        };
+        let stderr = redact_text(&stderr);
+        let exit_code = status.code();
+        let succeeded = status.success();
+        self.log_store.record(
+            Some(&self.repo_path),
+            self.display_cmd.clone(),
+            exit_code,
+            self.started.elapsed(),
+            &stderr,
+            succeeded,
+        );
+        Ok(CommandOutput {
+            stdout: Vec::new(),
+            stderr,
+            exit_code: exit_code.unwrap_or(if succeeded { 0 } else { -1 }),
+        })
+    }
+
+    /// Kills the process (if still running) and records a failed/cancelled log entry.
+    pub async fn terminate(mut self, reason: &str) {
+        let _ = self.child.start_kill();
+        let _ = self.child.wait().await;
+        let stderr = match self.stderr_task.take() {
+            Some(handle) => match tokio::time::timeout(Duration::from_millis(500), handle).await {
+                Ok(Ok(value)) => value,
+                _ => String::new(),
+            },
+            None => String::new(),
+        };
+        let mut detail = redact_text(&stderr);
+        if !detail.trim().is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str(reason);
+        self.log_store.record(
+            Some(&self.repo_path),
+            self.display_cmd.clone(),
+            None,
+            self.started.elapsed(),
+            &detail,
+            false,
+        );
+    }
+}
+
+async fn wait_for_cancel(cancel: &mut Option<watch::Receiver<bool>>) {
+    match cancel {
+        Some(rx) => {
+            if *rx.borrow() {
+                return;
+            }
+            loop {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+                if *rx.borrow() {
+                    return;
+                }
+            }
+        }
+        None => std::future::pending::<()>().await,
     }
 }
 
@@ -540,5 +814,21 @@ mod tests {
         assert!(validate_non_flag_arg("--upload-pack=evil", "branch").is_err());
         assert!(validate_non_flag_arg("", "branch").is_err());
         assert!(validate_non_flag_arg("feature/main", "branch").is_ok());
+    }
+
+    #[tokio::test]
+    async fn bounded_read_enforces_output_limit() {
+        let runner = GitCommandRunner::new(PathBuf::from("git"), Arc::new(CommandLogStore::new()));
+        let dir = tempfile::tempdir().unwrap();
+        let out = runner
+            .run_read_bounded(dir.path(), &["--version"], Some(1024), None)
+            .await
+            .expect("git --version");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("git version"));
+        let err = runner
+            .run_read_bounded(dir.path(), &["--version"], Some(4), None)
+            .await
+            .expect_err("output must be bounded");
+        assert!(matches!(err, GitError::OutputLimitExceeded { limit: 4 }));
     }
 }

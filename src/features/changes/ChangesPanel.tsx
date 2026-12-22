@@ -7,10 +7,12 @@ import {
   CheckCircle2,
   FolderGit2,
   GitCommitHorizontal,
+  History as HistoryIcon,
   Loader2,
   Minus,
   Plus,
   RotateCcw,
+  User,
 } from "lucide-react";
 import {
   lazy,
@@ -21,9 +23,16 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
+import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
+import {
+  resolveChangesBlameAccess,
+  resolveChangesHistoryAccess,
+} from "@/features/history/historyModel";
+import { startChangesFileHistory } from "@/features/history/openHistory";
 import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
@@ -62,6 +71,14 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   const setLastError = useUiStore((s) => s.setLastError);
 
   const [selected, setSelected] = useState<SelectedChange | null>(null);
+  const [fileMenu, setFileMenu] = useState<{
+    item: SelectedChange;
+    x: number;
+    y: number;
+  } | null>(null);
+  const headOid = useUiStore(
+    (s) => s.openRepos.find((r) => r.repoId === repoId)?.info.headOid ?? null,
+  );
   const [openConflictPath, setOpenConflictPath] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   useImperativeHandle(ref, () => ({
@@ -71,6 +88,10 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
     },
   }), []);
 
+  const pendingChangesPath = useUiStore((s) => s.pendingChangesPath);
+  const setPendingChangesPath = useUiStore((s) => s.setPendingChangesPath);
+
+  const changesListRef = useRef<HTMLDivElement | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
 
@@ -111,9 +132,31 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
     }
   }, [staged, unstagedCombined, selected]);
 
+  useEffect(() => {
+    if (!pendingChangesPath) return;
+    const items: SelectedChange[] = [
+      ...staged.map((entry): SelectedChange => ({ section: "staged", entry })),
+      ...unstagedCombined,
+    ];
+    const found = items.find((item) => item.entry.path === pendingChangesPath);
+    if (found) {
+      setSelected(found);
+      window.requestAnimationFrame(() => {
+        const node = Array.from(
+          changesListRef.current?.querySelectorAll<HTMLElement>(
+            "[data-file-path]",
+          ) ?? [],
+        ).find((element) => element.dataset.filePath === pendingChangesPath);
+        node?.scrollIntoView({ block: "nearest" });
+      });
+    }
+    setPendingChangesPath(null);
+  }, [pendingChangesPath, staged, unstagedCombined, setPendingChangesPath]);
+
   // Reset form state when switching repositories
   useEffect(() => {
     setSelected(null);
+    setFileMenu(null);
     setOpenConflictPath(null);
     setConflictNotice(null);
     setConfirmDiscardKey(null);
@@ -232,6 +275,59 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
     }
   };
 
+  const handleOpenFileMenu = (
+    item: SelectedChange,
+    event: React.MouseEvent,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setFileMenu({ item, x: event.clientX, y: event.clientY });
+  };
+
+  const fileMenuItems: FileContextMenuItem[] = useMemo(() => {
+    if (!fileMenu) return [];
+    const { item } = fileMenu;
+    const historyAccess = resolveChangesHistoryAccess(
+      item.entry,
+      item.section,
+      headOid !== null,
+    );
+    const blameAccess = resolveChangesBlameAccess(
+      item.entry,
+      item.section,
+      headOid !== null,
+    );
+    return [
+      {
+        id: "history",
+        label: "File History",
+        description: `${item.section === "staged" ? "Staged" : item.section === "untracked" ? "Untracked" : "Unstaged"} · ${item.entry.origPath ? `${item.entry.origPath} → ${item.entry.path}` : item.entry.path}`,
+        icon: <HistoryIcon className="h-3.5 w-3.5" />,
+        disabledReason: historyAccess.enabled ? null : historyAccess.reason,
+        onSelect: () => {
+          startChangesFileHistory(repoId, item.entry, item.section, "history");
+        },
+      },
+      {
+        id: "blame",
+        label: "Blame",
+        description: `Blame the working tree file ${item.entry.path}`,
+        icon: <User className="h-3.5 w-3.5" />,
+        disabledReason: blameAccess.enabled ? null : blameAccess.reason,
+        onSelect: () => {
+          startChangesFileHistory(repoId, item.entry, item.section, "blame");
+        },
+      },
+    ];
+  }, [fileMenu, headOid, repoId]);
+
+  const selectedHistoryAccess = selected
+    ? resolveChangesHistoryAccess(selected.entry, selected.section, headOid !== null)
+    : null;
+  const selectedBlameAccess = selected
+    ? resolveChangesBlameAccess(selected.entry, selected.section, headOid !== null)
+    : null;
+
   const diffTarget: DiffTarget | null = useMemo(() => {
     if (!selected) return null;
     if (selected.section === "staged") {
@@ -338,7 +434,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left column */}
         <div className="flex w-84 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={changesListRef} className="min-h-0 flex-1 overflow-y-auto">
             {/* Conflicted files */}
             {conflicted.length > 0 && (
               <section className="border-b border-rose-500/30 bg-rose-950/20">
@@ -350,10 +446,28 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                 </div>
                 <ul className="divide-y divide-rose-500/20">
                   {conflicted.map((item) => (
-                    <li key={item.path}>
+                    <li
+                      key={item.path}
+                      onContextMenu={(event) =>
+                        handleOpenFileMenu(
+                          {
+                            section: "staged",
+                            entry: {
+                              path: item.path,
+                              origPath: null,
+                              indexStatus: "modified",
+                              worktreeStatus: "modified",
+                              isSubmodule: false,
+                            },
+                          },
+                          event,
+                        )
+                      }
+                    >
                       <button
                         type="button"
                         onClick={() => {
+                          setFileMenu(null);
                           setConflictNotice(null);
                           setOpenConflictPath(item.path);
                         }}
@@ -406,7 +520,11 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                     return (
                       <li
                         key={`staged-${entry.path}-${entry.origPath ?? ""}`}
+                        data-file-path={entry.path}
                         onClick={() => setSelected(item)}
+                        onContextMenu={(event) =>
+                          handleOpenFileMenu(item, event)
+                        }
                         className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
                           isSel
                             ? "bg-emerald-500/15 text-white"
@@ -481,12 +599,16 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                     return (
                       <li
                         key={key}
+                        data-file-path={item.entry.path}
                         onClick={() => {
                           setSelected(item);
                           if (confirmDiscardKey && confirmDiscardKey !== key) {
                             setConfirmDiscardKey(null);
                           }
                         }}
+                        onContextMenu={(event) =>
+                          handleOpenFileMenu(item, event)
+                        }
                         className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
                           isSel
                             ? "bg-amber-500/12 text-white"
@@ -629,9 +751,61 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                 ? "Working tree clean — no changes to preview."
                 : "Select a file from Staged or Unstaged to inspect its diff."
             }
+            onOpenFileHistory={
+              selected
+                ? () =>
+                    startChangesFileHistory(
+                      repoId,
+                      selected.entry,
+                      selected.section,
+                      "history",
+                    )
+                : undefined
+            }
+            onOpenBlame={
+              selected
+                ? () =>
+                    startChangesFileHistory(
+                      repoId,
+                      selected.entry,
+                      selected.section,
+                      "blame",
+                    )
+                : undefined
+            }
+            historyDisabledReason={
+              selected
+                ? selectedHistoryAccess?.enabled
+                  ? null
+                  : (selectedHistoryAccess?.reason ??
+                    "File history is unavailable for this file.")
+                : "Select a file first."
+            }
+            blameDisabledReason={
+              selected
+                ? selectedBlameAccess?.enabled
+                  ? null
+                  : (selectedBlameAccess?.reason ??
+                    "Blame is unavailable for this file.")
+                : "Select a file first."
+            }
           />
         </div>
       </div>
+      {fileMenu && (
+        <FileContextMenu
+          title={fileMenu.item.entry.path}
+          subtitle={
+            fileMenu.item.entry.origPath
+              ? `${fileMenu.item.entry.origPath} → ${fileMenu.item.entry.path}`
+              : `${fileMenu.item.section} · ${statusBadgeMeta(fileMenu.item.entry.worktreeStatus).label}`
+          }
+          items={fileMenuItems}
+          x={fileMenu.x}
+          y={fileMenu.y}
+          onClose={() => setFileMenu(null)}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
+import { closeAllHistoryForRepo } from "@/features/history/openHistory";
 import { StashGroup } from "@/features/sync/StashGroup";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -196,9 +197,10 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
         <button
           type="button"
           onClick={() =>
-            guardConflictLeave(repoId, "Switch views", () =>
-              setActiveView("changes"),
-            )
+            guardConflictLeave(repoId, "Switch views", () => {
+              closeAllHistoryForRepo(repoId);
+              setActiveView("changes");
+            })
           }
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
             activeView === "changes"
@@ -222,9 +224,10 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
         <button
           type="button"
           onClick={() =>
-            guardConflictLeave(repoId, "Switch views", () =>
-              setActiveView("graph"),
-            )
+            guardConflictLeave(repoId, "Switch views", () => {
+              closeAllHistoryForRepo(repoId);
+              setActiveView("graph");
+            })
           }
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
             activeView === "graph"

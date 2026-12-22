@@ -14,11 +14,16 @@ type State = {
   discard: PatchSelection | null;
 };
 
-export function usePatchControls(repoId: string, target: DiffTarget | null, diff?: FileDiff) {
+export function usePatchControls(
+  repoId: string,
+  target: DiffTarget | null,
+  diff?: FileDiff,
+  readOnly = false,
+) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const patchId = diff?.patchId;
-  const enabled = !!patchId && !!target && target.kind !== "commitFile";
+  const enabled = !readOnly && !!patchId && !!target && target.kind !== "commitFile";
   const staged = target?.kind === "worktreeStaged";
   const version = JSON.stringify([repoId, target?.kind, target?.path, patchId]);
   const initial: State = { version, selection: emptySelection, discard: null };

@@ -67,12 +67,21 @@ pub fn run() {
             commands::rebase::abort_repo_operation,
             commands::commit_operation::preview_commit_operation,
             commands::commit_operation::execute_commit_operation,
+            commands::history::start_file_history,
+            commands::history::get_file_history_next_page,
+            commands::history::close_file_history,
+            commands::history::get_file_blame,
+            commands::history::get_blame_previous_target,
+            commands::history::get_historical_file,
+            commands::history::get_historical_file_diff,
+            commands::history::cancel_git_task,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tine application");
     app.run(move |_app, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
             exit_state.shutdown_rebases();
+            exit_state.shutdown_history_sessions();
         }
     });
 }

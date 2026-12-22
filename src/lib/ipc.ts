@@ -2,6 +2,8 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
+  BlameRequest,
+  BlameResult,
   CommandLogEntry,
   CommitDetail,
   CommitResult,
@@ -13,6 +15,12 @@ import type {
   ConflictSide,
   DiffTarget,
   FileDiff,
+  FileHistoryPage,
+  FileHistoryRequest,
+  HistoricalFileContent,
+  HistoricalFileDiffRequest,
+  HistoricalFileDiffResult,
+  HistoricalFileRequest,
   GitEnvironment,
   GraphPage,
   GraphQuery,
@@ -31,6 +39,8 @@ import type {
   StatusSummary,
   SubmitRebaseMessage,
   SyncAction,
+  PreviousBlameRequest,
+  PreviousBlameTarget,
   Progress,
   StashEntry,
   StashAction,
@@ -70,6 +80,32 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     return await invoke<T>(cmd, args);
   } catch (err) {
     throw normalizeAppError(err);
+  }
+}
+
+let cancelTaskCounter = 0;
+
+function newCancelTaskId(): string {
+  cancelTaskCounter += 1;
+  return `tine-task-${Date.now()}-${cancelTaskCounter}`;
+}
+
+async function callCancellable<T>(
+  signal: AbortSignal | undefined,
+  run: (taskId: string) => Promise<T>,
+): Promise<T> {
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+  const taskId = newCancelTaskId();
+  const onAbort = () => {
+    void call<boolean>("cancel_git_task", { taskId }).catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await run(taskId);
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -291,4 +327,83 @@ export const ipc = {
     request: CommitOperationRequest,
   ): Promise<CommitOperationResult> =>
     call<CommitOperationResult>("execute_commit_operation", { repoId, request }),
+
+  startFileHistory: (
+    repoId: string,
+    request: FileHistoryRequest,
+    pageSize = 50,
+    signal?: AbortSignal,
+  ): Promise<FileHistoryPage> =>
+    callCancellable(signal, (taskId) =>
+      call<FileHistoryPage>("start_file_history", {
+        repoId,
+        request,
+        pageSize,
+        taskId,
+      }),
+    ),
+
+  getFileHistoryNextPage: (
+    repoId: string,
+    sessionId: string,
+    cursor: string | null,
+    pageSize = 50,
+    signal?: AbortSignal,
+  ): Promise<FileHistoryPage> =>
+    callCancellable(signal, (taskId) =>
+      call<FileHistoryPage>("get_file_history_next_page", {
+        repoId,
+        sessionId,
+        cursor,
+        pageSize,
+        taskId,
+      }),
+    ),
+
+  closeFileHistory: (repoId: string, sessionId: string): Promise<void> =>
+    call<void>("close_file_history", { repoId, sessionId }),
+
+  getFileBlame: (
+    repoId: string,
+    request: BlameRequest,
+    signal?: AbortSignal,
+  ): Promise<BlameResult> =>
+    callCancellable(signal, (taskId) =>
+      call<BlameResult>("get_file_blame", { repoId, request, taskId }),
+    ),
+
+  getBlamePreviousTarget: (
+    repoId: string,
+    request: PreviousBlameRequest,
+  ): Promise<PreviousBlameTarget> =>
+    call<PreviousBlameTarget>("get_blame_previous_target", { repoId, request }),
+
+  getHistoricalFile: (
+    repoId: string,
+    request: HistoricalFileRequest,
+    signal?: AbortSignal,
+  ): Promise<HistoricalFileContent> =>
+    callCancellable(signal, (taskId) =>
+      call<HistoricalFileContent>("get_historical_file", {
+        repoId,
+        request,
+        taskId,
+      }),
+    ),
+
+  getHistoricalFileDiff: (
+    repoId: string,
+    request: HistoricalFileDiffRequest,
+    signal?: AbortSignal,
+  ): Promise<HistoricalFileDiffResult> =>
+    callCancellable(signal, (taskId) =>
+      call<HistoricalFileDiffResult>("get_historical_file_diff", {
+        repoId,
+        request,
+        taskId,
+      }),
+    ),
+
+  cancelGitTask: (taskId: string): Promise<boolean> =>
+    call<boolean>("cancel_git_task", { taskId }),
 };

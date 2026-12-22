@@ -1,5 +1,6 @@
 pub mod commit_operation;
 pub mod conflict;
+pub mod history;
 pub mod rebase;
 
 use std::path::PathBuf;

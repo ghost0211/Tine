@@ -383,6 +383,8 @@ async fn diff_stage_unstage_discard_commit_and_amend_workflow() {
         &DiffTarget::CommitFile {
             oid: new_oid.clone(),
             path: "new_feature.txt".to_string(),
+            old_path: None,
+            parent_index: None,
         },
         false,
     )
@@ -1169,6 +1171,8 @@ async fn read_only_diffs_do_not_offer_selection() {
             .trim()
             .into(),
         path: "README.md".into(),
+        old_path: None,
+        parent_index: None,
     };
     let diff = get_file_diff(&runner, p, Some(p), &history, false)
         .await

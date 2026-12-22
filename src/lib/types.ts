@@ -10,6 +10,7 @@ export type ErrorCode =
   | "cancelled"
   | "invalidInput"
   | "commandFailed"
+  | "outputLimitExceeded"
   | "ioError"
   | "internalError";
 
@@ -235,7 +236,13 @@ export type DiffTarget =
   | { kind: "worktreeUnstaged"; path: string }
   | { kind: "worktreeStaged"; path: string }
   | { kind: "untracked"; path: string }
-  | { kind: "commitFile"; oid: string; path: string };
+  | {
+      kind: "commitFile";
+      oid: string;
+      path: string;
+      oldPath?: string | null;
+      parentIndex?: number | null;
+    };
 
 export interface CommitFileChange {
   path: string;
@@ -642,4 +649,207 @@ export interface ResolveConflictResult {
   snapshot: ConflictSnapshot;
   stageError: AppError | null;
   notice: string | null;
+}
+
+
+export interface FileHistoryRequest {
+  startOid: string | null;
+  path: string;
+}
+
+export interface FileHistoryStartInfo {
+  oid: string;
+  shortOid: string;
+  path: string;
+  fromHead: boolean;
+}
+
+export interface FileHistoryEntry {
+  oid: string;
+  shortOid: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  commitTime: number;
+  subject: string;
+  path: string;
+  origPath: string | null;
+  status: FileChangeKind;
+  additions: number | null;
+  deletions: number | null;
+  isBinary: boolean;
+  fileExists: boolean;
+}
+
+export interface FileHistoryPage {
+  sessionId: string;
+  entries: FileHistoryEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  start: FileHistoryStartInfo;
+}
+
+export interface BlameOptions {
+  ignoreWhitespace: boolean;
+  detectMoved: boolean;
+  detectCopied: boolean;
+}
+
+export interface BlameRequest {
+  oid: string | null;
+  path: string;
+  options: BlameOptions;
+  forceLarge: boolean;
+}
+
+export type BlameScope = "commit" | "worktree";
+
+export type BlameStatus =
+  | "ok"
+  | "worktreeMissing"
+  | "fileMissing"
+  | "binary"
+  | "nonUtf8"
+  | "unsupportedFile"
+  | "largeFile"
+  | "outputTooLarge";
+
+export interface RevisionFileRef {
+  oid: string;
+  shortOid: string;
+  path: string;
+  label: string;
+}
+
+export interface BlameCommit {
+  oid: string;
+  shortOid: string;
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  authorTz: string;
+  committerName: string;
+  committerEmail: string;
+  commitTime: number;
+  committerTz: string;
+  summary: string;
+}
+
+export interface BlamePrevious {
+  oid: string;
+  path: string;
+}
+
+export interface BlameOriginGroup {
+  commitIndex: number | null;
+  path: string;
+  previous: BlamePrevious | null;
+  boundary: boolean;
+}
+
+export interface BlameLine {
+  finalLineNo: number;
+  originalLineNo: number;
+  groupIndex: number;
+  content: string;
+  eol: string;
+}
+
+export interface BlameResult {
+  scope: BlameScope;
+  oid: string | null;
+  headOid: string | null;
+  path: string;
+  options: BlameOptions;
+  status: BlameStatus;
+  reason: string | null;
+  isBinary: boolean;
+  isLarge: boolean;
+  sizeBytes: number;
+  lineCount: number | null;
+  canForceLarge: boolean;
+  commits: BlameCommit[];
+  groups: BlameOriginGroup[];
+  lines: BlameLine[];
+  uncommittedLines: number;
+  fallback: RevisionFileRef | null;
+}
+
+export interface PreviousBlameRequest {
+  commitOid: string;
+  previousOid: string;
+  path: string;
+  previousPath: string;
+  originalLineNo: number;
+}
+
+export interface PreviousBlameTarget {
+  oid: string;
+  shortOid: string;
+  path: string;
+  line: number | null;
+  exact: boolean;
+  notice: string | null;
+}
+
+export type HistoricalFileKind =
+  | "text"
+  | "binary"
+  | "nonUtf8"
+  | "symlink"
+  | "gitlink"
+  | "missing"
+  | "directory"
+  | "tooLarge";
+
+export interface HistoricalFileRequest {
+  oid: string;
+  path: string;
+  forceLarge: boolean;
+}
+
+export interface HistoricalFileContent {
+  oid: string;
+  shortOid: string;
+  path: string;
+  exists: boolean;
+  kind: HistoricalFileKind;
+  sizeBytes: number | null;
+  lineCount: number | null;
+  isBinary: boolean;
+  isLarge: boolean;
+  isTruncated: boolean;
+  canForceLarge: boolean;
+  content: string | null;
+  reason: string | null;
+  fallback: RevisionFileRef | null;
+  executable: boolean;
+  mode: number | null;
+  objectOid: string | null;
+  isLfsPointer: boolean;
+  bom: boolean;
+}
+
+export interface HistoricalFileDiffRequest {
+  oid: string;
+  path: string;
+  oldPath: string | null;
+  parentIndex: number | null;
+  forceLarge: boolean;
+}
+
+export interface HistoricalFileDiffResult {
+  oid: string;
+  shortOid: string;
+  path: string;
+  oldPath: string | null;
+  status: FileChangeKind;
+  baseOid: string | null;
+  baseShortOid: string | null;
+  baseSubject: string | null;
+  parentIndex: number | null;
+  isMerge: boolean;
+  parents: string[];
+  diff: FileDiff;
 }

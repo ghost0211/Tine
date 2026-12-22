@@ -1725,6 +1725,7 @@ fn clone_git_error(err: &GitError) -> GitError {
             stderr: stderr.clone(),
             retryable: *retryable,
         },
+        GitError::OutputLimitExceeded { limit } => GitError::OutputLimitExceeded { limit: *limit },
         GitError::Io(io) => GitError::Internal(io.to_string()),
         GitError::Internal(message) => GitError::Internal(message.clone()),
     }

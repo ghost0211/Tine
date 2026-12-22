@@ -5,12 +5,14 @@ use std::sync::{Arc, Mutex, RwLock};
 use serde::Serialize;
 use tine_git::cli::{CommandLogStore, GitCommandRunner};
 use tine_git::error::{GitError, Result};
+use tine_git::history::FileHistorySession;
 use tine_git::read::{GixRepoHandle, GraphWalkSession};
 use tine_git::rebase::RebaseSession;
 use tine_git::types::{GraphQuery, RefInfo, RepoInfo};
 use uuid::Uuid;
 
 const MAX_ACTIVE_GRAPH_SESSIONS: usize = 8;
+const MAX_ACTIVE_HISTORY_SESSIONS: usize = 16;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,10 +163,18 @@ struct SessionEntry {
     session: Arc<GraphWalkSession>,
 }
 
+struct HistorySessionEntry {
+    repo_id: String,
+    session: Arc<FileHistorySession>,
+}
+
 pub struct AppState {
     repos: RwLock<HashMap<String, Arc<RepoContext>>>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     session_order: Mutex<VecDeque<String>>,
+    history_sessions: Mutex<HashMap<String, HistorySessionEntry>>,
+    history_order: Mutex<VecDeque<String>>,
+    cancel_tasks: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     log_store: Arc<CommandLogStore>,
     git_executable: RwLock<PathBuf>,
 }
@@ -175,6 +185,9 @@ impl AppState {
             repos: RwLock::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             session_order: Mutex::new(VecDeque::new()),
+            history_sessions: Mutex::new(HashMap::new()),
+            history_order: Mutex::new(VecDeque::new()),
+            cancel_tasks: Mutex::new(HashMap::new()),
             log_store: Arc::new(CommandLogStore::new()),
             git_executable: RwLock::new(PathBuf::from("git")),
         }
@@ -265,6 +278,17 @@ impl AppState {
         }
     }
 
+    pub fn shutdown_history_sessions(&self) {
+        if let Ok(mut sessions) = self.history_sessions.lock() {
+            for (_, entry) in sessions.drain() {
+                entry.session.shutdown();
+            }
+        }
+        if let Ok(mut order) = self.history_order.lock() {
+            order.clear();
+        }
+    }
+
     pub fn get_repo(&self, repo_id: &str) -> Result<Arc<RepoContext>> {
         self.repos
             .read()
@@ -294,6 +318,21 @@ impl AppState {
         if let (Ok(mut sessions), Ok(mut order)) = (self.sessions.lock(), self.session_order.lock())
         {
             sessions.retain(|_, entry| entry.repo_id != repo_id);
+            order.retain(|id| sessions.contains_key(id));
+        }
+        if let (Ok(mut sessions), Ok(mut order)) =
+            (self.history_sessions.lock(), self.history_order.lock())
+        {
+            let removed: Vec<String> = sessions
+                .iter()
+                .filter(|(_, entry)| entry.repo_id == repo_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in removed {
+                if let Some(entry) = sessions.remove(&id) {
+                    entry.session.shutdown();
+                }
+            }
             order.retain(|id| sessions.contains_key(id));
         }
     }
@@ -327,6 +366,112 @@ impl AppState {
         Ok(session)
     }
 
+    pub fn register_history_session(&self, repo_id: &str, session: Arc<FileHistorySession>) {
+        let session_id = session.session_id().to_string();
+        if let (Ok(mut sessions), Ok(mut order)) =
+            (self.history_sessions.lock(), self.history_order.lock())
+        {
+            while order.len() >= MAX_ACTIVE_HISTORY_SESSIONS {
+                if let Some(evicted) = order.pop_front()
+                    && let Some(entry) = sessions.remove(&evicted)
+                {
+                    entry.session.shutdown();
+                }
+            }
+            sessions.insert(
+                session_id.clone(),
+                HistorySessionEntry {
+                    repo_id: repo_id.to_string(),
+                    session,
+                },
+            );
+            order.push_back(session_id);
+        }
+    }
+
+    pub fn get_history_session(
+        &self,
+        repo_id: &str,
+        session_id: &str,
+    ) -> Result<Arc<FileHistorySession>> {
+        self.history_sessions
+            .lock()
+            .ok()
+            .and_then(|sessions| {
+                sessions
+                    .get(session_id)
+                    .filter(|entry| entry.repo_id == repo_id)
+                    .map(|entry| entry.session.clone())
+            })
+            .ok_or_else(|| GitError::InvalidInput {
+                message: format!("file history session expired or not found: {session_id}"),
+            })
+    }
+
+    pub fn close_history_session(&self, repo_id: &str, session_id: &str) -> Result<()> {
+        let removed = self.history_sessions.lock().ok().and_then(|mut sessions| {
+            let matches_repo = sessions
+                .get(session_id)
+                .is_some_and(|entry| entry.repo_id == repo_id);
+            if matches_repo {
+                sessions.remove(session_id)
+            } else {
+                None
+            }
+        });
+        if let Some(entry) = removed {
+            entry.session.shutdown();
+            if let Ok(mut order) = self.history_order.lock() {
+                order.retain(|id| id != session_id);
+            }
+            Ok(())
+        } else if self
+            .history_sessions
+            .lock()
+            .ok()
+            .is_some_and(|sessions| sessions.contains_key(session_id))
+        {
+            Err(GitError::InvalidInput {
+                message: "File history session belongs to another repository.".into(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn register_task(&self, task_id: &str) -> tokio::sync::watch::Receiver<bool> {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        if let Ok(mut tasks) = self.cancel_tasks.lock() {
+            if tasks.len() >= 128 {
+                // Drop already-finished senders first; active tasks are re-registered
+                // by their own cleanup path and cannot be relied on after eviction.
+                tasks.retain(|_, tx| !tx.is_closed());
+            }
+            if tasks.len() >= 128
+                && let Some(key) = tasks.keys().next().cloned()
+            {
+                tasks.remove(&key);
+            }
+            tasks.insert(task_id.to_string(), tx);
+        }
+        rx
+    }
+
+    pub fn finish_task(&self, task_id: &str) {
+        if let Ok(mut tasks) = self.cancel_tasks.lock() {
+            tasks.remove(task_id);
+        }
+    }
+
+    pub fn cancel_task(&self, task_id: &str) -> bool {
+        if let Ok(tasks) = self.cancel_tasks.lock()
+            && let Some(tx) = tasks.get(task_id)
+        {
+            return tx.send(true).is_ok();
+        }
+        false
+    }
+
     pub fn get_graph_session(&self, session_id: &str) -> Result<Arc<GraphWalkSession>> {
         self.sessions
             .lock()
@@ -341,5 +486,117 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use tine_git::history::FileHistoryRequest;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("LC_ALL", "C")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Tester")
+            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+            .env("GIT_COMMITTER_NAME", "Tester")
+            .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn closing_repo_cleans_history_sessions_and_tasks_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-b", "main"]);
+        git(root, &["config", "user.name", "Tester"]);
+        git(root, &["config", "user.email", "tester@example.com"]);
+        std::fs::write(root.join("f.txt"), "one\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "first"]);
+        std::fs::write(root.join("f.txt"), "one\ntwo\n").unwrap();
+        git(root, &["commit", "-qam", "second"]);
+
+        let state = AppState::new();
+        let opened = state.open_repo(root).unwrap();
+        let ctx = state.get_repo(&opened.repo_id).unwrap();
+        let session = Arc::new(
+            FileHistorySession::start(
+                state.runner(),
+                &ctx.handle,
+                &ctx.repo_path(),
+                &FileHistoryRequest {
+                    start_oid: None,
+                    path: "f.txt".into(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let session_id = session.session_id().to_string();
+        let first = session.next_page(1, None).await.unwrap();
+        assert_eq!(first.entries.len(), 1);
+        state.register_history_session(&opened.repo_id, Arc::clone(&session));
+        assert!(
+            state
+                .get_history_session(&opened.repo_id, &session_id)
+                .is_ok()
+        );
+        assert!(
+            state
+                .get_history_session("other-repo", &session_id)
+                .is_err()
+        );
+
+        // Cancellation registry: sends a cancellation signal and removes on finish.
+        let rx = state.register_task("task-1");
+        assert!(!*rx.borrow());
+        assert!(state.cancel_task("task-1"));
+        assert!(*rx.borrow());
+        state.finish_task("task-1");
+        assert!(!state.cancel_task("task-1"));
+
+        state.close_repo(&opened.repo_id);
+        assert!(
+            state
+                .get_history_session(&opened.repo_id, &session_id)
+                .is_err()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(session.next_page(1, None).await.is_err());
+
+        // Session belongs-to-repo check on close.
+        let opened2 = state.open_repo(root).unwrap();
+        let ctx2 = state.get_repo(&opened2.repo_id).unwrap();
+        let session2 = Arc::new(
+            FileHistorySession::start(
+                state.runner(),
+                &ctx2.handle,
+                &ctx2.repo_path(),
+                &FileHistoryRequest {
+                    start_oid: None,
+                    path: "f.txt".into(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let id2 = session2.session_id().to_string();
+        state.register_history_session(&opened2.repo_id, Arc::clone(&session2));
+        assert!(state.close_history_session("wrong-repo", &id2).is_err());
+        assert!(state.get_history_session(&opened2.repo_id, &id2).is_ok());
+        state.close_history_session(&opened2.repo_id, &id2).unwrap();
+        assert!(state.get_history_session(&opened2.repo_id, &id2).is_err());
     }
 }
