@@ -2161,10 +2161,15 @@ async fn bulk_staging_keeps_unmerged_stages_and_merge_state() {
     let runner = test_runner();
     let stages = git(p, &["ls-files", "-u"]);
     assert!(!stages.is_empty());
+    stage_all(&runner, p).await.unwrap();
+    unstage_all(&runner, p, true).await.unwrap();
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    fs::write(p.join("[f].txt"), "literal\n").unwrap();
     fs::write(p.join("separate.txt"), "separate\n").unwrap();
     stage_all(&runner, p).await.unwrap();
     assert_eq!(git(p, &["ls-files", "-u"]), stages);
     assert_eq!(git(p, &["show", ":separate.txt"]), "separate\n");
+    assert_eq!(git(p, &["show", ":[f].txt"]), "literal\n");
     unstage_all(&runner, p, true).await.unwrap();
     assert!(git(p, &["ls-files", "--", "separate.txt"]).is_empty());
     assert_eq!(git(p, &["ls-files", "-u"]), stages);

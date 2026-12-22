@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::cli::GitCommandRunner;
 use crate::cli::diff::validate_repo_relative_path;
 use crate::error::{GitError, Result};
+use crate::parse::status_v2::parse_status_v2_z;
 use crate::types::CommitResult;
 
 fn validate_paths(paths: &[String]) -> Result<()> {
@@ -38,28 +39,63 @@ pub async fn stage_files(
 // Bulk actions in the changes list must never resolve unmerged entries.
 async fn bulk_action(runner: &GitCommandRunner, workdir: &Path, command: &[&str]) -> Result<()> {
     let index = runner.run_read(workdir, &["ls-files", "-u", "-z"]).await?;
-    let mut exclusions = BTreeSet::new();
-    for record in index.stdout.split(|&b| b == 0).filter(|r| !r.is_empty()) {
-        let path = std::str::from_utf8(record)
-            .ok()
-            .and_then(|r| r.split_once('\t'))
-            .map(|(_, path)| path)
-            .ok_or_else(|| GitError::InvalidInput {
-                message: "Cannot safely exclude an unmerged path. Select files individually."
-                    .into(),
-            })?;
-        exclusions.insert(format!(":(top,exclude,literal){path}"));
+    if index.stdout.is_empty() {
+        // Path form of reset preserves MERGE_HEAD even after the last resolution.
+        let mut args = command.to_vec();
+        args.extend(["--", "."]);
+        runner.run_write(workdir, &args, None).await?;
+        return Ok(());
     }
-    let mut args = command.to_vec();
-    // Always use the path form of reset to avoid ending an in-progress merge.
-    args.extend(["--", "."]);
-    args.extend(exclusions.iter().map(String::as_str));
-    runner.run_write(workdir, &args, None).await?;
+
+    // Some Git versions resolve unmerged entries even with exclusion pathspecs
+    // on add -A. Pass only ordinary changes, with both halves of renames listed.
+    let output = runner
+        .run_read(
+            workdir,
+            &["status", "--porcelain=v2", "--no-renames", "-z", "-uall"],
+        )
+        .await?;
+    // The display parser replaces invalid UTF-8. Never write to a lossy path.
+    std::str::from_utf8(&output.stdout).map_err(|_| GitError::InvalidInput {
+        message: "Cannot safely select paths with invalid UTF-8. Select files individually.".into(),
+    })?;
+    let status = parse_status_v2_z(&output.stdout);
+    let mut blocked = BTreeSet::new();
+    for conflict in &status.conflicted {
+        // Literal directory pathspecs still match every child.
+        for ancestor in Path::new(&conflict.path).ancestors() {
+            blocked.insert(ancestor);
+        }
+    }
+    let staging = command[0] == "add";
+    let mut entries = if staging {
+        status.unstaged
+    } else {
+        status.staged
+    };
+    if staging {
+        entries.extend(status.untracked);
+    }
+    let mut paths = Vec::new();
+    for entry in entries {
+        if !blocked.contains(Path::new(&entry.path)) {
+            paths.extend_from_slice(entry.path.as_bytes());
+            paths.push(0);
+        }
+    }
+    // An empty pathspec could otherwise select the entire repository.
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["--literal-pathspecs"];
+    args.extend_from_slice(command);
+    args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    runner.run_write(workdir, &args, Some(&paths)).await?;
     Ok(())
 }
 
 pub async fn stage_all(runner: &GitCommandRunner, workdir: &Path) -> Result<()> {
-    bulk_action(runner, workdir, &["add", "-A"]).await
+    bulk_action(runner, workdir, &["add"]).await
 }
 
 pub async fn unstage_files(
