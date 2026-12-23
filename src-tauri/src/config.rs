@@ -1068,10 +1068,21 @@ mod tests {
         assert!(normalized.ends_with("仓库 空格 (特殊)"));
         let with_dot = repo.join(".");
         let normalized_dot = normalize_path_string(&with_dot.to_string_lossy());
+        assert_eq!(normalized_dot, normalized);
+        // Windows canonicalize returns a verbatim path. Check filesystem
+        // identity separately from the user-facing representation.
         assert_eq!(
-            Path::new(&normalized_dot),
-            fs::canonicalize(&repo).unwrap().as_path()
+            fs::canonicalize(&normalized_dot).unwrap(),
+            fs::canonicalize(&repo).unwrap()
         );
+        #[cfg(windows)]
+        {
+            assert!(!normalized.starts_with(r"\\?\"));
+            assert_eq!(
+                simplify_canonical_path(Path::new(r"\\?\UNC\server\share\仓库 空格")),
+                r"\\server\share\仓库 空格"
+            );
+        }
         assert_eq!(normalize_path_string("   "), "");
         assert_eq!(
             normalize_path_string("/tmp/missing/a/../b"),
