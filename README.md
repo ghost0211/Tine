@@ -26,6 +26,7 @@
   - [x] **M3 Part 2**：每仓库 HTTP/HTTPS 代理配置（跟随/禁用/自定义）、`repos.json` 安全持久化、子进程级隔离注入、只读 `ls-remote` 连接测试、错误分类与全链路脱敏（[实现与验证记录](docs/m3-part2-proxy.md)）
   - [x] **M3 Part 3**：Git Submodule 子模块管理（组合状态、三方 Gitlink OID、Init/Update/Update to Remote/Sync/Add/Deinit/Remove、嵌套懒加载、独立标签打开、Local Changes 指针视图、每子模块代理隔离与父子无死锁写锁）（[实现与验证记录](docs/m3-part3-submodules.md)）
   - [x] **M3 Part 4**：Git Worktree 工作树管理（工作树枚举与身份模型、分支占用感知、4 模式创建、独立标签与代理隔离、Lock/Unlock/Move/Safe Remove/Prune、共享仓库写锁、`repos.json` 路径迁移与跨工作树协同刷新）（[实现与验证记录](docs/m3-part4-worktrees.md)）
+  - [x] **M3 Part 5**：Git LFS 大文件管理（可选外部依赖检测与降级引导、纯 Rust 指针解析、本地安全初始化、`.gitattributes` 追踪规则与重规范化保护、1,000+ 文件虚拟化列表与详情、Fetch/Pull/Checkout/历史只读下载、每仓库代理隔离与 `sync_with_proxy` 修复、Local Changes / Diff / History / Conflict 集成）（[实现与验证记录](docs/m3-part5-lfs.md)）
 
 ### M1 当前进度
 
@@ -81,6 +82,16 @@
 - 并发安全与跨工作树刷新：通过 `WorktreeWriteLease`（共享 `common_dir` 锁 + 统一 `busy_paths` 预订，兼容 `SubmoduleWriteLease`）保护管理操作、共享分支引用变更与打开/关闭路径；`refreshRelatedWorktrees` 仅刷新当前活跃兄弟标签，挂起兄弟标签标记 `pendingRefresh` 而不唤醒后台重查询。
 
 详细架构、身份模型、锁设计、测试及 Xvfb 解包 DEB 桌面实测结果见 [M3 Part 4 文档](docs/m3-part4-worktrees.md)。
+
+### M3 Part 5 已完成功能
+
+- 可选外部依赖与环境探测：探测系统 `git-lfs`（不内置二进制、不静默安装、不修改全局配置），解析版本/能力/过滤配置作用域（`local` / `worktree` / `global` / `system` / `mixed`）、`pre-push` Hook 状态、自定义 `lfs.storage` 与脱敏后的 LFS Endpoint；未安装 Git LFS 时常规 Git 操作与历史 LFS 指针读取保持可用，并提供 Windows / macOS / Linux 安装指引与重新检测入口。
+- 本地安全初始化：仅支持确认后的仓库级 `git lfs install --local`（必要时 `--skip-repo`），严禁 `--force` 与全局修改；自动检测并保护已有自定义 Hook、外部共享 `core.hooksPath`、符号链接 Hook 与 bare/只读仓库，识别部分写入状态。
+- 指针解析与追踪规则：抽取纯 Rust 规范 v1 指针解析器（LF/CRLF/扩展字段/异常拒绝/有界 4 KiB 探测），统一复用至历史查看、Diff 与冲突元信息；展示根 `.gitattributes`、子目录 `.gitattributes`、`.git/info/attributes` 与全局 attributes，限制自动编辑仅作用于根 `.gitattributes`（保护注释、无关属性、已暂存/未暂存编辑与哈希过期快照）；支持选中已跟踪文件的独立预览与 `git add --renormalize`（保护部分暂存与冲突）。
+- 文件列表、传输与工作流集成：Sidebar **Git LFS** 分区与按需加载的 **LfsManagerDialog**（Overview / `@tanstack/react-virtual` 虚拟化 Files / Tracking Rules / Activity + 文件详情面板）；支持 **Fetch**（不改工作区、无默认 `--all`）、两阶段 **Pull**（下载后复检快照再检出，不执行 `git pull`）、仅检出本地缓存或下载并检出指定文件（拒绝会破坏语义的逗号路径、绝不恢复删除文件或覆盖修改文件）；与 Local Changes、Diff Viewer（元数据卡片与原始指针展开，禁用 LFS 行/块 patch）、HistoricalFileViewer（只读缓存下载）及 ConflictResolutionView 集成。
+- 代理隔离、并发与脱敏：复用 M3 Part 2 代理机制覆盖 LFS Endpoint 与对象传输，修复 `cli::network::sync_with_proxy` 使 `git push`/`pull`/`fetch` 触发 `git-lfs` Hook 时同步注入 LFS URL 代理覆盖；通过 `LfsWriteLease`（`common_write_lock` → `lfs_storage_lock` → `repo write_lock`）与 `LfsTaskGuard` 协调并发、任务取消与 `process_wrap` 进程树回收，全面脱敏凭据、Header 与带签名查询参数。
+
+详细架构、数据模型、CLI 映射、代理验证（含 loopback 旁路说明）、测试与 Xvfb DEB 实测结果见 [M3 Part 5 文档](docs/m3-part5-lfs.md)。
 
 ### M2 已完成功能
 
@@ -172,6 +183,7 @@ pnpm typecheck && pnpm test && pnpm build
 ## 环境要求（开发）
 
 - Git `>= 2.30`
+- Git LFS（可选系统依赖，未安装时仍可使用普通 Git 功能；建议 `>= 2.0`，Windows 可通过 Git for Windows 或 `winget install GitHub.GitLFS`、macOS `brew install git-lfs`、Linux `sudo apt install git-lfs` / `dnf` / `pacman` 安装）
 - Rust（stable）
 - Node.js `>= 20` & `pnpm`
 - Linux 开发需安装 Tauri 2 系统依赖（如 `webkit2gtk-4.1`）

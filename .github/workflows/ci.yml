@@ -49,7 +49,18 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
-            patchelf
+            patchelf \
+            git-lfs
+
+      - name: Ensure Git LFS is installed on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git lfs version
+          if ($LASTEXITCODE -ne 0) {
+            choco install git-lfs -y --no-progress
+            git lfs version
+          }
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -70,4 +81,6 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test workspace
+        env:
+          TINE_REQUIRE_GIT_LFS: "1"
         run: cargo test --workspace

@@ -409,6 +409,15 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 3. **共享仓库写锁与配置迁移**：`AppState` 维护按 canonical `common_dir` 索引的 `common_write_locks` 与统一 `busy_paths`（同时协调 `WorktreeWriteLease` 与 `SubmoduleWriteLease`）；`apply_ref_action` 使用 `try_acquire_common_ref_write_lease` 并在后端独立校验分支占用；`Move` / `Remove` 后分别经 `ConfigStore::migrate_repo_path`（不覆盖目标已有配置、保留未知字段、部分成功明确提示）与 `remove_stale_repo_path` 更新 `repos.json`。
 4. **前端集成与跨工作树刷新**：`WorktreesSection` / `WorktreeDetailDialog` / `WorktreeDialogs` 均按需 `React.lazy` 分块；Branches 显示 `WT` 占用徽章、跳转入口与禁用态，Commit Graph 右键及详情页支持创建工作树；`refreshRelatedWorktrees` 仅刷新同 `commonDir` 的 Active 兄弟标签，对 Suspended 兄弟标签标记 `pendingRefresh`。
 
+### 4.12 Git LFS 大文件管理（M3 Part 5 实现）
+
+详细架构、数据模型、IPC、CLI 映射、代理验证及实测结果见 [M3 Part 5 文档](m3-part5-lfs.md)。
+
+1. **可选外部依赖与核心模块（`tine-git::lfs`）**：按 `types / pointer / capability / attributes / discover / network / ops` 拆分。纯 Rust 指针解析器统一覆盖历史内容、Diff 元数据与冲突信息；环境探测解析 `git lfs version` / `env`、`git config --show-origin --show-scope --null`（`local`/`worktree`/`global`/`system`/`mixed`）、`pre-push` Hook、自定义 `lfs.storage` 与脱敏 Endpoint，并在未安装 `git-lfs` 时离线降级。
+2. **安全操作与快照保护**：仓库级初始化拒绝 `--force` 与覆盖自定义/共享 Hook，支持 `--skip-repo` 并检测部分写入；追踪规则仅自动编辑根 `.gitattributes`（保护注释、无关属性及已有暂存/未暂存改动）；`renormalize` 使用 `--literal-pathspecs` 并阻止部分暂存与冲突。Fetch 不改工作区（无默认 `--all`）；Pull/Checkout 采用下载后二次快照校验并逐路径核验指针已替换且未恢复删除文件或覆盖本地修改。
+3. **代理穿透、并发锁与脱敏**：复用 M3 Part 2 代理引擎并修复 `cli::network::sync_with_proxy`，使触发 `git-lfs` Hook 的 `push`/`pull`/`fetch` 同步注入 `http.<lfs_endpoint>.proxy` 与 origin 覆盖；通过 `LfsWriteLease`（`common_write_lock` → `lfs_storage_lock` → `repo write_lock`）与 `LfsTaskGuard` 协调并发、取消、空闲超时（60 s）与进程树回收，全面脱敏凭据与签名查询参数。
+4. **前端集成与性能**：Sidebar 增加 `LfsSection`，按需懒加载 `LfsManagerDialog`（Overview / 虚拟化 Files / Tracking Rules / Activity）与 `LfsDialogs`；集成至 Local Changes、Diff Viewer（禁止 LFS 行/块 patch）、`HistoricalFileViewer`（只读下载至缓存）与 `ConflictResolutionView`。
+
 ## 5. 前端架构设计
 
 ### 5.1 技术栈

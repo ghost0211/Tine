@@ -56,6 +56,8 @@ it("suspends only the inactive repository's query resources", async () => {
     ["repo", "a", "diff", "unstaged:file"],
     ["repo", "a", "conflictFile", "file", 0],
     ["repo", "a", "worktreeDetail", "/repos/a"],
+    ["repo", "a", "lfsFiles"],
+    ["repo", "a", "lfsDetail", "asset.bin"],
   ];
   const keptKeys = [
     ["repo", "a", "overview"],
