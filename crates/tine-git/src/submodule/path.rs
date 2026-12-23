@@ -737,11 +737,11 @@ mod tests {
     #[test]
     fn rejects_symlink_escape_for_submodule_dir() {
         let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
         let work = dir.path().join("repo");
         fs::create_dir_all(&work).unwrap();
         #[cfg(unix)]
         {
+            let outside = tempfile::tempdir().unwrap();
             std::os::unix::fs::symlink(outside.path(), work.join("escape")).unwrap();
             assert!(resolve_safe_submodule_dir(&work, "escape").is_err());
             assert!(resolve_safe_submodule_dir(&work, "escape/child").is_err());

@@ -17,7 +17,8 @@ use tine_git::submodule::{
 };
 
 use common::{
-    MockGitHttpServer, commit_file, init_bare_repo, init_work_repo, make_runner, run_git,
+    MockGitHttpServer, commit_file, configure_test_identity, init_bare_repo, init_work_repo,
+    make_runner, run_git, run_git_status,
 };
 
 fn no_override(_: &Path) -> ExplicitProxyEntry {
@@ -499,6 +500,7 @@ async fn protects_dirty_worktree_untracked_files_local_commits_and_stale_snapsho
     run_git(&sub_dir, &["checkout", "--", "readme.txt"]);
     fs::remove_file(sub_dir.join("untracked.tmp")).unwrap();
     run_git(&sub_dir, &["checkout", "--detach", &c2]);
+    configure_test_identity(&sub_dir);
     let unique_oid = commit_file(&sub_dir, "local.txt", "only local\n", "detached local");
     let before_unique = snapshot_repo_files(&sub_dir);
     let det_unique = get_submodule_detail(
@@ -997,11 +999,13 @@ async fn detects_missing_directory_and_internal_submodule_conflict_and_parent_co
     run_git(&parent, &["commit", "-qm", "add conf"]);
 
     let sub_dir = parent.join("libs/conf");
+    configure_test_identity(&sub_dir);
     run_git(&sub_dir, &["checkout", "--detach", &branch_a]);
-    let _ = std::process::Command::new("git")
-        .current_dir(&sub_dir)
-        .args(["merge", &branch_b])
-        .output();
+    let (success, stdout, stderr) = run_git_status(&sub_dir, &["merge", &branch_b]);
+    assert!(
+        !success && !run_git(&sub_dir, &["ls-files", "-u", "--", "readme.txt"]).is_empty(),
+        "expected a merge conflict in readme.txt: {stdout} {stderr}"
+    );
 
     let handle = GixRepoHandle::discover(&parent).unwrap();
     let list_conf = list_submodules(&runner, &handle, &direct_parent(), &no_override)

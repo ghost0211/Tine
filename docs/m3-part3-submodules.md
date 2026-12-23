@@ -197,7 +197,9 @@ Rust 测试明细：`tine_lib` 29（新增 `submodule_write_lease` 1 项）、`t
 | 本地数据保护 | 修复前复现了 Deinit 删除忽略文件、无须更新时分支变为 detached HEAD。新增回归测试覆盖这两项、异常非空目录以及同一提交上切换分支后旧请求失效。 |
 | 嵌套 URL 同步 | 通过 Tauri IPC 对根仓库与嵌套仓库的同名子模块执行预览和同步。外部修改嵌套配置后旧预览被拒绝，刷新后仅嵌套配置改变。 |
 | 添加和更新到远端 | 在 Linux Xvfb 界面通过本地 HTTP 添加 `libs/验证 repo`，确认暂存区只有 `.gitmodules` 和 gitlink。提交后向临时远端推送新提交，点击 Update to Remote，子模块 HEAD 与远端一致，父仓库仅出现未暂存的指针变更。 |
+| 代理挂起与取消 | 通过本地代理接收克隆请求并暂停响应。在桌面点击 Cancel Operation 后，代理端确认连接关闭。界面列出保留的目录和 Git 元数据，父仓库没有新增暂存项。 |
+| CI 测试环境 | 只在 Unix 分支创建符号链接测试的临时目录。为两个需提交或合并的克隆单独配置测试身份，并用 `git ls-files -u` 验证冲突。禁用全局身份自动推断（`user.useConfigOnly=true`）后，原先失败的两项测试通过。 |
 | Linux 安装包 | `pnpm tauri build --bundles deb` 通过。解包并运行 8.70 MiB 的 deb 中的程序，在 960×640 窗口恢复 10 个仓库标签，侧栏列出 12 个子模块，打开详情核对三个提交指针。 |
 | 自动化检查 | Rust 默认配置与 `core.autocrlf=true` 各通过 252 项。隔离系统和全局 Git 配置并设置 `NO_PROXY=*`、`no_proxy=*` 后，代理及子模块相关的 20 项测试通过。前端 21 个测试文件共 137 项通过。格式、Clippy、类型检查、Rust 与前端构建均通过。 |
 
-仍需在 Windows 和 macOS 桌面、Git 2.30、真实 TFS 和企业 NTLM 代理环境中验证。代理挂起时的取消由集成测试覆盖，尚未在桌面手动操作。
+仍需在 Windows 和 macOS 桌面、Git 2.30、真实 TFS 和企业 NTLM 代理环境中验证。

@@ -62,11 +62,15 @@ pub fn init_bare_repo(root: &Path, name: &str) -> PathBuf {
     bare
 }
 
+pub fn configure_test_identity(path: &Path) {
+    run_git(path, &["config", "user.name", "Tine Submodule Test"]);
+    run_git(path, &["config", "user.email", "tine-sub@example.test"]);
+}
+
 pub fn init_work_repo(path: &Path, with_commit: bool) -> Option<String> {
     fs::create_dir_all(path).unwrap();
     run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.name", "Tine Submodule Test"]);
-    run_git(path, &["config", "user.email", "tine-sub@example.test"]);
+    configure_test_identity(path);
     if with_commit {
         fs::write(path.join("readme.txt"), "initial\n").unwrap();
         run_git(path, &["add", "readme.txt"]);
