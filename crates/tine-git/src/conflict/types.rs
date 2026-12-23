@@ -176,6 +176,8 @@ pub struct ConflictFile {
     pub marker_size: usize,
     pub worktree_eol: EolSummary,
     pub bom: bool,
+    #[serde(default)]
+    pub lfs_meta: Option<crate::lfs::types::LfsConflictMeta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -247,6 +247,23 @@ pub async fn apply_selection(
         ) => path,
         _ => return Err(invalid("This operation is not available for this diff.")),
     };
+    // Never apply line/hunk-level staging or discards to Git LFS filtered files.
+    if let Ok(attrs) = crate::lfs::attributes::check_attrs_batch(
+        runner,
+        wd,
+        std::slice::from_ref(path),
+        &["filter"],
+    )
+    .await
+        && attrs
+            .get(path)
+            .and_then(|m| m.get("filter"))
+            .is_some_and(|v| v == "lfs")
+    {
+        return Err(invalid(
+            "Line-level and hunk-level patch operations are disabled for Git LFS tracked files. Use whole-file Stage, Unstage, or Git LFS actions instead.",
+        ));
+    }
     let diff = get_file_diff(runner, wd, Some(wd), &request.target, true).await?;
     if diff.patch_id.as_deref() != Some(&request.patch_id) {
         return Err(invalid(

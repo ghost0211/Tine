@@ -960,6 +960,7 @@ mod tests {
             marker_size,
             worktree_eol: EolSummary::default(),
             bom: false,
+            lfs_meta: None,
         }
     }
 

@@ -112,6 +112,7 @@ pub async fn get_file_diff(
                             format!("diff --git a/{path} b/{path}"),
                             "new file mode 100644".to_string(),
                         ],
+                        lfs_diff: None,
                     });
                 }
 
@@ -146,6 +147,13 @@ pub async fn get_file_diff(
             let out = runner.run_read(wd, &args).await?;
             let raw = &out.stdout;
             let mut diff = parse_unified_diff(raw, path, FileChangeKind::Modified, force_large);
+            let media_dir = crate::worktree::canonical_common_dir(&wd.join(".git"))
+                .join("lfs")
+                .join("objects");
+            diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(
+                &diff,
+                media_dir.is_dir().then_some(media_dir.as_path()),
+            );
             if let Some(size) = untracked_size {
                 diff.total_bytes = size;
                 diff.status = FileChangeKind::Untracked;
@@ -254,12 +262,10 @@ pub async fn get_file_diff(
             args.push("--");
             args.extend(paths);
             let out = runner.run_read(repo_path, &args).await?;
-            Ok(parse_unified_diff(
-                &out.stdout,
-                path,
-                FileChangeKind::Modified,
-                force_large,
-            ))
+            let mut diff =
+                parse_unified_diff(&out.stdout, path, FileChangeKind::Modified, force_large);
+            diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(&diff, None);
+            Ok(diff)
         }
     }
 }

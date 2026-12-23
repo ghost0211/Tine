@@ -105,6 +105,14 @@ pub struct StatusEntry {
     pub head_oid: Option<String>,
     #[serde(default)]
     pub index_oid: Option<String>,
+    #[serde(default)]
+    pub is_lfs: bool,
+    #[serde(default)]
+    pub lfs_object_size: Option<u64>,
+    #[serde(default)]
+    pub lfs_worktree_size: Option<u64>,
+    #[serde(default)]
+    pub lfs_status: Option<crate::lfs::types::LfsFileStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +297,8 @@ pub struct FileDiff {
     pub deletions: u32,
     pub hunks: Vec<DiffHunk>,
     pub raw_headers: Vec<String>,
+    #[serde(default)]
+    pub lfs_diff: Option<crate::lfs::types::LfsDiffMetadata>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

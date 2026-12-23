@@ -230,19 +230,6 @@ impl SyncAction {
             ])
         }
     }
-
-    async fn resolve_is_http(&self, runner: &GitCommandRunner, repo: &Path) -> Result<bool> {
-        let remote = self.remote_name();
-        let urls = match self {
-            Self::Push { .. } => resolve_push_urls(runner, repo, remote).await?,
-            Self::Fetch { .. } | Self::Pull { .. } => {
-                vec![resolve_fetch_url(runner, repo, remote).await?]
-            }
-        };
-        Ok(urls
-            .iter()
-            .any(|url| classify_remote_transport(url).is_http()))
-    }
 }
 
 fn parse_progress(message: &str) -> Progress {
@@ -598,20 +585,72 @@ pub async fn sync_with_proxy(
     mut cancel: oneshot::Receiver<()>,
     report: impl FnMut(Progress),
 ) -> Result<()> {
-    let (args, is_http) = tokio::select! {
+    let (args, is_http, git_urls, lfs_endpoint) = tokio::select! {
         biased;
         _ = &mut cancel => return Err(GitError::Cancelled),
         prepared = async {
             let args = action.arguments(runner, repo).await?;
-            let is_http = action.resolve_is_http(runner, repo).await?;
-            Ok::<_, GitError>((args, is_http))
+            let remote = action.remote_name();
+            let git_urls = match action {
+                SyncAction::Push { .. } => resolve_push_urls(runner, repo, remote).await?,
+                SyncAction::Fetch { .. } | SyncAction::Pull { .. } => {
+                    vec![resolve_fetch_url(runner, repo, remote).await?]
+                }
+            };
+            let is_http = git_urls
+                .iter()
+                .any(|url| classify_remote_transport(url).is_http());
+            let (lfs_ep, lfs_transport, _) =
+                crate::lfs::network::resolve_lfs_endpoint(runner, repo, remote).await;
+            let lfs_http = lfs_transport.is_http();
+            Ok::<_, GitError>((args, is_http || lfs_http, git_urls, lfs_ep))
         } => prepared?,
     };
 
     let proxy_spec = if is_http {
         match proxy_resolution {
             ProxyConfigResolution::Valid(config) => {
-                build_proxy_command_spec(config, action.remote_name(), true)?
+                let mut spec = build_proxy_command_spec(config, action.remote_name(), true)?;
+                if config.mode != ProxyMode::FollowSystem {
+                    let proxy_val = spec
+                        .custom_proxy
+                        .as_ref()
+                        .map(|p| p.normalized.clone())
+                        .unwrap_or_default();
+                    let mut url_keys = std::collections::BTreeSet::new();
+                    for u in git_urls
+                        .iter()
+                        .map(String::as_str)
+                        .chain(lfs_endpoint.as_deref())
+                    {
+                        let base = u.split(['?', '#']).next().unwrap_or(u).trim();
+                        if !base.starts_with("http://") && !base.starts_with("https://") {
+                            continue;
+                        }
+                        if base.chars().any(char::is_control) || base.contains('=') {
+                            continue;
+                        }
+                        // Strip any embedded userinfo before constructing `-c http.<url>.proxy`.
+                        if let Some((scheme, rest)) = base.split_once("://") {
+                            let auth_end = rest.find('/').unwrap_or(rest.len());
+                            let auth = &rest[..auth_end];
+                            let tail = &rest[auth_end..];
+                            let clean_auth = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+                            let safe = format!("{scheme}://{clean_auth}{tail}");
+                            url_keys.insert(safe.trim_end_matches('/').to_string());
+                            url_keys.insert(safe);
+                            if let Some(origin) = crate::lfs::network::http_origin_of(base) {
+                                url_keys.insert(origin);
+                            }
+                        }
+                    }
+                    for key_url in url_keys {
+                        spec.config_args.push("-c".to_string());
+                        spec.config_args
+                            .push(format!("http.{key_url}.proxy={proxy_val}"));
+                    }
+                }
+                spec
             }
             ProxyConfigResolution::Invalid { reason } => {
                 return Err(GitError::InvalidInput {

@@ -259,6 +259,12 @@ pub struct HistoricalFileContent {
     pub mode: Option<u32>,
     pub object_oid: Option<String>,
     pub is_lfs_pointer: bool,
+    #[serde(default)]
+    pub lfs_pointer: Option<crate::lfs::types::LfsPointer>,
+    #[serde(default)]
+    pub lfs_object_cached: Option<bool>,
+    #[serde(default)]
+    pub lfs_pointer_error: Option<String>,
     pub bom: bool,
 }
 

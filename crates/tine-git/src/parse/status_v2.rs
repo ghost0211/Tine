@@ -96,6 +96,10 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
                 submodule_untracked: false,
                 head_oid: None,
                 index_oid: None,
+                is_lfs: false,
+                lfs_object_size: None,
+                lfs_worktree_size: None,
+                lfs_status: None,
             });
             continue;
         }
@@ -123,6 +127,10 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
                         submodule_untracked: is_submodule && sub.get(3) == Some(&b'U'),
                         head_oid: is_submodule.then(|| non_zero_oid(parts[6])).flatten(),
                         index_oid: is_submodule.then(|| non_zero_oid(parts[7])).flatten(),
+                        is_lfs: false,
+                        lfs_object_size: None,
+                        lfs_worktree_size: None,
+                        lfs_status: None,
                     };
                     push_staged_or_unstaged(&mut summary, entry);
                 }
@@ -152,6 +160,10 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
                         submodule_untracked: is_submodule && sub.get(3) == Some(&b'U'),
                         head_oid: is_submodule.then(|| non_zero_oid(parts[6])).flatten(),
                         index_oid: is_submodule.then(|| non_zero_oid(parts[7])).flatten(),
+                        is_lfs: false,
+                        lfs_object_size: None,
+                        lfs_worktree_size: None,
+                        lfs_status: None,
                     };
                     push_staged_or_unstaged(&mut summary, entry);
                 }

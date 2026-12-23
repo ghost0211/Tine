@@ -13,7 +13,6 @@ use crate::history::types::{
 use crate::read::GixRepoHandle;
 
 const BINARY_SNIFF_LEN: usize = 8192;
-const LFS_PREFIX: &str = "version https://git-lfs.github.com/spec/v1\n";
 
 pub(crate) fn validate_full_commit_oid(oid: &str) -> Result<ObjectId> {
     if (oid.len() != 40 && oid.len() != 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -107,10 +106,6 @@ pub(crate) fn count_lines_and_max_width(bytes: &[u8]) -> (u32, usize) {
 
 pub(crate) fn has_binary_sniff(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_SNIFF_LEN)].contains(&0)
-}
-
-pub(crate) fn is_lfs_pointer(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes).is_ok_and(|text| text.starts_with(LFS_PREFIX))
 }
 
 pub(crate) enum TreeEntry {
@@ -261,6 +256,9 @@ pub fn get_historical_file(
         mode: None,
         object_oid: None,
         is_lfs_pointer: false,
+        lfs_pointer: None,
+        lfs_object_cached: None,
+        lfs_pointer_error: None,
         bom: false,
     };
 
@@ -424,10 +422,38 @@ pub fn get_historical_file(
                 result.is_large = true;
             }
             result.bom = text.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF]);
-            result.is_lfs_pointer = is_lfs_pointer(text.as_bytes());
-            if result.is_lfs_pointer {
-                result.reason =
-                    Some("This is a Git LFS pointer file, not the stored object.".into());
+            let parsed_lfs = crate::lfs::pointer::parse_pointer_bytes(text.as_bytes());
+            match parsed_lfs.status {
+                crate::lfs::types::LfsPointerStatus::Valid => {
+                    result.is_lfs_pointer = true;
+                    if let Some(ptr) = parsed_lfs.pointer {
+                        let common = crate::worktree::canonical_common_dir(handle.git_dir());
+                        let media_dir = common.join("lfs").join("objects");
+                        result.lfs_object_cached = Some(
+                            crate::lfs::pointer::local_object_cache_size(
+                                &media_dir,
+                                &ptr.oid_type,
+                                &ptr.oid,
+                            )
+                            .is_some(),
+                        );
+                        result.lfs_pointer = Some(ptr);
+                    }
+                    result.reason =
+                        Some("This is a Git LFS pointer file, not the stored object.".into());
+                }
+                crate::lfs::types::LfsPointerStatus::CorruptOrNonStandard
+                | crate::lfs::types::LfsPointerStatus::TooLargeToConfirm => {
+                    result.is_lfs_pointer = true;
+                    result.lfs_pointer_error = parsed_lfs.reason.clone();
+                    result.reason = parsed_lfs.reason.or_else(|| {
+                        Some(
+                            "This file resembles a Git LFS pointer but is invalid or non-standard."
+                                .into(),
+                        )
+                    });
+                }
+                crate::lfs::types::LfsPointerStatus::NotAPointer => {}
             }
             result.content = Some(text);
             Ok(result)

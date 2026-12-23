@@ -4,6 +4,7 @@ pub mod conflict;
 pub mod error;
 pub mod graph;
 pub mod history;
+pub mod lfs;
 pub mod parse;
 pub mod patch;
 pub mod read;

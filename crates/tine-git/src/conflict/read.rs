@@ -1316,6 +1316,14 @@ pub async fn load_conflict(
         _ => false,
     };
 
+    let lfs_meta = if attrs.filter.as_deref() == Some("lfs") {
+        let common = crate::worktree::canonical_common_dir(git_dir);
+        let media = common.join("lfs").join("objects");
+        crate::lfs::discover::inspect_conflict_lfs_meta(handle, &entry, Some(&media))
+    } else {
+        None
+    };
+
     let file = ConflictFile {
         path: path.to_string(),
         conflict_kind: entry.kind,
@@ -1336,6 +1344,7 @@ pub async fn load_conflict(
         marker_size,
         worktree_eol,
         bom: worktree_bom,
+        lfs_meta,
     };
 
     Ok(LoadedConflict {

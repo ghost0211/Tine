@@ -125,6 +125,7 @@ pub async fn get_historical_file_diff(
                     "Diff output exceeded the {} MiB safety limit.",
                     MAX_HISTORY_DIFF_OUTPUT_BYTES / (1024 * 1024)
                 )],
+                lfs_diff: None,
             };
             return Ok(HistoricalFileDiffResult {
                 oid: metadata.oid.clone(),

@@ -87,6 +87,7 @@ pub fn parse_unified_diff(
             deletions: 0,
             hunks: Vec::new(),
             raw_headers: Vec::new(),
+            lfs_diff: None,
         };
     }
 
@@ -285,6 +286,7 @@ pub fn parse_unified_diff(
         deletions,
         hunks,
         raw_headers,
+        lfs_diff: None,
     }
 }
 
@@ -311,6 +313,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
                 "new file mode 100644".to_string(),
                 "Binary file".to_string(),
             ],
+            lfs_diff: None,
         };
     }
 
@@ -330,6 +333,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
                 format!("diff --git a/{path} b/{path}"),
                 "new file mode 100644".to_string(),
             ],
+            lfs_diff: None,
         };
     }
 
@@ -396,6 +400,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
             "--- /dev/null".to_string(),
             format!("+++ b/{path}"),
         ],
+        lfs_diff: None,
     }
 }
 
