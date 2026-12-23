@@ -20,7 +20,7 @@
 
 - [x] **M0 原型与性能验证**：Workspace 与 Tauri 2 脚手架、`tine-git` 核心能力（Git 检测 / `open_repo` / `status v2` / `gix` 分页图遍历与增量 Lane 布局）、虚拟滚动提交图与状态界面、100k 提交仓库基准压测
 - [x] **M1 日常可用**：暂存/提交、分支/远程/标签/Stash、Fetch/Pull/Push（含进度与取消）、Diff、文件监听、Command Log
-- [ ] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame 与 File History（File History / Blame 已完成，阶段整体待验收）
+- [x] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame 与 File History（[综合验收记录](docs/m2-acceptance.md)）
 - [ ] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、自动更新与多平台安装包
 
 ### M1 当前进度
@@ -39,7 +39,7 @@
 
 活动仓库自动监听文件和 Git 引用变化。文件监听受限时可按 F5 刷新。底部 **Command Log** 保留最近 500 条命令，可搜索命令、路径和错误摘要，或筛选失败项并复制命令和诊断信息。网络进度以流式方式显示，超长网络诊断只保留末尾部分。
 
-### M2 当前进度
+### M2 已完成功能
 
 - [x] 在统一和并排 Diff 中按行或按块暂存、取消暂存和丢弃改动
 - [x] 交互式 Rebase：拖拽/键盘编排、六种操作、内置提交信息编辑、冲突与 Edit 暂停恢复

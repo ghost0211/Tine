@@ -264,6 +264,8 @@ sequenceDiagram
 - **同样机制复用**：将 `GIT_EDITOR` 也指向同一 helper，在 `reword` 或 `squash` 合并提交信息时平滑弹出内置提交信息编辑框，而非卡死或拉起系统 Vim/Notepad。
 - **仓库进行中状态检测**：检测到 `.git/rebase-merge`、`.git/rebase-apply`、`.git/MERGE_HEAD`、`.git/CHERRY_PICK_HEAD`、`.git/REVERT_HEAD` 时，界面顶部固定显示状态横幅，提供 **Continue / Skip / Abort** 及进度提示（如 `Rebasing 2/5`）。
 
+- **过期操作保护**。Rebase 的 Continue、Skip 和 Abort 随请求传入横幅快照。Tauri 获取仓库写锁后重新读取 Git 元数据，核对操作类型、分支、暂停提交、交互模式和步骤进度。Skip 和 Abort 还要核对暂停原因及冲突数量。外部暂存解决结果后可以继续同一步骤，跳过或中止需要重新确认。应用重启后恢复的操作也执行相同校验。
+
 ### 4.3.1 Cherry-pick 与 Revert（M2 Part 4）
 
 1. **后端模块**：`tine-git::commit_operation` 独立承载 `types / preview / execute`，复用既有 `RepoOperationKind / RepoOperationState`、结构化 `GitError` 与 `GixRepoHandle` 提交元数据读取；Tauri 命令层仅做仓库上下文解析、每仓库写锁与序列化，不在命令或前端堆积 Git 逻辑。
@@ -481,6 +483,8 @@ Tine/
 ---
 
 ## 9. 里程碑与验收标准（DoD）
+
+[M2 综合验收记录与复现步骤](m2-acceptance.md)
 
 | 阶段 | 周期估算 | 核心范围 | 验收标准（Definition of Done） |
 |---|---|---|---|
