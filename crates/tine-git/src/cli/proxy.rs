@@ -515,7 +515,13 @@ pub fn build_proxy_command_spec(
             custom_proxy: None,
         }),
         ProxyMode::Custom => {
-            let parts = parse_proxy_url(config.url.as_deref().unwrap_or(""))?;
+            let mut parts = parse_proxy_url(config.url.as_deref().unwrap_or(""))?;
+            // Git/libcurl can default to port 1080 even for an http:// proxy.
+            if parts.port.is_none() {
+                let port = parts.effective_port();
+                parts.normalized.push_str(&format!(":{port}"));
+                parts.port = Some(port);
+            }
             Ok(ProxyCommandSpec {
                 config_args: vec![
                     "-c".to_string(),
@@ -547,120 +553,91 @@ pub fn redact_text(text: &str) -> String {
 
 fn redact_line(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
-    for header in ["proxy-authorization:", "authorization:"] {
-        if let Some(pos) = lower.find(header) {
-            let prefix_end = pos + header.len();
-            let tail = line[prefix_end..].trim_end_matches('\r');
-            let cr = if line.ends_with('\r') { "\r" } else { "" };
-            let head = &line[..prefix_end];
-            return if tail.trim().is_empty() {
-                format!("{}{cr}", line.trim_end_matches('\r'))
-            } else {
-                format!("{head} ***{cr}")
-            };
-        }
-    }
-
+    // A single diagnostic may include a URL before an Authorization header.
+    let header_end = lower
+        .match_indices("authorization")
+        .find_map(|(pos, name)| {
+            let tail = lower[pos + name.len()..].trim_start();
+            tail.starts_with(':').then_some(line.len() - tail.len() + 1)
+        });
     let mut out = String::with_capacity(line.len());
-    for part in line.split_inclusive(|ch: char| ch.is_whitespace()) {
-        let token_len = part.trim_end_matches(char::is_whitespace).len();
-        let (token, ws) = part.split_at(token_len);
+    let prefix = &line[..header_end.unwrap_or(line.len())];
+    for part in prefix.split_inclusive(char::is_whitespace) {
+        let (token, ws) = part.split_at(part.trim_end().len());
         out.push_str(&redact_token(token));
         out.push_str(ws);
+    }
+    if let Some(end) = header_end {
+        if !line[end..].trim().is_empty() {
+            out.push_str(" ***");
+        }
+        if line.ends_with('\r') {
+            out.push('\r');
+        }
     }
     redact_auth_schemes(&out)
 }
 
 fn redact_token(token: &str) -> String {
     if !token.contains("://") {
+        // libcurl diagnostics may report a proxy as user:password@host:port.
+        if let Some((userinfo, host)) = token.rsplit_once('@')
+            && userinfo.contains(':')
+            && !userinfo.contains(['/', '\\'])
+        {
+            return format!("***@{host}");
+        }
         return token.to_string();
     }
-    let mut cursor = 0;
     let mut result = String::with_capacity(token.len());
-    while let Some(rel_scheme) = token[cursor..].find("://") {
-        let scheme_end = cursor + rel_scheme;
-        let url_start_end = scheme_end + 3;
-        result.push_str(&token[cursor..url_start_end]);
-
-        // Determine the end of this URL within the token (stop at common wrapping delimiters).
-        let after_scheme = &token[url_start_end..];
-        let url_rel_end = after_scheme
-            .find(['\'', '"', ')', '>', ',', ';'])
-            .unwrap_or(after_scheme.len());
-        let url_rest = &after_scheme[..url_rel_end];
-
-        let (before_query, has_query) = match url_rest.find(['?', '#']) {
-            Some(qpos) => (&url_rest[..qpos], true),
-            None => (url_rest, false),
-        };
-        let authority_end = before_query.find('/').unwrap_or(before_query.len());
-        let authority = &before_query[..authority_end];
-        if let Some(at_pos) = authority.rfind('@') {
+    let mut pieces = token.split("://");
+    result.push_str(pieces.next().unwrap_or_default());
+    for piece in pieces {
+        result.push_str("://");
+        // Commas, semicolons, quotes and parentheses can be part of userinfo.
+        let path = piece.split(['?', '#']).next().unwrap_or_default();
+        let authority = path.split('/').next().unwrap_or_default();
+        if let Some((_, host)) = authority.rsplit_once('@') {
             result.push_str("***@");
-            result.push_str(&before_query[at_pos + 1..]);
+            result.push_str(host);
+            result.push_str(&path[authority.len()..]);
         } else {
-            result.push_str(before_query);
+            result.push_str(path);
         }
-        if has_query {
+        if path.len() < piece.len() {
             result.push_str("?…");
+            break;
         }
-        cursor = url_start_end + url_rel_end;
     }
-    result.push_str(&token[cursor..]);
     result
 }
 
 fn redact_auth_schemes(text: &str) -> String {
-    let mut current = text.to_string();
-    for scheme in ["Bearer ", "Basic "] {
-        let lower_scheme = scheme.to_ascii_lowercase();
-        let mut next = String::with_capacity(current.len());
-        let mut idx = 0;
-        while idx < current.len() {
-            let lower_tail = current[idx..].to_ascii_lowercase();
-            let Some(pos) = lower_tail.find(&lower_scheme) else {
-                next.push_str(&current[idx..]);
-                break;
-            };
-            let match_start = idx + pos;
-            let val_start = match_start + scheme.len();
-            // Only treat as an auth scheme token when preceded by start or non-alphanumeric.
-            let boundary_ok = match_start == 0
-                || !current[..match_start]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_ascii_alphanumeric());
-            if !boundary_ok {
-                next.push_str(&current[idx..val_start]);
-                idx = val_start;
-                continue;
-            }
-            next.push_str(&current[idx..val_start]);
-            let rest = &current[val_start..];
-            let val_end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | ')'))
-                .unwrap_or(rest.len());
-            if val_end > 0 {
-                // Keep natural prose like "Basic authentication" untouched; redact token-like payloads.
-                let token = &rest[..val_end];
-                let looks_like_secret = if lower_scheme == "bearer " {
-                    token != "***"
+    let mut result = String::with_capacity(text.len());
+    let mut pending = None;
+    for part in text.split_inclusive(char::is_whitespace) {
+        let (token, ws) = part.split_at(part.trim_end().len());
+        if !token.is_empty() {
+            if let Some(basic) = pending.take() {
+                if basic && token.eq_ignore_ascii_case("authentication") {
+                    result.push_str(token);
                 } else {
-                    token.contains(['=', '.', '_', '/', '+'])
-                        || token.bytes().any(|b| b.is_ascii_digit())
-                        || (token.len() >= 12 && !token.bytes().all(|b| b.is_ascii_lowercase()))
-                };
-                if looks_like_secret {
-                    next.push_str("***");
-                } else {
-                    next.push_str(token);
+                    result.push_str("***");
                 }
+            } else {
+                let name = token
+                    .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                    .next()
+                    .unwrap_or("");
+                if name.eq_ignore_ascii_case("bearer") || name.eq_ignore_ascii_case("basic") {
+                    pending = Some(name.eq_ignore_ascii_case("basic"));
+                }
+                result.push_str(token);
             }
-            idx = val_start + val_end;
         }
-        current = next;
+        result.push_str(ws);
     }
-    current
+    result
 }
 
 /// Redacts embedded credentials (`user:pass@`) and query/fragment values in a single URL or arg.
@@ -891,6 +868,36 @@ mod tests {
             }))),
             ProxyConfigResolution::Invalid { .. }
         ));
+    }
+
+    #[test]
+    fn proxy_command_pins_scheme_defaults_even_when_git_defaults_to_1080() {
+        for (scheme, port) in [("http", 80), ("https", 443)] {
+            let config = ProxyConfig::custom(format!("{scheme}://proxy.test"));
+            let spec = build_proxy_command_spec(&config, "origin", true).unwrap();
+            assert_eq!(
+                spec.config_args[3],
+                format!("remote.origin.proxy={scheme}://proxy.test:{port}")
+            );
+        }
+    }
+
+    #[test]
+    fn masks_mixed_headers_and_url_punctuation() {
+        for diagnostic in [
+            "https://user:TOPSECRET@host/repo Authorization: Bearer more",
+            "fatal: unable to access 'https://a:TOPSECRET;other@host/repo'",
+            "http://a:TOPSECRET,foo@proxy:8080",
+            "http://a:TOPSECRET)pass@proxy:8080",
+            "https://example/repo?token=one;TOPSECRET",
+            "proxy-authorization : NTLM TOPSECRET",
+            "Bearer  TOPSECRET",
+            "Bad proxy 'u:TOPSECRET@proxy:8080'",
+            "https://a:x@host,https://b:TOPSECRET@host/b.git",
+            "https://a:x@host/a.git,https://b:TOPSECRET@host/b.git",
+        ] {
+            assert!(!redact_text(diagnostic).contains("TOPSECRET"));
+        }
     }
 
     #[test]

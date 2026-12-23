@@ -27,7 +27,6 @@ import type { OpenedRepo, ProxyMode } from "@/lib/types";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
-  buildDraftProxy,
   canSaveNetworkDraft,
   canTestNetworkDraft,
   createInitialNetworkState,
@@ -35,6 +34,8 @@ import {
   repoNetworkReducer,
   validateNetworkDraft,
 } from "./repoNetworkState";
+
+const EMPTY_REMOTES: never[] = [];
 
 const MODE_OPTIONS: Array<{
   mode: ProxyMode;
@@ -87,7 +88,7 @@ export function RepoNetworkDialog({
   const urlErrorId = useId();
   const urlHintId = useId();
 
-  const { data: remotes = [], isLoading: remotesLoading } = useQuery({
+  const { data: remotes = EMPTY_REMOTES, isLoading: remotesLoading, isError: remotesFailed } = useQuery({
     queryKey: ["repo", repo.repoId, "remotes"],
     queryFn: () => ipc.listRemotes(repo.repoId),
     enabled: isDesktop,
@@ -105,7 +106,7 @@ export function RepoNetworkDialog({
   const validation = validateNetworkDraft(state);
   const isDirty = isNetworkDraftDirty(state);
   const canSave = canSaveNetworkDraft(state);
-  const canTest = canTestNetworkDraft(state, remotes);
+  const canTest = !remotesFailed && canTestNetworkDraft(state, remotes);
   const selectedRemoteObj =
     remotes.find((remote) => remote.name === state.selectedRemote) ?? null;
   const selectedTransport = selectedRemoteObj
@@ -191,8 +192,11 @@ export function RepoNetworkDialog({
   }, [repo.repoId]);
 
   useEffect(() => {
+    if (state.testing && selectedRemoteObj?.fetchUrl !== state.selectedFetchUrl) {
+      testAbortRef.current?.abort();
+    }
     dispatch({ type: "syncRemotes", remotes });
-  }, [remotes]);
+  }, [remotes, state.testing, selectedRemoteObj, state.selectedFetchUrl]);
 
   const cancelActiveTest = () => {
     testAbortRef.current?.abort();
@@ -251,13 +255,15 @@ export function RepoNetworkDialog({
     const seq = ++testSeqRef.current;
     setDetailsOpen(false);
     dispatch({ type: "testStarted", repoId: repo.repoId, seq });
-    const draft = buildDraftProxy(state);
+    // Git may have switched the remote from SSH to HTTP since the list loaded.
+    // Send the draft policy and let the backend decide whether it applies.
+    const draft = validation.normalized ?? { mode: state.draftMode };
     try {
       const result = await ipc.testRepoProxy(
         repo.repoId,
         {
           remote: selectedRemoteObj.name,
-          proxy: selectedIsNonHttp ? { mode: "followSystem" } : draft,
+          proxy: draft,
         },
         controller.signal,
       );
@@ -326,6 +332,7 @@ export function RepoNetworkDialog({
   const canReset =
     !state.loading &&
     !state.saving &&
+    !state.testing &&
     (state.draftMode !== "followSystem" ||
       state.draftUrl.length > 0 ||
       Boolean(state.invalidSavedMessage));
@@ -459,7 +466,7 @@ export function RepoNetworkDialog({
 
           {/* Proxy mode selector */}
           <fieldset
-            disabled={state.loading || state.saving || state.loadError !== null}
+            disabled={state.loading || state.saving || state.testing || state.loadError !== null}
             className="space-y-1.5"
           >
             <legend className="mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
@@ -520,7 +527,7 @@ export function RepoNetworkDialog({
                 spellCheck={false}
                 autoComplete="off"
                 placeholder="http://127.0.0.1:7890"
-                disabled={state.loading || state.saving || state.loadError !== null}
+                disabled={state.loading || state.saving || state.testing || state.loadError !== null}
                 value={state.draftUrl}
                 aria-invalid={state.draftUrl.length > 0 && !validation.valid}
                 aria-describedby={
@@ -589,6 +596,10 @@ export function RepoNetworkDialog({
                 <Loader2 className="h-3 w-3 animate-spin" />
                 Loading remotes…
               </div>
+            ) : remotesFailed ? (
+              <p role="alert" className="text-[11px] text-rose-300">
+                Unable to load remotes. Refresh the repository and try again.
+              </p>
             ) : remotes.length === 0 ? (
               <p className="rounded border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-[11px] text-slate-400 italic">
                 No remotes are configured for this repository. You can still save

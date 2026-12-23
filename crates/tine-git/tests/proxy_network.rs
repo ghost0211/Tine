@@ -15,7 +15,7 @@ use tine_git::cli::network::{
     test_proxy_connection_with_timeout,
 };
 use tine_git::cli::proxy::{
-    ProxyConfig, ProxyConfigResolution, RemoteTransport, build_proxy_command_spec,
+    PROXY_ENV_VARS, ProxyConfig, ProxyConfigResolution, RemoteTransport, build_proxy_command_spec,
 };
 use tine_git::cli::{CommandLogStore, GitCommandRunner};
 use tine_git::error::{ErrorCode, GitError};
@@ -43,22 +43,6 @@ fn make_runner() -> (GitCommandRunner, Arc<CommandLogStore>) {
     let store = Arc::new(CommandLogStore::new());
     let runner = GitCommandRunner::new(PathBuf::from("git"), Arc::clone(&store));
     (runner, store)
-}
-
-fn find_http_backend() -> PathBuf {
-    let output = Command::new("git")
-        .arg("--exec-path")
-        .output()
-        .expect("git --exec-path");
-    assert!(output.status.success(), "git --exec-path failed");
-    let exec_path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    for name in ["git-http-backend", "git-http-backend.exe"] {
-        let candidate = exec_path.join(name);
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-    panic!("git-http-backend not found under {}", exec_path.display());
 }
 
 fn init_bare_repo(root: &Path, name: &str) -> PathBuf {
@@ -192,7 +176,6 @@ impl MockGitHttpServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
-        let backend = find_http_backend();
         let hits = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let hits_task = Arc::clone(&hits);
@@ -203,7 +186,6 @@ impl MockGitHttpServer {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
                         let root = project_root.clone();
-                        let backend = backend.clone();
                         let hits = Arc::clone(&hits_task);
                         thread::spawn(move || {
                             let Some(req) = read_http_request(&mut stream) else {
@@ -217,7 +199,8 @@ impl MockGitHttpServer {
                                 .unwrap_or_else(|| (req.target.clone(), String::new()));
                             let content_type =
                                 req.headers.get("content-type").cloned().unwrap_or_default();
-                            let mut cmd = Command::new(backend);
+                            let mut cmd = Command::new("git");
+                            cmd.arg("http-backend");
                             cmd.env("GIT_PROJECT_ROOT", &root)
                                 .env("GIT_HTTP_EXPORT_ALL", "1")
                                 .env("REQUEST_METHOD", &req.method)
@@ -404,6 +387,9 @@ fn snapshot_repo_state(repo: &Path) -> Vec<String> {
 
 #[tokio::test]
 async fn proxy_modes_override_git_configs_and_never_mutate_config_files() {
+    if run_in_clean_env("proxy_modes_override_git_configs_and_never_mutate_config_files") {
+        return;
+    }
     let tmp = TempDir::new().unwrap();
     let remote_root = tmp.path().join("remotes");
     let bare = init_bare_repo(&remote_root, "app.git");
@@ -637,6 +623,21 @@ async fn fetch_pull_push_work_through_custom_proxy_and_empty_repo_succeeds() {
     assert!(empty_test.empty_repository);
     assert!(proxy.hit_count() > 0);
 
+    // Upload uses a different protocol from the fetch URL. Resolve pushurl
+    // and its URL-specific proxy independently for both pushes.
+    run_git(
+        &repo_writer,
+        &["remote", "set-url", "--push", "origin", &url],
+    );
+    run_git(
+        &repo_writer,
+        &["remote", "set-url", "origin", "git@127.0.0.1:unused.git"],
+    );
+    run_git(
+        &repo_writer,
+        &["config", &format!("http.{url}.proxy"), "http://127.0.0.1:1"],
+    );
+
     // Push through custom proxy.
     proxy.reset_hits();
     let (_tx, rx) = oneshot::channel();
@@ -779,6 +780,31 @@ async fn classifies_proxy_failure_407_timeout_cancel_and_invalid_saved_config() 
     assert_eq!(auth_407.error_kind, Some(NetworkErrorKind::ProxyAuthFailed));
     assert!(proxy_407.hit_count() > 0);
 
+    // A real HTTPS target produces CONNECT, not a plain HTTP GET. The
+    // loopback proxy rejects it before a TLS handshake can take place.
+    proxy_407.reset_hits();
+    run_git(
+        &repo,
+        &["remote", "add", "secure", "https://127.0.0.1:1/private.git"],
+    );
+    let tunnel = test_proxy_connection(
+        &runner,
+        &repo,
+        &ProxyTestRequest {
+            remote: "secure".into(),
+            proxy: ProxyConfig::custom(proxy_407.url()),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        tunnel.error_kind,
+        Some(NetworkErrorKind::ProxyAuthFailed),
+        "{tunnel:?}"
+    );
+    assert!(proxy_407.hit_count() > 0);
+
     // Timeout on hanging proxy.
     let timed_out = test_proxy_connection_with_timeout(
         &runner,
@@ -787,13 +813,16 @@ async fn classifies_proxy_failure_407_timeout_cancel_and_invalid_saved_config() 
             remote: "origin".into(),
             proxy: ProxyConfig::custom(proxy_stall.url()),
         },
-        Duration::from_millis(300),
+        Duration::from_secs(2),
         None,
     )
     .await
     .unwrap();
     assert!(!timed_out.ok);
     assert_eq!(timed_out.error_kind, Some(NetworkErrorKind::Timeout));
+
+    assert!(proxy_stall.hit_count() > 0);
+    proxy_stall.reset_hits();
 
     // Active cancellation on hanging proxy.
     let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -813,7 +842,13 @@ async fn classifies_proxy_failure_407_timeout_cancel_and_invalid_saved_config() 
         )
         .await
     });
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while proxy_stall.hit_count() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("git did not reach the hanging proxy");
     let _ = cancel_tx.send(true);
     let cancelled = task.await.unwrap().unwrap();
     assert!(!cancelled.ok);
@@ -917,17 +952,12 @@ async fn local_and_file_remotes_are_untouched_by_custom_proxy() {
     }
 }
 
-#[test]
-fn env_vars_and_isolated_global_config_are_respected_bypassed_and_unchanged() {
-    if std::env::var_os("TINE_PROXY_ENV_CHILD").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(run_env_override_scenario());
-        return;
+// Only the child changes its environment. FollowSystem intentionally inherits
+// NO_PROXY, so a developer's bypass list must not decide these fixtures' routes.
+fn run_in_clean_env(test_name: &str) -> bool {
+    if std::env::var("TINE_PROXY_ENV_CHILD").as_deref() == Ok(test_name) {
+        return false;
     }
-
     let tmp = TempDir::new().unwrap();
     let global_cfg = tmp.path().join("global.gitconfig");
     fs::write(
@@ -937,27 +967,39 @@ fn env_vars_and_isolated_global_config_are_respected_bypassed_and_unchanged() {
     .unwrap();
     let global_before = fs::read_to_string(&global_cfg).unwrap();
 
-    let exe = std::env::current_exe().unwrap();
-    let status = Command::new(exe)
-        .arg("--exact")
-        .arg("env_vars_and_isolated_global_config_are_respected_bypassed_and_unchanged")
-        .arg("--nocapture")
-        .env("TINE_PROXY_ENV_CHILD", "1")
-        .env("TINE_PROXY_GLOBAL_CFG", &global_cfg)
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", test_name, "--nocapture"])
+        .env("TINE_PROXY_ENV_CHILD", test_name)
         .env("GIT_CONFIG_GLOBAL", &global_cfg)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", tmp.path())
-        .status()
-        .expect("spawn child test");
-    assert!(status.success(), "child env proxy test failed: {status}");
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env("HOME", tmp.path());
+    for name in PROXY_ENV_VARS {
+        child.env_remove(name);
+    }
+    let output = child.output().expect("spawn isolated proxy test");
+    assert!(
+        output.status.success(),
+        "isolated proxy test failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(
         fs::read_to_string(&global_cfg).unwrap(),
         global_before,
         "global git config must remain byte-for-byte unchanged"
     );
+    true
 }
 
-async fn run_env_override_scenario() {
+#[tokio::test]
+async fn env_vars_and_isolated_global_config_are_respected_bypassed_and_unchanged() {
+    if run_in_clean_env("env_vars_and_isolated_global_config_are_respected_bypassed_and_unchanged")
+    {
+        return;
+    }
     let tmp = TempDir::new().unwrap();
     let remote_root = tmp.path().join("remotes");
     let bare = init_bare_repo(&remote_root, "env.git");
@@ -969,7 +1011,7 @@ async fn run_env_override_scenario() {
     let proxy_env = MockProxyServer::start(MockProxyBehavior::Forward);
     let proxy_custom = MockProxyServer::start(MockProxyBehavior::Forward);
 
-    let global_cfg = PathBuf::from(std::env::var_os("TINE_PROXY_GLOBAL_CFG").unwrap());
+    let global_cfg = PathBuf::from(std::env::var_os("GIT_CONFIG_GLOBAL").unwrap());
     let repo = tmp.path().join("work");
     init_work_repo(&repo, true);
     let url = origin.url_for("env.git");
@@ -1034,6 +1076,18 @@ async fn run_env_override_scenario() {
     assert_eq!(proxy_env.hit_count(), 0);
     assert!(proxy_custom.hit_count() > 0);
 
+    // A bypass list is honored in follow mode but ignored by explicit modes.
+    proxy_env.reset_hits();
+    let direct = Command::new("git")
+        .current_dir(&repo)
+        .args(["ls-remote", "--", "origin"])
+        .env("no_proxy", "*")
+        .env("NO_PROXY", "*")
+        .output()
+        .unwrap();
+    assert!(direct.status.success());
+    assert_eq!(proxy_env.hit_count(), 0);
+
     // Verify NO_PROXY + HTTP_PROXY + HTTPS_PROXY + ALL_PROXY env override behavior directly.
     let spec_custom =
         build_proxy_command_spec(&ProxyConfig::custom(proxy_custom.url()), "origin", true).unwrap();
@@ -1059,6 +1113,9 @@ async fn run_env_override_scenario() {
             .env("all_proxy", proxy_env.url())
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1");
+        cmd.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "remote.origin.proxy")
+            .env("GIT_CONFIG_VALUE_0", proxy_env.url());
         for var in &spec.env_remove {
             cmd.env_remove(var);
         }

@@ -863,12 +863,23 @@ impl ConfigStore {
     /// Reads the effective proxy configuration resolution for a repository path.
     pub fn repo_proxy_resolution(&self, repo_path: &str) -> ProxyConfigResolution {
         let key = normalize_path_string(repo_path);
-        let raw = self
-            .state
-            .lock()
-            .ok()
-            .and_then(|state| state.config.repo_settings.get(&key)?.proxy.clone());
-        parse_proxy_config_value(raw.as_ref())
+        let Ok(state) = self.state.lock() else {
+            return ProxyConfigResolution::Invalid {
+                reason: "Cannot access the repository network settings.".into(),
+            };
+        };
+        if !state.loaded {
+            return ProxyConfigResolution::Invalid {
+                reason: "Repository network settings could not be loaded.".into(),
+            };
+        }
+        parse_proxy_config_value(
+            state
+                .config
+                .repo_settings
+                .get(&key)
+                .and_then(|s| s.proxy.as_ref()),
+        )
     }
 
     /// Returns the repository's proxy configuration view for the network settings dialog.
@@ -1421,6 +1432,22 @@ mod tests {
         let raw_final: Value =
             serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
         assert!(raw_final["repoSettings"].get("/tmp/repo-b").is_none());
+    }
+
+    #[test]
+    fn unavailable_configuration_never_falls_back_to_system_proxy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        fs::write(store.path(), r#"{"version": 99}"#).unwrap();
+        assert!(matches!(
+            store.repo_proxy_resolution("/repo"),
+            ProxyConfigResolution::Invalid { .. }
+        ));
+        assert!(store.load(&[], 1).is_err());
+        assert!(matches!(
+            store.repo_proxy_resolution("/repo"),
+            ProxyConfigResolution::Invalid { .. }
+        ));
     }
 
     #[test]

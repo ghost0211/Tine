@@ -26,6 +26,7 @@ export interface RepoNetworkDraftState {
   saving: boolean;
   saveError: string | null;
   selectedRemote: string;
+  selectedFetchUrl: string;
   testing: boolean;
   testResult: ProxyTestResult | null;
   testError: string | null;
@@ -56,6 +57,7 @@ export function createInitialNetworkState(
     saving: false,
     saveError: null,
     selectedRemote: defaultRemote,
+    selectedFetchUrl: remotes.find((r) => r.name === defaultRemote)?.fetchUrl ?? "",
     testing: false,
     testResult: null,
     testError: null,
@@ -104,7 +106,7 @@ export function validateNetworkDraft(state: RepoNetworkDraftState): {
 }
 
 export function canSaveNetworkDraft(state: RepoNetworkDraftState): boolean {
-  if (state.loading || state.loadError !== null || state.saving || !state.canSave) {
+  if (state.loading || state.loadError !== null || state.saving || state.testing || !state.canSave) {
     return false;
   }
   const validation = validateNetworkDraft(state);
@@ -117,9 +119,9 @@ export function canTestNetworkDraft(
   state: RepoNetworkDraftState,
   remotes: readonly RemoteInfo[],
 ): boolean {
-  if (state.loading || state.testing) return false;
+  if (state.loading || state.testing || state.saving || state.loadError || !state.canSave) return false;
   const selected = remotes.find((remote) => remote.name === state.selectedRemote);
-  if (!selected) return false;
+  if (!selected || selected.fetchUrl !== state.selectedFetchUrl) return false;
   if (!isHttpRemote(selected.fetchUrl)) {
     // Non-HTTP remotes run without proxy injection, so draft validation doesn't block testing.
     return true;
@@ -149,6 +151,9 @@ export function repoNetworkReducer(
   state: RepoNetworkDraftState,
   action: RepoNetworkAction,
 ): RepoNetworkDraftState {
+  if (state.testing && ["setMode", "setUrl", "resetDraft", "setRemote"].includes(action.type)) {
+    return state;
+  }
   switch (action.type) {
     case "loadStarted":
       if (action.repoId !== state.repoId) return state;
@@ -215,27 +220,22 @@ export function repoNetworkReducer(
         testResult: null,
         testError: null,
       };
-    case "setRemote": {
-      const exists = action.remotes.some((remote) => remote.name === action.remote);
-      if (!exists) return state;
-      return {
-        ...state,
-        selectedRemote: action.remote,
-        testResult: null,
-        testError: null,
-      };
-    }
+    case "setRemote":
     case "syncRemotes": {
-      if (action.remotes.some((remote) => remote.name === state.selectedRemote)) {
+      const name = action.type === "setRemote" ? action.remote : state.selectedRemote;
+      const selected = action.remotes.find((r) => r.name === name);
+      if (!selected && action.type === "setRemote") return state;
+      const next = selected ?? action.remotes.find((r) => r.name === "origin") ?? action.remotes[0];
+      const selectedRemote = next?.name ?? "";
+      const selectedFetchUrl = next?.fetchUrl ?? "";
+      if (selectedRemote === state.selectedRemote && selectedFetchUrl === state.selectedFetchUrl) {
         return state;
       }
-      const next =
-        action.remotes.find((remote) => remote.name === "origin")?.name ??
-        action.remotes[0]?.name ??
-        "";
       return {
         ...state,
-        selectedRemote: next,
+        selectedRemote,
+        selectedFetchUrl,
+        testing: false,
         testResult: null,
         testError: null,
       };
@@ -285,7 +285,7 @@ export function repoNetworkReducer(
         testSeq: action.seq,
       };
     case "testSucceeded":
-      if (action.repoId !== state.repoId || action.seq !== state.testSeq) {
+      if (!state.testing || action.repoId !== state.repoId || action.seq !== state.testSeq) {
         return state;
       }
       return {
@@ -295,7 +295,7 @@ export function repoNetworkReducer(
         testResult: action.result,
       };
     case "testFailed":
-      if (action.repoId !== state.repoId || action.seq !== state.testSeq) {
+      if (!state.testing || action.repoId !== state.repoId || action.seq !== state.testSeq) {
         return state;
       }
       return {
@@ -304,7 +304,7 @@ export function repoNetworkReducer(
         testError: redactSensitiveText(action.error),
       };
     case "testCancelled":
-      if (action.repoId !== state.repoId || action.seq !== state.testSeq) {
+      if (!state.testing || action.repoId !== state.repoId || action.seq !== state.testSeq) {
         return state;
       }
       return {

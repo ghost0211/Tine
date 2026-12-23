@@ -433,7 +433,7 @@ pub async fn apply_ref_action(
 
 use tine_git::cli::{
     network::{self, Progress, SyncAction},
-    proxy::{ProxyConfig, ProxyConfigResolution},
+    proxy::ProxyConfigResolution,
     stash::{self, StashAction, StashEntry},
 };
 #[tauri::command]
@@ -446,12 +446,16 @@ pub async fn sync_remote(
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let _guard = ctx.try_write()?;
-    let config_key = ctx.config_key();
+    let path = ctx.repo_path();
     let proxy_resolution = match state.config_store() {
-        Ok(store) => tokio::task::spawn_blocking(move || store.repo_proxy_resolution(&config_key))
-            .await
-            .map_err(|err| GitError::Internal(err.to_string()).to_serializable())?,
-        Err(_) => ProxyConfigResolution::Valid(ProxyConfig::follow_system()),
+        Ok(store) => tokio::task::spawn_blocking(move || {
+            store.repo_proxy_resolution(&path.to_string_lossy())
+        })
+        .await
+        .map_err(|err| GitError::Internal(err.to_string()).to_serializable())?,
+        Err(_) => ProxyConfigResolution::Invalid {
+            reason: "Repository network settings are unavailable.".into(),
+        },
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     *ctx.sync_task.lock().unwrap() = Some((task_id, tx));

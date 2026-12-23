@@ -69,7 +69,7 @@ flowchart LR
 
 | 模式 | Git CLI 参数注入 | 子进程环境变量调整 | 实际优先级与行为 |
 | --- | --- | --- | --- |
-| `followSystem`（默认） | 无 | 无 | 100% 保留原有 Git 配置与系统环境变量行为 |
+| `followSystem`（默认） | 无 | 无 | 保留原有 Git 配置与系统环境变量行为 |
 | `disabled` | `-c http.proxy=`<br>`-c remote.<name>.proxy=` | 移除 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`ALL_PROXY`、`all_proxy`、`NO_PROXY`、`no_proxy` | 覆盖 `http.proxy`、`http.<url>.proxy`、`http.<redirected-url>.proxy`、`http.<pushurl>.proxy`、`remote.<name>.proxy`、`GIT_CONFIG_*` 与全部代理环境变量，强制直连 |
 | `custom` | `-c http.proxy=<url>`<br>`-c remote.<name>.proxy=<url>` | 同上，全部移除 | 覆盖上述所有 Git 代理配置与环境变量；移除 `NO_PROXY`/`no_proxy` 可避免 libcurl 忽略显式指定的自定义代理 |
 
@@ -117,7 +117,7 @@ flowchart LR
 - 测试使用当前表单草稿，不自动保存，不获取仓库写锁，不改变工作区、暂存区、分支或本地 refs。
 - 设置 `LC_ALL=C`、`LANG=C`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`、`GCM_INTERACTIVE=never` 与 `stdin(null)`，避免终端交互阻塞或弹窗凭据输入。
 - stdout 按流读取并仅记录是否存在非空白字节以判断空仓库（`emptyRepository`），不缓存也不在 UI 中展示远程 refs 列表。
-- stderr 上限 64 KiB 并实时脱敏；默认超时 15 秒；支持主动取消，超时或取消后通过 `ProcessGroup`（Unix）/ `JobObject`（Windows）+ `KillOnDrop` 回收整个子进程树。
+- stderr 最多保留 64 KiB，丢弃截断行，在展示或记录前脱敏；默认超时 15 秒；支持主动取消，超时或取消后通过 `ProcessGroup`（Unix）/ `JobObject`（Windows）+ `KillOnDrop` 回收整个子进程树。
 - 对非 HTTP(S) remote（SSH、`git@host:path`、`git://`、`file://`、本地路径），UI 展示明确适用范围提示，后端不注入代理参数并使用默认传输测试。
 - 无 remote 时展示合理空状态，仍允许预先配置和保存代理。
 
@@ -192,7 +192,9 @@ Rust 测试明细：`tine_lib` 27、`tine_git` lib 73、`commit_operation` 28、
 4. **无 remote、保存、未保存保护与重启恢复**：在无 remote 的三仓库场景中，`repo-c` 正确展示无 remote 空状态并禁用 Test Connection；切换为 Disable proxy 并保存后，顶栏立即变为 `Direct`、右下角弹出保存提示、`repos.json` 持久化且保留 `repo-a`/`repo-b`；重开修改后按 `Escape` 触发内联 `Discard unsaved proxy changes?` 保护且未修改磁盘文件；终止并重启 Tine 后，`repo-c` 恢复为 `Direct`、`repo-a` 恢复为 `Proxy`。
 5. **960×640 小窗口**：主窗口顶栏与 `Network & Proxy Settings` 对话框均完整显示、无裁切。
 
-### 11.3 未验证事项
+### 11.3 首次交付时未验证的事项
+
+下列记录对应 `216770f`，后续复验见第 14 节。
 
 - 未在 Windows / macOS 真机桌面环境实测界面、系统 Credential Manager、`JobObject` 与 `CREATE_NO_WINDOW`。
 - 未在远程 Windows CI 上运行本次新增测试（Windows Rust 基线为 203，实际数量需以推送后 CI 为准）。
@@ -206,7 +208,7 @@ Rust 测试明细：`tine_lib` 27、`tine_git` lib 73、`commit_operation` 28、
 - 路径规范化沿用 M3 Part 1 的 `normalize_path_string`（Windows 移除 `\\?\` 并保留 `\\server\share` UNC，兼容空格与中文）。
 - `PROXY_ENV_VARS` 同时列出大写与小写变量，兼容 Unix 大小写敏感环境与 Windows 大小写不敏感环境。
 - 子进程创建与回收复用 `process_wrap`：Unix 使用 `ProcessGroup::leader()`，Windows 使用 `CreationFlags(0x0800_0000)` + `JobObject`。
-- `crates/tine-git/tests/proxy_network.rs` 使用 `std::net` 与 `git --exec-path` 查找 `git-http-backend`（兼容 `.exe` 后缀），无硬编码 Unix 路径与 shell 命令。
+- `crates/tine-git/tests/proxy_network.rs` 通过 `std::net` 监听回环地址，使用 `git http-backend` 处理请求，由 Git 自行定位子命令。
 
 ## 13. 已知限制与后续可改进事项
 
@@ -214,3 +216,20 @@ Rust 测试明细：`tine_lib` 27、`tine_git` lib 73、`commit_operation` 28、
 - 若一个 remote 同时配置了 HTTP fetch URL 与 SSH push URL，或同时有多个不同协议的 push URL，目前按“存在任一 HTTP(S) URL 即注入代理参数”（SSH 传输本身忽略 `http.proxy` / `remote.<name>.proxy`）。
 - 无法在 Tine 层绕过用户系统/企业透明网关或强制劫持代理。
 - 后续可按需增加：针对每个 remote 的差异化代理覆盖、代理连接测试自定义超时配置、真实 HTTPS 本地 TLS 自签名测试夹具以及 `Command Log` 与网络测试结果的双向定位跳转。
+
+## 14. 2026-12-23 独立复验
+
+复验基于 `216770f`。本地使用 Linux x86_64、Git 2.43.0、真实临时仓库和回环网络服务。桌面自动化在 Xvfb 中运行 Tauri 调试程序，通过 WebView DOM 操作构建后的界面，另用 IPC 检查配置和 TLS 结果。临时脚本与测试证书均未提交。
+
+| 场景 | 复验结果 |
+| --- | --- |
+| 测试过程中改地址 | 原实现允许把延迟两秒的成功结果显示在另一个需要认证的代理上。修复后，测试期间锁定草稿、重置和保存。远程地址刷新时，旧结果失效。 |
+| 三仓库并发和恢复 | A 通过自定义代理执行 Fetch 时切换到 B，B 直连，C 跟随 Git 代理。服务端记录与各自模式一致。修改 A 的代理后，下一次 Fetch 命中新地址。新进程加载上轮配置并映射到等价的临时路径，三仓库模式均恢复。 |
+| 失败和取消 | 桌面显示 HTTP 407，可取消挂起请求，未保存草稿不落盘。集成测试另用真实 Git 发起 HTTPS CONNECT，确认代理在握手前返回的 407 被识别为代理认证失败。 |
+| TLS 信任 | 在本地启动使用自签名证书的 HTTPS 服务。默认仓库返回 `tlsError`，另一个仓库仅配置对应的 `http.sslCAInfo` 后连接成功。两者显式开启证书验证。 |
+| URL 与凭据 | 带标点的模拟凭据未出现在 remote 列表、连接结果或命令日志摘要中。单测覆盖同一行 URL 与认证头、多个 URL、无协议代理、空白及超长诊断截断。 |
+| 代理路由与配置 | 省略端口时显式注入 HTTP 80 或 HTTPS 443，避免本机 Git 选择 1080。补测 SSH fetch URL 搭配 HTTP push URL，以及 `NO_PROXY=*` 环境。未加载或无法读取配置时阻止 HTTP(S) 同步，避免静默改走系统代理。 |
+
+修复后，Linux 默认配置和 `core.autocrlf=true` 各通过 228 项 Rust 测试，前端通过 129 项测试。格式检查、Clippy、类型检查、工作区构建、Vite 生产构建和 Linux deb 打包通过。Windows 与 Ubuntu 的自动化结果以对应提交的 [CI 记录](https://github.com/ghost0211/Tine/actions/workflows/ci.yml) 为准。
+
+本轮未接入真实企业代理、TFS 或 NTLM 环境，未在 Windows 或 macOS 上执行桌面交互，也未在 Git 2.30 上复测。

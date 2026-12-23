@@ -24,43 +24,34 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Redacts URL userinfo, query/fragment values, auth headers, and Bearer/Basic tokens. */
 export function redactSensitiveText(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => {
-      const cr = line.endsWith("\r") ? "\r" : "";
-      const body = cr ? line.slice(0, -1) : line;
-      const headerMatch = body.match(/((?:proxy-)?authorization\s*:)(.*)$/i);
-      if (headerMatch && headerMatch.index !== undefined) {
-        const prefix = body.slice(0, headerMatch.index + headerMatch[1].length);
-        return headerMatch[2].trim() ? `${prefix} ***${cr}` : `${body}${cr}`;
-      }
-      const redactedUrls = body.replace(
-        /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^'"\s)>,;]+)/g,
-        (_full, scheme: string, rest: string) => {
-          const queryIdx = rest.search(/[?#]/);
-          const hasQuery = queryIdx >= 0;
-          const beforeQuery = hasQuery ? rest.slice(0, queryIdx) : rest;
-          const slashIdx = beforeQuery.indexOf("/");
-          const authority = slashIdx >= 0 ? beforeQuery.slice(0, slashIdx) : beforeQuery;
-          const atIdx = authority.lastIndexOf("@");
-          const sanitized =
-            atIdx >= 0 ? `***@${beforeQuery.slice(atIdx + 1)}` : beforeQuery;
-          return `${scheme}${sanitized}${hasQuery ? "?…" : ""}`;
-        },
-      );
-      return (
-        redactedUrls
-          .replace(/\b(Bearer)\s+([^\s'",;)]+)/gi, (full, scheme: string, tok: string) =>
-            tok === "***" ? full : `${scheme} ***`,
-          )
-          .replace(/\b(Basic)\s+([^\s'",;)]+)/gi, (full, scheme: string, tok: string) =>
-            /[=./+_0-9]/.test(tok) || (tok.length >= 12 && !/^[a-z]+$/.test(tok))
-              ? `${scheme} ***`
-              : full,
-          ) + cr
-      );
-    })
-    .join("\n");
+  return text.split("\n").map((line) => {
+    const cr = line.endsWith("\r") ? "\r" : "";
+    const body = cr ? line.slice(0, -1) : line;
+    return body
+      .replace(/(authorization\s*:)\s*.+/i, "$1 ***")
+      .replace(/\S+/g, (token) => {
+        if (!token.includes("://")) {
+          const at = token.lastIndexOf("@");
+          const userInfo = token.slice(0, at);
+          return at >= 0 && userInfo.includes(":") && !/[/\\]/.test(userInfo)
+            ? "***" + token.slice(at)
+            : token;
+        }
+        return token
+          .replace(/[?#].*$/, "?…")
+          .split("://")
+          .map((part, i) => {
+            const at = part.split("/", 1)[0].lastIndexOf("@");
+            return i > 0 && at >= 0 ? "***" + part.slice(at) : part;
+          })
+          .join("://");
+      })
+      .replace(/\b(Bearer|Basic)\s+(\S+)/gi, (full, scheme: string, value: string) =>
+        /^basic$/i.test(scheme) && /^authentication$/i.test(value)
+          ? full
+          : scheme + " ***",
+      ) + cr;
+  }).join("\n");
 }
 
 function hasDisallowedControlOrWhitespace(raw: string): boolean {

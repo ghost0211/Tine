@@ -244,6 +244,24 @@ describe("repoNetworkReducer", () => {
     useRepoConfigStore.getState().reset();
   });
 
+  it("keeps a running test bound to its draft and ignores a changed remote", () => {
+    const empty = createInitialNetworkState("a", []);
+    expect(repoNetworkReducer(empty, { type: "syncRemotes", remotes: [] })).toBe(empty);
+    let state = createInitialNetworkState("a", httpRemotes);
+    state = repoNetworkReducer(state, { type: "loadSucceeded", repoId: "a", seq: 0, payload: loadedPayload() });
+    state = repoNetworkReducer(state, { type: "setMode", mode: "disabled" });
+    state = repoNetworkReducer(state, { type: "testStarted", repoId: "a", seq: 1 });
+    expect(canSaveNetworkDraft(state)).toBe(false);
+    expect(repoNetworkReducer(state, { type: "resetDraft" })).toBe(state);
+    expect(repoNetworkReducer(state, { type: "setUrl", url: "http://other" })).toBe(state);
+    const remotes = [{ ...httpRemotes[0], fetchUrl: "https://changed.example" }];
+    state = repoNetworkReducer(state, { type: "syncRemotes", remotes });
+    expect(state.testing).toBe(false);
+    state = repoNetworkReducer(state, { type: "testSucceeded", repoId: "a", seq: 1, result: sampleTestResult() });
+    expect(state.testResult).toBeNull();
+    expect(canTestNetworkDraft(state, remotes)).toBe(true);
+  });
+
   it("disables saving when config store is read-only or load failed", () => {
     let state = createInitialNetworkState("repo-a", httpRemotes);
     state = repoNetworkReducer(state, { type: "loadStarted", repoId: "repo-a", seq: 1 });
@@ -269,5 +287,6 @@ describe("repoNetworkReducer", () => {
     });
     failed = repoNetworkReducer(failed, { type: "setMode", mode: "disabled" });
     expect(canSaveNetworkDraft(failed)).toBe(false);
+    expect(canTestNetworkDraft(failed, httpRemotes)).toBe(false);
   });
 });

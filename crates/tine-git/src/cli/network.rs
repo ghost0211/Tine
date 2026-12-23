@@ -269,6 +269,7 @@ async fn read_progress(
     let mut buf = [0; 8192];
     let mut line = Vec::new();
     let mut diagnostics = String::new();
+    let mut oversized = false;
     let mut last = None::<Instant>;
     loop {
         let n = stream.read(&mut buf).await?;
@@ -276,10 +277,17 @@ async fn read_progress(
             if !matches!(b, b'\r' | b'\n') {
                 if line.len() < 16384 {
                     line.push(b);
+                } else {
+                    oversized = true;
                 }
                 continue;
             }
-            let text = redact_text(String::from_utf8_lossy(&line).trim());
+            // The trailing @host may be outside the retained prefix.
+            let text = if std::mem::take(&mut oversized) {
+                "[oversized Git progress line omitted]".to_owned()
+            } else {
+                redact_text(String::from_utf8_lossy(&line).trim())
+            };
             line.clear();
             if text.is_empty() {
                 continue;
@@ -322,11 +330,18 @@ async fn read_stdout_has_content(mut stream: impl AsyncRead + Unpin) -> std::io:
 async fn read_bounded_stderr(mut stream: impl AsyncRead + Unpin) -> std::io::Result<String> {
     let mut buf = [0u8; 8192];
     let mut collected = Vec::new();
+    let mut truncated = false;
     loop {
         let n = stream.read(&mut buf).await?;
         if n == 0 {
+            if truncated {
+                let end = collected.iter().rposition(|b| matches!(*b, b'\r' | b'\n'));
+                collected.truncate(end.map_or(0, |index| index + 1));
+                collected.extend_from_slice(b"[truncated Git diagnostics]");
+            }
             return Ok(redact_text(&String::from_utf8_lossy(&collected)));
         }
+        truncated |= collected.len() + n > MAX_TEST_STDERR_BYTES;
         if collected.len() < MAX_TEST_STDERR_BYTES {
             let remaining = MAX_TEST_STDERR_BYTES - collected.len();
             collected.extend_from_slice(&buf[..n.min(remaining)]);
@@ -697,12 +712,20 @@ pub async fn test_proxy_connection_with_timeout(
     test_timeout: Duration,
     mut cancel: Option<watch::Receiver<bool>>,
 ) -> Result<ProxyTestResult> {
-    ensure_configured_remote(runner, repo, &request.remote).await?;
-    let effective_url = resolve_fetch_url(runner, repo, &request.remote).await?;
+    let started = Instant::now();
+    let effective_url = tokio::select! {
+        biased;
+        _ = wait_for_cancel(&mut cancel) => return Err(GitError::Cancelled),
+        _ = tokio::time::sleep(test_timeout) => return Err(GitError::Io(
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "Connection test timed out resolving the remote.")
+        )),
+        url = async {
+            ensure_configured_remote(runner, repo, &request.remote).await?;
+            resolve_fetch_url(runner, repo, &request.remote).await
+        } => url?,
+    };
     let remote_url_display = display_url(&effective_url);
     let transport = classify_remote_transport(&effective_url);
-    let started = Instant::now();
-
     let (proxy_spec, note) = if transport.is_http() {
         match build_proxy_command_spec(&request.proxy, &request.remote, true) {
             Ok(spec) => (spec, None),
@@ -793,7 +816,7 @@ pub async fn test_proxy_connection_with_timeout(
                 read_bounded_stderr(stderr),
             )
         } => WaitOutcome::Finished(result),
-        _ = tokio::time::sleep(test_timeout) => WaitOutcome::TimedOut,
+        _ = tokio::time::sleep(test_timeout.saturating_sub(started.elapsed())) => WaitOutcome::TimedOut,
         _ = wait_for_cancel(&mut cancel) => WaitOutcome::Cancelled,
     };
 
@@ -956,6 +979,22 @@ mod tests {
         assert_eq!(events[1].percent, Some(100));
         assert!(!text.contains("secret") && !text.contains("private"));
         assert!(text.contains("fatal:") && text.contains("last line"));
+    }
+
+    #[tokio::test]
+    async fn diagnostic_limits_never_return_a_partial_credential() {
+        let oversized = format!(
+            "http://user:TOPSECRET{}@host",
+            "a".repeat(MAX_TEST_STDERR_BYTES)
+        );
+        let mut events = vec![];
+        let progress = read_progress(oversized.as_bytes(), |p| events.push(p))
+            .await
+            .unwrap();
+        assert!(!events[0].message.contains("TOPSECRET"));
+        assert!(!progress.contains("TOPSECRET"));
+        let stderr = read_bounded_stderr(oversized.as_bytes()).await.unwrap();
+        assert!(!stderr.contains("TOPSECRET"));
     }
 
     #[test]

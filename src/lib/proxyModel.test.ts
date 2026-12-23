@@ -157,3 +157,20 @@ describe("proxy config parsing, transport, and badges", () => {
     expect(redacted).toContain("Proxy-Authorization: ***");
   });
 });
+
+it("redacts mixed diagnostics including punctuation in URL credentials", () => {
+  for (const diagnostic of [
+    "https://user:TOPSECRET@host/repo Authorization: Bearer more",
+    "fatal: unable to access 'https://a:TOPSECRET;other@host/repo'",
+    "http://a:TOPSECRET,foo@proxy:8080",
+    "http://a:TOPSECRET)pass@proxy:8080",
+    "https://example/repo?token=one;TOPSECRET",
+    "proxy-authorization : NTLM TOPSECRET",
+    "Bearer  TOPSECRET",
+    "Bad proxy 'u:TOPSECRET@proxy:8080'",
+    "https://a:x@host,https://b:TOPSECRET@host/b.git",
+    "https://a:x@host/a.git,https://b:TOPSECRET@host/b.git",
+  ]) {
+    expect(redactSensitiveText(diagnostic)).not.toContain("TOPSECRET");
+  }
+});
