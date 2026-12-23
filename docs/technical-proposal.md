@@ -391,6 +391,15 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
    - `Ctrl+Tab` / `Ctrl+Shift+Tab`、`Ctrl+W`、`Ctrl+1..9`、`Ctrl+K`、`Ctrl+O`；编辑框、CodeMirror、模态、右键菜单和 IME 组合状态下禁用全局快捷键；Linux WebKit 的 `ISO_Left_Tab` 兼容。
    - `conflictGuard` 扩展为批量检查：Close Others/Close Tabs to the Right/关闭应用先检查所有受影响仓库，取消时不关闭任何标签；关闭失败时冲突编辑器不卸载、编辑内容保留。
 
+### 4.10 Submodule 子模块管理（M3 Part 3 实现）
+
+详细架构、数据模型、安全保护、代理验证及实测结果见 [M3 Part 3 文档](m3-part3-submodules.md)。
+
+1. **引擎与数据模型（`tine-git::submodule`）**：独立承载 `types / path / parse / proxy_resolve / discover / ops`；使用 `git ls-files --stage -z`、`git ls-tree -r -z HEAD`、`git config --null --list` 与 `porcelain=v2 -z` 结构化解析，保留 10 个独立状态标志与父 HEAD / Index / 子模块实际 HEAD 三个完整 OID。
+2. **操作与安全边界**：显式区分 Init、Update to Recorded（强制 `checkout` 策略，禁止 `--force` 与自定义 `!` update 命令）、Update to Remote（支持 `branch = .`）、Sync URL（差异预览）、Add（原生暂存、无自动提交、拒绝明文 HTTP 凭据、失败不盲删）、Deinit 与 Remove（保护无关 `.gitmodules` 修改、脏工作区与未推送/孤立提交，保留 `.git/modules`）。`discard_files` 对 Index `160000` gitlink 一律拒绝。
+3. **代理隔离与多仓库写锁**：子模块按“子模块独立覆盖 > 父仓库继承 > 跟随系统”解析代理（失效配置直接阻止），通过 `-c http.proxy=`、`-c remote.<remote>.proxy=`、`-c http.<url>.proxy=` 与移除代理/`NO_PROXY` 环境变量穿透内部 `clone`/`fetch` 子进程；`AppState::try_acquire_submodule_write_lease` 按 `repo_id` 稳定顺序锁定父仓库与重叠的已打开子模块标签并预订路径防止并发打开写入。
+4. **前端与性能**：Sidebar 增加一级非递归 `Submodules` 分区与按需嵌套展开；详情/操作对话框使用 `React.lazy` 独立分包；Local Changes 渲染专用 `SubmoduleChangeView` 指针面板；打开独立标签前经 `verify_submodule_open_path` 防止未初始化目录向上发现成父仓库。
+
 ## 5. 前端架构设计
 
 ### 5.1 技术栈

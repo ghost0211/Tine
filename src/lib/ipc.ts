@@ -50,6 +50,16 @@ import type {
   RepoProxyState,
   StashEntry,
   StashAction,
+  SubmoduleActionResult,
+  SubmoduleAddOutcome,
+  SubmoduleAddRequest,
+  SubmoduleBatchResult,
+  SubmoduleDetail,
+  SubmoduleEntry,
+  SubmoduleProgress,
+  SubmoduleSnapshot,
+  SubmoduleSyncPreviewItem,
+  SubmoduleUpdateMode,
 } from "./types";
 
 export function normalizeAppError(err: unknown): AppError {
@@ -456,4 +466,159 @@ export const ipc = {
 
   cancelGitTask: (taskId: string): Promise<boolean> =>
     call<boolean>("cancel_git_task", { taskId }),
+
+  listSubmodules: (
+    repoId: string,
+    parentChain: string[] = [],
+  ): Promise<SubmoduleEntry[]> =>
+    call<SubmoduleEntry[]>("list_submodules", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+    }),
+
+  getSubmoduleDetail: (
+    repoId: string,
+    path: string,
+    parentChain: string[] = [],
+  ): Promise<SubmoduleDetail> =>
+    call<SubmoduleDetail>("get_submodule_detail", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+      path,
+    }),
+
+  previewSubmoduleSync: (
+    repoId: string,
+    path: string | null = null,
+    recursive = false,
+  ): Promise<SubmoduleSyncPreviewItem[]> =>
+    call<SubmoduleSyncPreviewItem[]>("preview_submodule_sync", {
+      repoId,
+      path,
+      recursive,
+    }),
+
+  initSubmodule: (
+    repoId: string,
+    path: string,
+    expectedSnapshot: SubmoduleSnapshot,
+    parentChain: string[] = [],
+  ): Promise<SubmoduleActionResult> =>
+    call<SubmoduleActionResult>("init_submodule", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+      path,
+      expectedSnapshot,
+    }),
+
+  updateSubmodule: (
+    repoId: string,
+    path: string,
+    mode: SubmoduleUpdateMode,
+    init: boolean,
+    expectedSnapshot: SubmoduleSnapshot,
+    taskId: string,
+    onProgress: (event: SubmoduleProgress) => void,
+    parentChain: string[] = [],
+  ): Promise<SubmoduleActionResult> => {
+    const progress = new Channel<SubmoduleProgress>();
+    progress.onmessage = onProgress;
+    return call<SubmoduleActionResult>("update_submodule", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+      path,
+      mode,
+      init,
+      expectedSnapshot,
+      taskId,
+      progress,
+    });
+  },
+
+  batchUpdateSubmodules: (
+    repoId: string,
+    mode: SubmoduleUpdateMode,
+    init: boolean,
+    recursive: boolean,
+    taskId: string,
+    onProgress: (event: SubmoduleProgress) => void,
+  ): Promise<SubmoduleBatchResult> => {
+    const progress = new Channel<SubmoduleProgress>();
+    progress.onmessage = onProgress;
+    return call<SubmoduleBatchResult>("batch_update_submodules", {
+      repoId,
+      mode,
+      init,
+      recursive,
+      taskId,
+      progress,
+    });
+  },
+
+  syncSubmodules: (
+    repoId: string,
+    path: string | null = null,
+    recursive = false,
+  ): Promise<SubmoduleBatchResult> =>
+    call<SubmoduleBatchResult>("sync_submodules", {
+      repoId,
+      path,
+      recursive,
+    }),
+
+  addSubmodule: (
+    repoId: string,
+    request: SubmoduleAddRequest,
+    taskId: string,
+    onProgress: (event: SubmoduleProgress) => void,
+  ): Promise<SubmoduleAddOutcome> => {
+    const progress = new Channel<SubmoduleProgress>();
+    progress.onmessage = onProgress;
+    return call<SubmoduleAddOutcome>("add_submodule", {
+      repoId,
+      request,
+      taskId,
+      progress,
+    });
+  },
+
+  deinitSubmodule: (
+    repoId: string,
+    path: string,
+    expectedSnapshot: SubmoduleSnapshot,
+    parentChain: string[] = [],
+  ): Promise<SubmoduleActionResult> =>
+    call<SubmoduleActionResult>("deinit_submodule", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+      path,
+      expectedSnapshot,
+    }),
+
+  removeSubmodule: (
+    repoId: string,
+    path: string,
+    expectedSnapshot: SubmoduleSnapshot,
+    parentChain: string[] = [],
+  ): Promise<SubmoduleActionResult> =>
+    call<SubmoduleActionResult>("remove_submodule", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+      path,
+      expectedSnapshot,
+    }),
+
+  verifySubmoduleOpenPath: (
+    repoId: string,
+    path: string,
+    parentChain: string[] = [],
+  ): Promise<string> =>
+    call<string>("verify_submodule_open_path", {
+      repoId,
+      parentChain: parentChain.length > 0 ? parentChain : null,
+      path,
+    }),
+
+  cancelSubmoduleTask: (repoId: string, taskId: string): Promise<boolean> =>
+    call<boolean>("cancel_submodule_task", { repoId, taskId }),
 };

@@ -1,6 +1,7 @@
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { closeAllHistoryForRepo } from "@/features/history/openHistory";
 import { StashGroup } from "@/features/sync/StashGroup";
+import { SubmodulesSection } from "@/features/submodules/SubmodulesSection";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRightLeft,
@@ -28,6 +29,9 @@ interface SidebarProps {
   repo: OpenedRepo;
   changesCount: number;
   conflictCount: number;
+  onOpenRepoPath?: (path: string) => void;
+  onOpenNetworkSettings?: () => void;
+  onNotice?: (message: string, tone?: "success" | "warning") => void;
 }
 
 function Group({
@@ -171,7 +175,14 @@ function Row({
   );
 }
 
-export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
+export function Sidebar({
+  repo,
+  changesCount,
+  conflictCount,
+  onOpenRepoPath,
+  onOpenNetworkSettings,
+  onNotice,
+}: SidebarProps) {
   const { repoId, info, refs } = repo;
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
@@ -381,6 +392,16 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
           </Group>
         )}
         {!info.isBare && <StashGroup repoId={repoId} canSave={!!info.headOid} />}
+        {!info.isBare && (
+          <SubmodulesSection
+            repoId={repoId}
+            expanded={groupExpanded("submodules", true)}
+            onToggle={(open) => setGroupExpanded("submodules", open)}
+            onOpenRepoPath={onOpenRepoPath}
+            onOpenNetworkSettings={onOpenNetworkSettings}
+            onNotice={onNotice}
+          />
+        )}
         <Group
           title="Tags"
           count={tags.length}

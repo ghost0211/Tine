@@ -107,6 +107,11 @@ export interface StatusEntry {
   indexStatus: FileChangeKind;
   worktreeStatus: FileChangeKind;
   isSubmodule: boolean;
+  submoduleCommitChanged?: boolean;
+  submoduleModified?: boolean;
+  submoduleUntracked?: boolean;
+  headOid?: string | null;
+  indexOid?: string | null;
 }
 
 export type ConflictKind =
@@ -1036,3 +1041,199 @@ export interface RepoConfigLoadResult {
 
 export type MainViewName = "graph" | "changes";
 export type HistoryTabName = "changes" | "file" | "blame";
+
+export interface SubmoduleStateFlags {
+  uninitialized: boolean;
+  initialized: boolean;
+  clean: boolean;
+  commitChanged: boolean;
+  modified: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+  missing: boolean;
+  invalidConfiguration: boolean;
+  unavailable: boolean;
+}
+
+export type SubmoduleProxySource =
+  | "submoduleOverride"
+  | "inheritedParent"
+  | "followSystem";
+
+export interface SubmoduleProxyInfo {
+  mode: ProxyMode;
+  urlDisplay: string | null;
+  source: SubmoduleProxySource;
+  invalidReason: string | null;
+}
+
+export interface SubmoduleActionAvailability {
+  enabled: boolean;
+  reason: string | null;
+}
+
+export interface SubmoduleActionCapabilities {
+  init: SubmoduleActionAvailability;
+  initAndUpdate: SubmoduleActionAvailability;
+  update: SubmoduleActionAvailability;
+  updateToRemote: SubmoduleActionAvailability;
+  sync: SubmoduleActionAvailability;
+  deinit: SubmoduleActionAvailability;
+  remove: SubmoduleActionAvailability;
+  openInTab: SubmoduleActionAvailability;
+}
+
+export interface SubmoduleSnapshot {
+  repoIdentity: string;
+  path: string;
+  name: string | null;
+  parentHeadOid: string | null;
+  parentHeadBranch: string | null;
+  headGitlinkOid: string | null;
+  indexGitlinkOid: string | null;
+  actualHeadOid: string | null;
+  declaredUrlDigest: string | null;
+  configuredUrlDigest: string | null;
+  configuredBranch: string | null;
+  gitmodulesDigest: string | null;
+  isInitialized: boolean;
+  isCheckedOut: boolean;
+  hasStaged: boolean;
+  hasUnstaged: boolean;
+  hasUntracked: boolean;
+  hasConflict: boolean;
+  operationKind: RepoOperationKind | null;
+  snapshotId: string;
+}
+
+export interface SubmoduleEntry {
+  name: string;
+  path: string;
+  parentChain: string[];
+  declaredUrl: string | null;
+  effectiveUrl: string | null;
+  configuredBranch: string | null;
+  isInitialized: boolean;
+  isCheckedOut: boolean;
+  hasValidGitRepo: boolean;
+  isGitFile: boolean;
+  hasGitmodulesEntry: boolean;
+  hasHeadGitlink: boolean;
+  hasIndexGitlink: boolean;
+  headOid: string | null;
+  indexOid: string | null;
+  actualHeadOid: string | null;
+  currentBranch: string | null;
+  isDetached: boolean;
+  hasCommitDrift: boolean;
+  hasStagedChanges: boolean;
+  hasUnstagedChanges: boolean;
+  hasUntrackedFiles: boolean;
+  hasConflicts: boolean;
+  hasParentGitlinkConflict: boolean;
+  hasNestedSubmodules: boolean;
+  customUpdateCommand: string | null;
+  operationInProgress: RepoOperationKind | null;
+  flags: SubmoduleStateFlags;
+  unavailableReason: string | null;
+  hasInvalidUtf8: boolean;
+  absolutePath: string | null;
+  proxy: SubmoduleProxyInfo;
+  actions: SubmoduleActionCapabilities;
+}
+
+export interface SubmoduleDetail {
+  entry: SubmoduleEntry;
+  resolvedTargetUrl: string | null;
+  resolvedRemoteName: string | null;
+  resolvedRemoteBranch: string | null;
+  remoteTargetNote: string | null;
+  gitmodulesConflicted: boolean;
+  gitmodulesDirty: boolean;
+  gitmodulesError: string | null;
+  hasDetachedUniqueCommit: boolean;
+  hasUnpushedLocalCommits: boolean;
+  safetyWarnings: string[];
+  snapshot: SubmoduleSnapshot;
+  workdirParentPath: string;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictCount: number;
+}
+
+export interface SubmoduleSyncPreviewItem {
+  name: string;
+  path: string;
+  currentUrlDisplay: string | null;
+  targetUrlDisplay: string | null;
+  willChange: boolean;
+  blockedReason: string | null;
+  depth: number;
+}
+
+export interface SubmoduleActionResult {
+  path: string;
+  name: string | null;
+  message: string;
+  warnings: string[];
+  parentGitlinkChanged: boolean;
+  newActualHeadOid: string | null;
+  newIndexOid: string | null;
+}
+
+export type SubmoduleBatchStatus =
+  | "succeeded"
+  | "failed"
+  | "skipped"
+  | "cancelled";
+
+export interface SubmoduleBatchItemResult {
+  path: string;
+  name: string | null;
+  depth: number;
+  status: SubmoduleBatchStatus;
+  message: string;
+  warnings: string[];
+  error: AppError | null;
+}
+
+export interface SubmoduleBatchResult {
+  operation: string;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  cancelled: number;
+  allSucceeded: boolean;
+  items: SubmoduleBatchItemResult[];
+  summary: string;
+}
+
+export interface SubmoduleAddRequest {
+  url: string;
+  path: string;
+  name?: string | null;
+  branch?: string | null;
+}
+
+export type SubmoduleUpdateMode = "checkoutRecorded" | "remote";
+
+export interface SubmoduleProgress {
+  repoId: string;
+  path: string | null;
+  stage: string;
+  message: string;
+  percent: number | null;
+  completed: number;
+  total: number;
+}
+
+export interface SubmoduleAddOutcome {
+  ok: boolean;
+  path: string;
+  name: string;
+  message: string;
+  recoveryHints: string[];
+  errorKind: NetworkErrorKind | null;
+  error: AppError | null;
+}

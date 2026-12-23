@@ -693,6 +693,8 @@ export function App() {
       "diff",
       "rebaseState",
       "worktreeBlame",
+      "submodules",
+      "submoduleDetail",
     ]) {
       void queryClient.invalidateQueries({ queryKey: ["repo", repoId, scope] });
     }
@@ -1017,6 +1019,11 @@ export function App() {
               repo={currentRepo}
               changesCount={changesCount}
               conflictCount={conflictCount}
+              onOpenRepoPath={handleOpenPath}
+              onOpenNetworkSettings={() => setNetworkDialogRepoId(currentRepo.repoId)}
+              onNotice={(message, tone = "success") =>
+                setNotice({ message, tone })
+              }
             />
             <main className="relative min-w-0 flex-1 overflow-hidden">
               {activeView === "graph" ? (
@@ -1036,6 +1043,7 @@ export function App() {
                     status={status}
                     isLoading={statusLoading}
                     isBare={currentRepo.info.isBare}
+                    onOpenRepoPath={handleOpenPath}
                   />
                 </Suspense>
               )}

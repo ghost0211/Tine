@@ -21,6 +21,7 @@ const HEAVY_REPO_QUERY_SCOPES = [
   "conflictFile",
   "conflictMergeDoc",
   "commitDetail",
+  "submoduleDetail",
 ] as const;
 
 export function refreshRepo(client: QueryClient, repoId: string, full = true) {
@@ -34,8 +35,10 @@ export function refreshRepo(client: QueryClient, repoId: string, full = true) {
         "stashes",
         "rebaseState",
         "commitDetail",
+        "submodules",
+        "submoduleDetail",
       ]
-    : ["status", "diff"];
+    : ["status", "diff", "submodules", "submoduleDetail"];
   // An external git add can resolve conflicts without touching refs.
   if (
     !full &&

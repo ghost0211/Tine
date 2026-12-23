@@ -24,6 +24,7 @@
 - [ ] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、自动更新与多平台安装包
   - [x] **M3 Part 1**：多仓库标签页、每仓库独立工作区、Active / Suspended / Closed 生命周期、repos.json 持久化与恢复、收藏分组、快速切换器、快捷键与后台挂起（[实现与验证记录](docs/m3-part1-workspaces.md)）
   - [x] **M3 Part 2**：每仓库 HTTP/HTTPS 代理配置（跟随/禁用/自定义）、`repos.json` 安全持久化、子进程级隔离注入、只读 `ls-remote` 连接测试、错误分类与全链路脱敏（[实现与验证记录](docs/m3-part2-proxy.md)）
+  - [x] **M3 Part 3**：Git Submodule 子模块管理（组合状态、三方 Gitlink OID、Init/Update/Update to Remote/Sync/Add/Deinit/Remove、嵌套懒加载、独立标签打开、Local Changes 指针视图、每子模块代理隔离与父子无死锁写锁）（[实现与验证记录](docs/m3-part3-submodules.md)）
 
 ### M1 当前进度
 
@@ -61,6 +62,15 @@
 - 安全与脱敏：拒绝明文嵌入代理凭据（企业 NTLM 环境推荐使用无凭据本地转发代理），对命令日志、进度事件、错误详情、连接测试结果与 `Debug` 输出全面脱敏。
 
 详细架构、优先级验证、企业/TFS/NTLM 示例、测试及 Xvfb 桌面实测结果见 [M3 Part 2 文档](docs/m3-part2-proxy.md)。
+
+### M3 Part 3 已完成功能
+
+- Sidebar **Submodules** 分区：一级非递归发现、组合状态标识（未初始化/正常/提交偏移/修改/未跟踪/冲突/缺失/无效配置/不可用）、名称与相对路径不一致/中文/空格/特殊字符支持、嵌套子模块按需懒加载展开、右键菜单、批量 Init & Update 与取消进度条。
+- 详情与安全操作：区分父仓库 **HEAD Gitlink**、**Index Gitlink** 与子模块**实际 HEAD**；明确区分 **Init（仅注册配置）**、**Update to Recorded（Index）**、**Update to Remote（含 `branch = .` 与 `origin/HEAD`）**、**Sync URL（含脱敏差异预览）**、**Add（保持原生暂存、无自动提交、失败不盲删）**、**Deinit** 与 **Remove（保留 `.git/modules` 与无关 `.gitmodules` 修改）**；脏工作区、未跟踪、冲突、孤立分离提交、未推送本地提交与过期快照均受保护。
+- **Local Changes** 集成与独立标签：展示 gitlink 摘要并支持暂存/取消暂存提交指针，禁止行/块级操作与普通 Discard；已初始化有效子模块可通过边界校验安全打开为独立仓库标签。
+- 代理隔离与并发锁：复用 M3 Part 2 代理机制实现子模块独立覆盖/父仓库继承/失效阻止（穿透子模块 `clone`/`fetch` 子进程）；通过 `SubmoduleWriteLease` 稳定顺序锁定父仓库与已打开子模块标签并预订路径防止并发写入通道。
+
+详细架构、数据模型、安全边界、代理验证、测试及 Xvfb 桌面实测结果见 [M3 Part 3 文档](docs/m3-part3-submodules.md)。
 
 ### M2 已完成功能
 

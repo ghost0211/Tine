@@ -27,6 +27,7 @@ import {
   useState,
 } from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
+import { SubmoduleChangeView } from "./SubmoduleChangeView";
 import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
 import {
   resolveChangesBlameAccess,
@@ -57,6 +58,7 @@ interface ChangesPanelProps {
   status: StatusSummary | undefined;
   isLoading: boolean;
   isBare: boolean;
+  onOpenRepoPath?: (path: string) => void;
 }
 
 type SelectedChange =
@@ -73,7 +75,14 @@ export interface ChangesPanelHandle {
   closeConflict: () => void;
 }
 
-export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: ChangesPanelProps) {
+export function ChangesPanel({
+  ref,
+  repoId,
+  status,
+  isLoading,
+  isBare,
+  onOpenRepoPath,
+}: ChangesPanelProps) {
   const queryClient = useQueryClient();
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
@@ -279,6 +288,8 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["repo", repoId, "status"] }),
         queryClient.invalidateQueries({ queryKey: ["repo", repoId, "diff"] }),
+        queryClient.invalidateQueries({ queryKey: ["repo", repoId, "submodules"] }),
+        queryClient.invalidateQueries({ queryKey: ["repo", repoId, "submoduleDetail"] }),
         queryClient.invalidateQueries({ queryKey: ["commandLog"] }),
         ...(refreshGraph
           ? [
@@ -319,6 +330,14 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   };
 
   const handleDiscardItem = (item: SelectedChange) => {
+    if (item.entry.isSubmodule) {
+      reportError(
+        new Error(
+          "Submodule entries cannot be discarded like regular files. Use the Submodules sidebar section instead.",
+        ),
+      );
+      return;
+    }
     const key = selectionKey(item);
     if (confirmDiscardKey !== key) {
       setConfirmDiscardKey(key);
@@ -423,6 +442,50 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   const fileMenuItems: FileContextMenuItem[] = useMemo(() => {
     if (!fileMenu) return [];
     const { item } = fileMenu;
+    if (item.entry.isSubmodule) {
+      return [
+        {
+          id: "open-submodule",
+          label: "Open Submodule in New Tab",
+          description: item.entry.path,
+          icon: <FolderGit2 className="h-3.5 w-3.5" />,
+          disabledReason: onOpenRepoPath ? null : "Unavailable",
+          onSelect: () => {
+            void ipc
+              .verifySubmoduleOpenPath(repoId, item.entry.path)
+              .then((verified) => onOpenRepoPath?.(verified))
+              .catch(reportError);
+          },
+        },
+        {
+          id: "stage-submodule",
+          label:
+            item.section === "staged"
+              ? "Unstage Gitlink Pointer"
+              : "Stage Gitlink Pointer",
+          description: "Updates only the recorded commit pointer in the parent repository",
+          icon:
+            item.section === "staged" ? (
+              <Minus className="h-3.5 w-3.5" />
+            ) : (
+              <Plus className="h-3.5 w-3.5" />
+            ),
+          disabledReason: null,
+          onSelect: () => {
+            if (item.section === "staged") handleUnstageEntry(item.entry);
+            else handleStageEntry(item.entry);
+          },
+        },
+        {
+          id: "blame-disabled",
+          label: "Blame",
+          description: item.entry.path,
+          icon: <User className="h-3.5 w-3.5" />,
+          disabledReason: "Blame is not supported for submodule gitlink entries.",
+          onSelect: () => {},
+        },
+      ];
+    }
     const historyAccess = resolveChangesHistoryAccess(
       item.entry,
       item.section,
@@ -455,7 +518,8 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
         },
       },
     ];
-  }, [fileMenu, headOid, repoId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileMenu, headOid, onOpenRepoPath, repoId, reportError]);
 
   const selectedHistoryAccess = selected
     ? resolveChangesHistoryAccess(selected.entry, selected.section, headOid !== null)
@@ -719,6 +783,14 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                         >
                           {entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path}
                         </span>
+                        {entry.isSubmodule && (
+                          <span
+                            className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1 text-[9px] font-medium text-sky-200"
+                            title="Submodule gitlink pointer"
+                          >
+                            SUB
+                          </span>
+                        )}
                         <button
                           type="button"
                           disabled={busyKey !== null}
@@ -803,34 +875,44 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                         >
                           {item.entry.path}
                         </span>
+                        {item.entry.isSubmodule && (
+                          <span
+                            className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1 text-[9px] font-medium text-sky-200"
+                            title="Submodule gitlink pointer (cannot discard directly)"
+                          >
+                            SUB
+                          </span>
+                        )}
 
                         <div className="flex shrink-0 items-center gap-0.5">
-                          <button
-                            type="button"
-                            disabled={busyKey !== null}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDiscardItem(item);
-                            }}
-                            className={`rounded px-1 py-0.5 text-[10px] transition ${
-                              isConfirming
-                                ? "bg-rose-600 font-semibold text-white"
-                                : "text-slate-400 opacity-0 hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
-                            }`}
-                            title={
-                              isConfirming
-                                ? "Click again to permanently discard changes"
-                                : item.section === "untracked"
-                                  ? "Delete untracked file"
-                                  : "Discard working tree changes"
-                            }
-                          >
-                            {isConfirming ? (
-                              "Discard?"
-                            ) : (
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            )}
-                          </button>
+                          {!item.entry.isSubmodule && (
+                            <button
+                              type="button"
+                              disabled={busyKey !== null}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDiscardItem(item);
+                              }}
+                              className={`rounded px-1 py-0.5 text-[10px] transition ${
+                                isConfirming
+                                  ? "bg-rose-600 font-semibold text-white"
+                                  : "text-slate-400 opacity-0 hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                              }`}
+                              title={
+                                isConfirming
+                                  ? "Click again to permanently discard changes"
+                                  : item.section === "untracked"
+                                    ? "Delete untracked file"
+                                    : "Discard working tree changes"
+                              }
+                            >
+                              {isConfirming ? (
+                                "Discard?"
+                              ) : (
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -919,9 +1001,20 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
           </div>
         </div>
 
-        {/* Right column: Live DiffViewer */}
+        {/* Right column: Submodule summary or live DiffViewer */}
         <div className="min-w-0 flex-1 overflow-hidden">
-          <DiffViewer
+          {selected && selected.entry.isSubmodule && selected.section !== "untracked" ? (
+            <SubmoduleChangeView
+              repoId={repoId}
+              entry={selected.entry}
+              section={selected.section}
+              busy={busyKey !== null}
+              onStage={() => handleStageEntry(selected.entry)}
+              onUnstage={() => handleUnstageEntry(selected.entry)}
+              onOpenRepoPath={onOpenRepoPath}
+            />
+          ) : (
+            <DiffViewer
             repoId={repoId}
             target={diffTarget}
             emptyMessage={
@@ -968,6 +1061,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                 : "Select a file first."
             }
           />
+          )}
         </div>
       </div>
       {fileMenu && (

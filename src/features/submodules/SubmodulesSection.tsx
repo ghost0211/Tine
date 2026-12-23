@@ -1,0 +1,941 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FolderGit2,
+  Info,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Unplug,
+} from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { ipc, normalizeAppError } from "@/lib/ipc";
+import { redactSensitiveText } from "@/lib/proxyModel";
+import { refreshRepo } from "@/lib/repoRefresh";
+import {
+  canOpenSubmoduleInTab,
+  isPathWithinSubmodule,
+  submoduleDisplaySha,
+  submodulesQueryKey,
+} from "@/lib/submoduleModel";
+import type {
+  SubmoduleBatchResult,
+  SubmoduleDetail,
+  SubmoduleEntry,
+  SubmoduleProgress,
+  SubmoduleUpdateMode,
+} from "@/lib/types";
+import { useUiStore } from "@/stores/uiStore";
+
+const SubmoduleDetailDialog = lazy(() =>
+  import("./SubmoduleDetailDialog").then((m) => ({
+    default: m.SubmoduleDetailDialog,
+  })),
+);
+const AddSubmoduleDialog = lazy(() =>
+  import("./SubmoduleDialogs").then((m) => ({ default: m.AddSubmoduleDialog })),
+);
+const SyncSubmoduleDialog = lazy(() =>
+  import("./SubmoduleDialogs").then((m) => ({ default: m.SyncSubmoduleDialog })),
+);
+const UpdateSubmoduleDialog = lazy(() =>
+  import("./SubmoduleDialogs").then((m) => ({
+    default: m.UpdateSubmoduleDialog,
+  })),
+);
+const BatchUpdateDialog = lazy(() =>
+  import("./SubmoduleDialogs").then((m) => ({ default: m.BatchUpdateDialog })),
+);
+const DangerSubmoduleDialog = lazy(() =>
+  import("./SubmoduleDialogs").then((m) => ({
+    default: m.DangerSubmoduleDialog,
+  })),
+);
+const BatchResultDialog = lazy(() =>
+  import("./SubmoduleDialogs").then((m) => ({ default: m.BatchResultDialog })),
+);
+
+function StatusDot({ entry }: { entry: SubmoduleEntry }) {
+  const f = entry.flags;
+  if (f.conflicted) {
+    return <span className="h-2 w-2 shrink-0 rounded-full bg-rose-400" title="Conflicted" />;
+  }
+  if (f.unavailable || f.invalidConfiguration || f.missing) {
+    return (
+      <AlertTriangle
+        size={12}
+        className="shrink-0 text-rose-400"
+        aria-label="Issue detected"
+      />
+    );
+  }
+  if (f.uninitialized) {
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full border border-slate-400"
+        title="Uninitialized"
+      />
+    );
+  }
+  if (f.commitChanged || f.modified || f.untracked) {
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+        title={[
+          f.commitChanged ? "Commit changed" : null,
+          f.modified ? "Modified" : null,
+          f.untracked ? "Untracked" : null,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      />
+    );
+  }
+  return <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" title="Clean" />;
+}
+
+function NestedSubmoduleRows({
+  repoId,
+  parentChain,
+  depth,
+  onSelectDetail,
+  onOpenInTab,
+  onContextMenu,
+}: {
+  repoId: string;
+  parentChain: string[];
+  depth: number;
+  onSelectDetail: (entry: SubmoduleEntry) => void;
+  onOpenInTab: (entry: SubmoduleEntry) => void;
+  onContextMenu: (entry: SubmoduleEntry, x: number, y: number) => void;
+}) {
+  const { data: children = [], isLoading, error } = useQuery({
+    queryKey: submodulesQueryKey(repoId, parentChain),
+    queryFn: () => ipc.listSubmodules(repoId, parentChain),
+    enabled: ipc.isDesktop(),
+    staleTime: 10_000,
+  });
+  if (isLoading) {
+    return (
+      <li
+        className="flex items-center gap-1.5 py-1 text-[10px] text-slate-500"
+        style={{ paddingLeft: `${18 + depth * 12}px` }}
+      >
+        <Loader2 className="h-3 w-3 animate-spin" />
+        Loading nested…
+      </li>
+    );
+  }
+  if (error) {
+    return (
+      <li
+        className="py-1 text-[10px] text-rose-300"
+        style={{ paddingLeft: `${18 + depth * 12}px` }}
+      >
+        Failed to load nested submodules.
+      </li>
+    );
+  }
+  if (children.length === 0) {
+    return (
+      <li
+        className="py-1 text-[10px] text-slate-500 italic"
+        style={{ paddingLeft: `${18 + depth * 12}px` }}
+      >
+        No nested submodules
+      </li>
+    );
+  }
+  return (
+    <>
+      {children.map((child) => (
+        <SubmoduleTreeItem
+          key={`${child.parentChain.join("/")}/${child.path}`}
+          repoId={repoId}
+          entry={child}
+          depth={depth}
+          onSelectDetail={onSelectDetail}
+          onOpenInTab={onOpenInTab}
+          onContextMenu={onContextMenu}
+        />
+      ))}
+    </>
+  );
+}
+
+function SubmoduleTreeItem({
+  repoId,
+  entry,
+  depth,
+  onSelectDetail,
+  onOpenInTab,
+  onContextMenu,
+}: {
+  repoId: string;
+  entry: SubmoduleEntry;
+  depth: number;
+  onSelectDetail: (entry: SubmoduleEntry) => void;
+  onOpenInTab: (entry: SubmoduleEntry) => void;
+  onContextMenu: (entry: SubmoduleEntry, x: number, y: number) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const sha = submoduleDisplaySha(entry);
+  const canExpand = entry.hasNestedSubmodules && entry.isCheckedOut && depth < 6;
+  const nextChain = [...entry.parentChain, entry.path];
+  const label = entry.name !== entry.path ? entry.name : entry.path;
+
+  return (
+    <>
+      <li
+        className="group flex items-center gap-1 rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-slate-800 focus-within:bg-slate-800"
+        style={{ paddingLeft: `${6 + depth * 12}px` }}
+        title={[
+          `${entry.name} (${entry.path})`,
+          entry.flags.uninitialized ? "Uninitialized" : null,
+          entry.flags.commitChanged ? "Commit changed" : null,
+          entry.flags.modified ? "Modified" : null,
+          entry.flags.untracked ? "Untracked" : null,
+          entry.flags.conflicted ? "Conflicted" : null,
+          entry.flags.missing ? "Missing directory" : null,
+          entry.unavailableReason ?? null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(entry, e.clientX, e.clientY);
+        }}
+      >
+        {canExpand ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? "Collapse nested submodules" : "Expand nested submodules"}
+            aria-expanded={expanded}
+            className="shrink-0 rounded p-0.5 text-slate-500 hover:text-white"
+          >
+            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+        ) : (
+          <span className="w-4 shrink-0" />
+        )}
+        <StatusDot entry={entry} />
+        <button
+          type="button"
+          onClick={() => onSelectDetail(entry)}
+          className="min-w-0 flex-1 truncate text-left hover:text-white"
+        >
+          <span>{label}</span>
+          {entry.name !== entry.path && (
+            <span className="ml-1 text-[10px] text-slate-500">{entry.path}</span>
+          )}
+        </button>
+        {sha && (
+          <span className="shrink-0 font-mono text-[10px] text-slate-500 group-hover:hidden group-focus-within:hidden">
+            {sha}
+          </span>
+        )}
+        <div className="flex w-0 shrink-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
+          {canOpenSubmoduleInTab(entry) && (
+            <button
+              type="button"
+              title="Open in new tab"
+              aria-label={`Open ${entry.path} in new tab`}
+              onClick={() => onOpenInTab(entry)}
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-white"
+            >
+              <ExternalLink size={12} />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Inspect submodule"
+            aria-label={`Inspect ${entry.path}`}
+            onClick={() => onSelectDetail(entry)}
+            className="rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-white"
+          >
+            <Info size={12} />
+          </button>
+        </div>
+      </li>
+      {expanded && canExpand && (
+        <NestedSubmoduleRows
+          repoId={repoId}
+          parentChain={nextChain}
+          depth={depth + 1}
+          onSelectDetail={onSelectDetail}
+          onOpenInTab={onOpenInTab}
+          onContextMenu={onContextMenu}
+        />
+      )}
+    </>
+  );
+}
+
+export function SubmodulesSection({
+  repoId,
+  expanded,
+  onToggle,
+  onOpenRepoPath,
+  onOpenNetworkSettings,
+  onNotice,
+}: {
+  repoId: string;
+  expanded: boolean;
+  onToggle: (open: boolean) => void;
+  onOpenRepoPath?: (path: string) => void;
+  onOpenNetworkSettings?: () => void;
+  onNotice?: (message: string, tone?: "success" | "warning") => void;
+}) {
+  const client = useQueryClient();
+  const isDesktop = ipc.isDesktop();
+
+  const {
+    data: submodules = [],
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: submodulesQueryKey(repoId),
+    queryFn: () => ipc.listSubmodules(repoId),
+    enabled: isDesktop,
+    staleTime: 15_000,
+  });
+
+  const [detailTarget, setDetailTarget] = useState<{
+    path: string;
+    parentChain: string[];
+  } | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [syncTarget, setSyncTarget] = useState<string | null | undefined>(undefined);
+  const [updateTarget, setUpdateTarget] = useState<{
+    detail: SubmoduleDetail;
+    mode: SubmoduleUpdateMode;
+    init: boolean;
+  } | null>(null);
+  const [dangerTarget, setDangerTarget] = useState<{
+    action: "deinit" | "remove";
+    detail: SubmoduleDetail;
+  } | null>(null);
+  const [batchResult, setBatchResult] = useState<SubmoduleBatchResult | null>(null);
+  const [menu, setMenu] = useState<{
+    entry: SubmoduleEntry;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [activeTask, setActiveTask] = useState<{
+    id: string;
+    stopping: boolean;
+    progress: SubmoduleProgress;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  const notify = (message: string, tone: "success" | "warning" = "success") => {
+    onNotice?.(redactSensitiveText(message), tone);
+  };
+
+  const refreshParentAndAffected = async (affectedAbsPath?: string | null) => {
+    await refreshRepo(client, repoId, true);
+    void client.invalidateQueries({ queryKey: ["commandLog"] });
+    if (affectedAbsPath) {
+      for (const open of useUiStore.getState().openRepos) {
+        if (
+          open.repoId !== repoId &&
+          isPathWithinSubmodule(open.info.rootPath, affectedAbsPath)
+        ) {
+          await refreshRepo(client, open.repoId, true);
+        }
+      }
+    }
+  };
+
+  const handleOpenInTab = async (entry: SubmoduleEntry) => {
+    setMenu(null);
+    try {
+      const verifiedPath = await ipc.verifySubmoduleOpenPath(
+        repoId,
+        entry.path,
+        entry.parentChain,
+      );
+      if (onOpenRepoPath) {
+        onOpenRepoPath(verifiedPath);
+      }
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    }
+  };
+
+  const loadDetailAndThen = async (
+    entry: SubmoduleEntry,
+    fn: (detail: SubmoduleDetail) => void,
+  ) => {
+    setMenu(null);
+    try {
+      const detail = await ipc.getSubmoduleDetail(repoId, entry.path, entry.parentChain);
+      fn(detail);
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    }
+  };
+
+  const runInit = async (detail: SubmoduleDetail) => {
+    setBusy(true);
+    useUiStore.getState().setRepoError(repoId, null);
+    try {
+      const res = await ipc.initSubmodule(
+        repoId,
+        detail.entry.path,
+        detail.snapshot,
+        detail.entry.parentChain,
+      );
+      notify(res.message, "success");
+      await refreshParentAndAffected(detail.entry.absolutePath);
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runUpdate = async (
+    detail: SubmoduleDetail,
+    mode: SubmoduleUpdateMode,
+    init: boolean,
+  ) => {
+    const id = `sub-upd-${crypto.randomUUID()}`;
+    setBusy(true);
+    setUpdateTarget(null);
+    useUiStore.getState().setRepoError(repoId, null);
+    setActiveTask({
+      id,
+      stopping: false,
+      progress: {
+        repoId,
+        path: detail.entry.path,
+        stage: mode === "remote" ? "fetch" : "update",
+        message: `Updating ${detail.entry.path}…`,
+        percent: null,
+        completed: 0,
+        total: 1,
+      },
+    });
+    try {
+      const res = await ipc.updateSubmodule(
+        repoId,
+        detail.entry.path,
+        mode,
+        init,
+        detail.snapshot,
+        id,
+        (evt) => {
+          if (evt.repoId === repoId) {
+            setActiveTask((prev) =>
+              prev?.id === id ? { ...prev, progress: evt } : prev,
+            );
+          }
+        },
+        detail.entry.parentChain,
+      );
+      notify(res.message, res.warnings.length > 0 ? "warning" : "success");
+      await refreshParentAndAffected(detail.entry.absolutePath);
+    } catch (err) {
+      const appErr = normalizeAppError(err);
+      if (appErr.code === "cancelled") {
+        notify("Submodule update cancelled.", "warning");
+      } else {
+        useUiStore.getState().setRepoError(repoId, appErr);
+      }
+      await refreshParentAndAffected(detail.entry.absolutePath);
+    } finally {
+      setActiveTask(null);
+      setBusy(false);
+    }
+  };
+
+  const runBatchUpdate = async (
+    mode: SubmoduleUpdateMode,
+    init: boolean,
+    recursive: boolean,
+  ) => {
+    const id = `sub-batch-${crypto.randomUUID()}`;
+    setBusy(true);
+    setBatchOpen(false);
+    useUiStore.getState().setRepoError(repoId, null);
+    setActiveTask({
+      id,
+      stopping: false,
+      progress: {
+        repoId,
+        path: null,
+        stage: "batch",
+        message: "Running batch submodule update…",
+        percent: null,
+        completed: 0,
+        total: submodules.length,
+      },
+    });
+    try {
+      const res = await ipc.batchUpdateSubmodules(
+        repoId,
+        mode,
+        init,
+        recursive,
+        id,
+        (evt) => {
+          if (evt.repoId === repoId) {
+            setActiveTask((prev) =>
+              prev?.id === id ? { ...prev, progress: evt } : prev,
+            );
+          }
+        },
+      );
+      setBatchResult(res);
+      await refreshParentAndAffected();
+      for (const open of useUiStore.getState().openRepos) {
+        if (open.repoId !== repoId) {
+          void refreshRepo(client, open.repoId, true);
+        }
+      }
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    } finally {
+      setActiveTask(null);
+      setBusy(false);
+    }
+  };
+
+  const runSync = async (targetPath: string | null, recursive: boolean) => {
+    setBusy(true);
+    useUiStore.getState().setRepoError(repoId, null);
+    try {
+      const res = await ipc.syncSubmodules(repoId, targetPath, recursive);
+      setSyncTarget(undefined);
+      setBatchResult(res);
+      await refreshParentAndAffected();
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDanger = async (action: "deinit" | "remove", detail: SubmoduleDetail) => {
+    setBusy(true);
+    useUiStore.getState().setRepoError(repoId, null);
+    try {
+      const res =
+        action === "remove"
+          ? await ipc.removeSubmodule(
+              repoId,
+              detail.entry.path,
+              detail.snapshot,
+              detail.entry.parentChain,
+            )
+          : await ipc.deinitSubmodule(
+              repoId,
+              detail.entry.path,
+              detail.snapshot,
+              detail.entry.parentChain,
+            );
+      setDangerTarget(null);
+      if (detailTarget?.path === detail.entry.path && action === "remove") {
+        setDetailTarget(null);
+      }
+      notify(res.message, "success");
+      await refreshParentAndAffected(detail.entry.absolutePath);
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelActive = async () => {
+    if (!activeTask || activeTask.stopping) return;
+    setActiveTask((prev) => (prev ? { ...prev, stopping: true } : prev));
+    try {
+      await ipc.cancelSubmoduleTask(repoId, activeTask.id);
+    } catch {
+      setActiveTask((prev) => (prev ? { ...prev, stopping: false } : prev));
+    }
+  };
+
+  return (
+    <section className="mb-2">
+      <div className="flex items-center px-2 text-slate-400">
+        <button
+          type="button"
+          onClick={() => onToggle(!expanded)}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+        >
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <span className="truncate">Submodules</span>
+          <span className="ml-auto mr-1 text-[10px] font-normal text-slate-500">
+            {submodules.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          title="Refresh submodules"
+          aria-label="Refresh submodules"
+          disabled={isFetching}
+          onClick={() => void refetch()}
+          className="rounded p-1 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+        >
+          <RefreshCw size={12} className={isFetching ? "animate-spin text-emerald-400" : ""} />
+        </button>
+        {submodules.length > 0 && (
+          <button
+            type="button"
+            title="Batch init & update submodules"
+            aria-label="Batch init and update submodules"
+            disabled={busy}
+            onClick={() => {
+              onToggle(true);
+              setBatchOpen(true);
+            }}
+            className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300 disabled:opacity-40"
+          >
+            <Download size={12} />
+          </button>
+        )}
+        <button
+          type="button"
+          title="Add submodule"
+          aria-label="Add submodule"
+          disabled={busy}
+          onClick={() => {
+            onToggle(true);
+            setAddOpen(true);
+          }}
+          className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300 disabled:opacity-40"
+        >
+          <Plus size={14} />
+        </button>
+      </div>
+
+      {activeTask && activeTask.progress.repoId === repoId && (
+        <div className="mx-2 mb-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-[10px]">
+          <div className="flex items-center gap-1.5 text-slate-200">
+            <Loader2 size={11} className="shrink-0 animate-spin text-emerald-400" />
+            <span className="min-w-0 flex-1 truncate">
+              {activeTask.stopping
+                ? "Cancelling…"
+                : redactSensitiveText(activeTask.progress.message)}
+            </span>
+            <button
+              type="button"
+              disabled={activeTask.stopping}
+              onClick={() => void cancelActive()}
+              className="shrink-0 rounded px-1 text-rose-300 hover:bg-rose-950"
+            >
+              Cancel
+            </button>
+          </div>
+          {activeTask.progress.percent !== null && (
+            <div className="mt-1 h-0.5 bg-slate-700">
+              <div
+                className="h-full bg-emerald-400"
+                style={{ width: `${activeTask.progress.percent}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {expanded && (
+        <ul className="space-y-0.5 px-1.5">
+          {isLoading ? (
+            <li className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-slate-500">
+              <Loader2 size={12} className="animate-spin" />
+              Loading…
+            </li>
+          ) : error ? (
+            <li className="px-3 py-1 text-[11px] text-rose-300">
+              Failed to load submodules.
+            </li>
+          ) : submodules.length === 0 ? (
+            <li className="px-3 py-1 text-[11px] text-slate-500 italic">None</li>
+          ) : (
+            submodules.map((entry) => (
+              <SubmoduleTreeItem
+                key={entry.path}
+                repoId={repoId}
+                entry={entry}
+                depth={0}
+                onSelectDetail={(target) =>
+                  setDetailTarget({
+                    path: target.path,
+                    parentChain: target.parentChain,
+                  })
+                }
+                onOpenInTab={(target) => void handleOpenInTab(target)}
+                onContextMenu={(target, x, y) =>
+                  setMenu({ entry: target, x, y })
+                }
+              />
+            ))
+          )}
+          {submodules.length > 0 && (
+            <li className="px-2 pt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSyncTarget(null)}
+                className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-500 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
+              >
+                <FolderGit2 size={11} />
+                Sync all URLs…
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+
+      {menu && (
+        <div
+          role="menu"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 210),
+            top: Math.min(menu.y, window.innerHeight - 280),
+          }}
+          className="fixed z-50 w-48 rounded-lg border border-slate-700 bg-slate-900 py-1 text-xs text-slate-200 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800"
+            onClick={() => {
+              setDetailTarget({
+                path: menu.entry.path,
+                parentChain: menu.entry.parentChain,
+              });
+              setMenu(null);
+            }}
+          >
+            <Info size={13} className="text-slate-400" />
+            View Details
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canOpenSubmoduleInTab(menu.entry)}
+            title={menu.entry.actions.openInTab.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            onClick={() => void handleOpenInTab(menu.entry)}
+          >
+            <ExternalLink size={13} className="text-sky-400" />
+            Open in New Tab
+          </button>
+          <div className="my-1 border-t border-slate-800" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !menu.entry.actions.init.enabled}
+            title={menu.entry.actions.init.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            onClick={() =>
+              void loadDetailAndThen(menu.entry, (detail) => void runInit(detail))
+            }
+          >
+            Init (Config Only)
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !menu.entry.actions.initAndUpdate.enabled}
+            title={menu.entry.actions.initAndUpdate.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            onClick={() =>
+              void loadDetailAndThen(menu.entry, (detail) =>
+                setUpdateTarget({
+                  detail,
+                  mode: "checkoutRecorded",
+                  init: !detail.entry.isInitialized,
+                }),
+              )
+            }
+          >
+            <Download size={13} className="text-emerald-400" />
+            {menu.entry.isInitialized ? "Update to Recorded…" : "Init & Update…"}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !menu.entry.actions.updateToRemote.enabled}
+            title={menu.entry.actions.updateToRemote.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            onClick={() =>
+              void loadDetailAndThen(menu.entry, (detail) =>
+                setUpdateTarget({
+                  detail,
+                  mode: "remote",
+                  init: !detail.entry.isInitialized,
+                }),
+              )
+            }
+          >
+            Update to Remote…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !menu.entry.actions.sync.enabled}
+            title={menu.entry.actions.sync.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            onClick={() => {
+              setSyncTarget(menu.entry.path);
+              setMenu(null);
+            }}
+          >
+            Sync URL…
+          </button>
+          <div className="my-1 border-t border-slate-800" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !menu.entry.actions.deinit.enabled}
+            title={menu.entry.actions.deinit.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-amber-200 hover:bg-slate-800 disabled:opacity-40"
+            onClick={() =>
+              void loadDetailAndThen(menu.entry, (detail) =>
+                setDangerTarget({ action: "deinit", detail }),
+              )
+            }
+          >
+            <Unplug size={13} />
+            Deinit…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !menu.entry.actions.remove.enabled}
+            title={menu.entry.actions.remove.reason ?? undefined}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-300 hover:bg-slate-800 disabled:opacity-40"
+            onClick={() =>
+              void loadDetailAndThen(menu.entry, (detail) =>
+                setDangerTarget({ action: "remove", detail }),
+              )
+            }
+          >
+            <Trash2 size={13} />
+            Remove…
+          </button>
+        </div>
+      )}
+
+      <Suspense fallback={null}>
+        {detailTarget && (
+          <SubmoduleDetailDialog
+            repoId={repoId}
+            path={detailTarget.path}
+            parentChain={detailTarget.parentChain}
+            busy={busy}
+            onClose={() => setDetailTarget(null)}
+            onInit={(detail) => void runInit(detail)}
+            onOpenUpdate={(detail, mode, init) =>
+              setUpdateTarget({ detail, mode, init })
+            }
+            onOpenSync={(detail) => setSyncTarget(detail.entry.path)}
+            onOpenDeinit={(detail) =>
+              setDangerTarget({ action: "deinit", detail })
+            }
+            onOpenRemove={(detail) =>
+              setDangerTarget({ action: "remove", detail })
+            }
+            onOpenInTab={(detail) => void handleOpenInTab(detail.entry)}
+            onOpenNetworkSettings={onOpenNetworkSettings}
+          />
+        )}
+        {addOpen && (
+          <AddSubmoduleDialog
+            repoId={repoId}
+            existingEntries={submodules}
+            onClose={() => setAddOpen(false)}
+            onAdded={(outcome) => {
+              setAddOpen(false);
+              notify(outcome.message, "success");
+              void refreshParentAndAffected();
+            }}
+          />
+        )}
+        {syncTarget !== undefined && (
+          <SyncSubmoduleDialog
+            repoId={repoId}
+            targetPath={syncTarget}
+            busy={busy}
+            onClose={() => setSyncTarget(undefined)}
+            onConfirm={(recursive) => void runSync(syncTarget, recursive)}
+          />
+        )}
+        {batchOpen && (
+          <BatchUpdateDialog
+            entries={submodules}
+            busy={busy}
+            onClose={() => setBatchOpen(false)}
+            onConfirm={(mode, init, recursive) =>
+              void runBatchUpdate(mode, init, recursive)
+            }
+          />
+        )}
+        {updateTarget && (
+          <UpdateSubmoduleDialog
+            detail={updateTarget.detail}
+            mode={updateTarget.mode}
+            init={updateTarget.init}
+            busy={busy}
+            onClose={() => setUpdateTarget(null)}
+            onConfirm={() =>
+              void runUpdate(
+                updateTarget.detail,
+                updateTarget.mode,
+                updateTarget.init,
+              )
+            }
+          />
+        )}
+        {dangerTarget && (
+          <DangerSubmoduleDialog
+            action={dangerTarget.action}
+            detail={dangerTarget.detail}
+            busy={busy}
+            onClose={() => setDangerTarget(null)}
+            onConfirm={() =>
+              void runDanger(dangerTarget.action, dangerTarget.detail)
+            }
+          />
+        )}
+        {batchResult && (
+          <BatchResultDialog
+            result={batchResult}
+            onClose={() => setBatchResult(null)}
+          />
+        )}
+      </Suspense>
+    </section>
+  );
+}
