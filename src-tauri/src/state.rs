@@ -252,6 +252,8 @@ pub struct AppState {
     open_lock: Mutex<()>,
     busy_paths: Mutex<HashMap<PathBuf, PathReservation>>,
     common_write_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    lfs_storage_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    lfs_version_cache: Mutex<Option<(PathBuf, tine_git::lfs::LfsVersionProbe)>>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     session_order: Mutex<VecDeque<String>>,
     history_sessions: Mutex<HashMap<String, HistorySessionEntry>>,
@@ -311,6 +313,42 @@ impl Drop for WorktreeWriteLease {
     }
 }
 
+/// Lease coordinating Git LFS writes across the caller's repository,
+/// optional shared common config/hooks, and optional shared LFS object storage
+/// (including custom `lfs.storage` and linked worktrees).
+pub struct LfsWriteLease {
+    state: Arc<AppState>,
+    common_git_dir: Option<PathBuf>,
+    lfs_storage_dir: Option<PathBuf>,
+    common_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    storage_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    repo_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for LfsWriteLease {
+    fn drop(&mut self) {
+        self.repo_guard.take();
+        self.storage_guard.take();
+        self.common_guard.take();
+        if let Some(storage_dir) = &self.lfs_storage_dir
+            && let Ok(mut map) = self.state.lfs_storage_locks.lock()
+            && map
+                .get(storage_dir)
+                .is_some_and(|arc| Arc::strong_count(arc) == 1)
+        {
+            map.remove(storage_dir);
+        }
+        if let Some(common_dir) = &self.common_git_dir
+            && let Ok(mut map) = self.state.common_write_locks.lock()
+            && map
+                .get(common_dir)
+                .is_some_and(|arc| Arc::strong_count(arc) == 1)
+        {
+            map.remove(common_dir);
+        }
+    }
+}
+
 fn paths_overlap(a: &Path, b: &Path) -> bool {
     tine_git::worktree::paths_overlap_platform(a, b)
 }
@@ -327,6 +365,8 @@ impl AppState {
             open_lock: Mutex::new(()),
             busy_paths: Mutex::new(HashMap::new()),
             common_write_locks: Mutex::new(HashMap::new()),
+            lfs_storage_locks: Mutex::new(HashMap::new()),
+            lfs_version_cache: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
             session_order: Mutex::new(VecDeque::new()),
             history_sessions: Mutex::new(HashMap::new()),
@@ -366,6 +406,118 @@ impl AppState {
         if let Ok(mut guard) = self.git_executable.write() {
             *guard = path;
         }
+        if let Ok(mut cache) = self.lfs_version_cache.lock() {
+            *cache = None;
+        }
+    }
+
+    pub fn cached_lfs_version(&self, git_exe: &Path) -> Option<tine_git::lfs::LfsVersionProbe> {
+        self.lfs_version_cache.lock().ok().and_then(|slot| {
+            slot.as_ref()
+                .filter(|(exe, _)| exe == git_exe)
+                .map(|(_, probe)| probe.clone())
+        })
+    }
+
+    pub fn store_lfs_version(&self, git_exe: PathBuf, probe: tine_git::lfs::LfsVersionProbe) {
+        if let Ok(mut slot) = self.lfs_version_cache.lock() {
+            *slot = Some((git_exe, probe));
+        }
+    }
+
+    fn get_or_create_lfs_storage_lock(
+        &self,
+        storage_dir: &Path,
+    ) -> std::result::Result<Arc<tokio::sync::Mutex<()>>, SerializableError> {
+        let mut map = self.lfs_storage_locks.lock().map_err(|_| {
+            GitError::Internal("LFS storage lock map poisoned".into()).to_serializable()
+        })?;
+        Ok(Arc::clone(
+            map.entry(storage_dir.to_path_buf())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        ))
+    }
+
+    /// Acquires deadlock-free locks in global order:
+    /// `common_write_lock` (optional) -> `lfs_storage_lock` (optional) -> `repo write_lock`.
+    /// When `hold_repo_write` is false (used for read-only historical object cache fetches),
+    /// only the shared LFS object storage lock is held so the working tree stays untouched.
+    pub fn try_acquire_lfs_write_lease(
+        self: &Arc<Self>,
+        repo_id: &str,
+        lfs_storage_dir: Option<&Path>,
+        shared_config: bool,
+        hold_repo_write: bool,
+    ) -> std::result::Result<LfsWriteLease, SerializableError> {
+        let _serial = self.open_lock.lock().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let ctx = self
+            .repos
+            .read()
+            .map_err(|_| {
+                GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+            })?
+            .get(repo_id)
+            .cloned()
+            .filter(|c| !c.is_closed())
+            .ok_or_else(|| {
+                GitError::InvalidInput {
+                    message: format!("repository session not found: {repo_id}"),
+                }
+                .to_serializable()
+            })?;
+
+        let common_dir = shared_config.then(|| ctx.common_git_dir.clone());
+        let common_guard = if let Some(ref dir) = common_dir {
+            let arc = self.get_or_create_common_lock(dir)?;
+            Some(arc.try_lock_owned().map_err(|_| {
+                GitError::CommandFailed {
+                    code: ErrorCode::LockBusy,
+                    message: "Another shared repository configuration or worktree operation is running. Wait for it to finish or cancel it first.".into(),
+                    command: String::new(),
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                }
+                .to_serializable()
+            })?)
+        } else {
+            None
+        };
+
+        let storage_key = lfs_storage_dir.map(canonical_or_raw);
+        let storage_guard = if let Some(ref dir) = storage_key {
+            let arc = self.get_or_create_lfs_storage_lock(dir)?;
+            Some(arc.try_lock_owned().map_err(|_| {
+                GitError::CommandFailed {
+                    code: ErrorCode::LockBusy,
+                    message: "Another Git LFS transfer or write is currently using the same LFS object store. Wait for it to finish or cancel it first.".into(),
+                    command: String::new(),
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                }
+                .to_serializable()
+            })?)
+        } else {
+            None
+        };
+
+        let repo_guard = if hold_repo_write {
+            Some(ctx.try_write_owned()?)
+        } else {
+            None
+        };
+
+        Ok(LfsWriteLease {
+            state: Arc::clone(self),
+            common_git_dir: common_dir,
+            lfs_storage_dir: storage_key,
+            common_guard,
+            storage_guard,
+            repo_guard,
+        })
     }
 
     pub fn runner(&self) -> GitCommandRunner {
@@ -1967,5 +2119,101 @@ mod tests {
 
         // wt_b is now openable again.
         assert!(state.open_repo(&wt_b).is_ok());
+    }
+
+    #[test]
+    fn lfs_write_lease_coordinates_shared_storage_config_and_tasks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main_dir = tmp.path().join("main");
+        let wt_dir = tmp.path().join("wt-a");
+        let other_dir = tmp.path().join("other");
+        let shared_storage = tmp.path().join("shared-lfs");
+        std::fs::create_dir_all(&main_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        std::fs::create_dir_all(&shared_storage).unwrap();
+
+        init_repo(&main_dir, "a.txt", "main\n");
+        init_repo(&other_dir, "b.txt", "other\n");
+        git(
+            &main_dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "wt-branch",
+                &wt_dir.to_string_lossy(),
+            ],
+        );
+
+        let state = Arc::new(AppState::new());
+        let open_main = state.open_repo(&main_dir).unwrap();
+        let open_wt = state.open_repo(&wt_dir).unwrap();
+        let open_other = state.open_repo(&other_dir).unwrap();
+
+        // Version probe cache is keyed by git executable and cleared on set_git_executable.
+        let exe = state.runner().executable().to_path_buf();
+        state.store_lfs_version(
+            exe.clone(),
+            tine_git::lfs::LfsVersionProbe::not_installed("cached"),
+        );
+        assert!(state.cached_lfs_version(&exe).is_some());
+        state.set_git_executable(exe.clone());
+        assert!(state.cached_lfs_version(&exe).is_none());
+
+        // Holding LFS storage lease on main blocks sibling using the same storage,
+        // blocks closing main & exit, and does NOT block unrelated repo.
+        let main_lease = state
+            .try_acquire_lfs_write_lease(&open_main.repo_id, Some(&shared_storage), true, true)
+            .unwrap();
+        assert_eq!(
+            state
+                .try_acquire_lfs_write_lease(&open_wt.repo_id, Some(&shared_storage), false, true)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::LockBusy)
+        );
+        assert_eq!(
+            state
+                .try_acquire_common_ref_write_lease(&open_wt.repo_id)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::LockBusy)
+        );
+        assert_eq!(
+            state.close_repo(&open_main.repo_id).unwrap_err().code,
+            ErrorCode::LockBusy
+        );
+        assert!(state.check_exit().is_err());
+
+        // Unrelated repo with distinct storage stays parallel.
+        let other_lease = state
+            .try_acquire_lfs_write_lease(
+                &open_other.repo_id,
+                Some(&tmp.path().join("other-lfs")),
+                true,
+                true,
+            )
+            .unwrap();
+        drop(other_lease);
+        drop(main_lease);
+
+        assert!(state.lfs_storage_locks.lock().unwrap().is_empty());
+        assert!(state.common_write_locks.lock().unwrap().is_empty());
+
+        // Invalid repo_id fails cleanly.
+        assert!(
+            state
+                .try_acquire_lfs_write_lease("missing-repo", None, false, true)
+                .is_err()
+        );
+
+        // Task cancellation is strictly scoped to owning repo_id.
+        let rx_main = state.register_task_for_repo("lfs-t1", Some(&open_main.repo_id));
+        assert!(!state.cancel_task_for_repo(&open_other.repo_id, "lfs-t1"));
+        assert!(!*rx_main.borrow());
+        assert!(state.cancel_task_for_repo(&open_main.repo_id, "lfs-t1"));
+        assert!(*rx_main.borrow());
+        state.finish_task("lfs-t1");
     }
 }

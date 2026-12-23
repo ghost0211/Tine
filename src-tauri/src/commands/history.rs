@@ -184,10 +184,23 @@ pub async fn get_historical_file(
     let _task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let handle = ctx.handle.clone();
-    tokio::task::spawn_blocking(move || history_get_historical_file(&handle, &request))
-        .await
-        .map_err(|e| GitError::Internal(e.to_string()).to_serializable())?
-        .map_err(|e| e.to_serializable())
+    let mut content =
+        tokio::task::spawn_blocking(move || history_get_historical_file(&handle, &request))
+            .await
+            .map_err(|e| GitError::Internal(e.to_string()).to_serializable())?
+            .map_err(|e| e.to_serializable())?;
+    if let Some(ref ptr) = content.lfs_pointer {
+        let media_dir = tine_git::lfs::resolve_lfs_media_dir(
+            &state.runner(),
+            &ctx.repo_path(),
+            &ctx.common_git_dir,
+        )
+        .await;
+        content.lfs_object_cached = Some(
+            tine_git::lfs::local_object_cache_size(&media_dir, &ptr.oid_type, &ptr.oid).is_some(),
+        );
+    }
+    Ok(content)
 }
 
 #[tauri::command]
@@ -201,15 +214,23 @@ pub async fn get_historical_file_diff(
     let task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
-    history_get_historical_file_diff(
-        &state.runner(),
+    let runner = state.runner();
+    let mut result = history_get_historical_file_diff(
+        &runner,
         &ctx.handle,
         &repo_path,
         &request,
         task.receiver(),
     )
     .await
-    .map_err(|e| e.to_serializable())
+    .map_err(|e| e.to_serializable())?;
+    let media_dir =
+        tine_git::lfs::resolve_lfs_media_dir(&runner, &repo_path, &ctx.common_git_dir).await;
+    result.diff.lfs_diff = tine_git::lfs::parse_lfs_diff_metadata(
+        &result.diff,
+        media_dir.is_dir().then_some(media_dir.as_path()),
+    );
+    Ok(result)
 }
 
 #[tauri::command]
