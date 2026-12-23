@@ -955,3 +955,181 @@ async fn bare_and_unborn_repositories_and_twelve_worktrees_listing() {
         "listing 13 worktrees took {elapsed:?}"
     );
 }
+
+#[tokio::test]
+async fn removal_protects_files_hidden_from_git_status_by_index_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_main_repo(&main);
+    let runner = make_runner();
+    for flag in ["assume-unchanged", "skip-worktree"] {
+        let wt = dir.path().join(flag);
+        let path = wt.to_str().unwrap();
+        git(&main, &["worktree", "add", "--detach", path]);
+        let original = get_worktree_detail(&runner, &main, path).await.unwrap();
+        git(&wt, &["update-index", &format!("--{flag}"), "README.md"]);
+        fs::write(wt.join("README.md"), "private local edits\n").unwrap();
+        let detail = get_worktree_detail(&runner, &main, path).await.unwrap();
+        assert!(
+            remove_worktree(&runner, &main, &original.snapshot)
+                .await
+                .is_err(),
+            "{flag}"
+        );
+        assert!(!detail.entry.actions.remove.enabled);
+        assert!(
+            remove_worktree(&runner, &main, &detail.snapshot)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(wt.join("README.md")).unwrap(),
+            "private local edits\n"
+        );
+    }
+}
+
+#[tokio::test]
+async fn prune_respects_configured_expiry_and_invalidates_policy_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_main_repo(&main);
+    let runner = make_runner();
+    let wt = dir.path().join("offline");
+    git(
+        &main,
+        &["worktree", "add", "-b", "offline", wt.to_str().unwrap()],
+    );
+    fs::rename(&wt, dir.path().join("unmounted")).unwrap();
+    git(&main, &["config", "gc.worktreePruneExpire", "3.months.ago"]);
+    let recent = preview_prune(&runner, &main, None).await.unwrap();
+    assert!(recent.candidates.is_empty());
+    assert_eq!(recent.protected_entries.len(), 1);
+    git(&main, &["config", "gc.worktreePruneExpire", "never"]);
+    assert!(matches!(
+        prune_worktrees(&runner, &main, &recent.snapshot_id, None).await,
+        Err(GitError::StaleSnapshot { .. })
+    ));
+    let protected = preview_prune(&runner, &main, None).await.unwrap();
+    assert!(protected.candidates.is_empty());
+    let immediate = preview_prune(&runner, &main, Some("now")).await.unwrap();
+    assert_eq!(immediate.candidates.len(), 1);
+    assert!(tine_git::worktree::paths_equal_platform(
+        Path::new(immediate.candidates[0].worktree_path.as_deref().unwrap()),
+        &fs::canonicalize(dir.path()).unwrap().join("offline")
+    ));
+    assert!(immediate.candidates[0].is_missing);
+}
+
+#[tokio::test]
+async fn rejects_swapped_gitfiles_with_the_same_common_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_main_repo(&main);
+    let runner = make_runner();
+    let a = dir.path().join("left");
+    let b = dir.path().join("right");
+    for wt in [&a, &b] {
+        git(
+            &main,
+            &["worktree", "add", "--detach", wt.to_str().unwrap()],
+        );
+    }
+    fs::copy(b.join(".git"), a.join(".git")).unwrap();
+    assert!(
+        verify_worktree_open_path(&runner, &main, a.to_str().unwrap())
+            .await
+            .is_err()
+    );
+    assert!(detect_worktree_identity(&runner, &a).await.is_err());
+    let broken = get_worktree_detail(&runner, &main, a.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(broken.entry.is_corrupt);
+    assert!(!broken.entry.actions.remove.enabled);
+    assert!(!broken.entry.actions.move_worktree.enabled);
+}
+
+#[tokio::test]
+async fn move_snapshot_rejects_replaced_untracked_paths_with_equal_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_main_repo(&main);
+    let runner = make_runner();
+    let wt = dir.path().join("linked");
+    git(
+        &main,
+        &["worktree", "add", "--detach", wt.to_str().unwrap()],
+    );
+    fs::write(wt.join("old"), "data").unwrap();
+    let original = get_worktree_detail(&runner, &main, wt.to_str().unwrap())
+        .await
+        .unwrap();
+    fs::rename(wt.join("old"), wt.join("new")).unwrap();
+    let dst = dir.path().join("renamed");
+    assert!(matches!(
+        move_worktree(&runner, &main, &original.snapshot, dst.to_str().unwrap()).await,
+        Err(GitError::StaleSnapshot { .. })
+    ));
+    assert!(wt.join("new").is_file());
+}
+
+#[tokio::test]
+async fn create_rejects_a_changed_start_commit_after_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_main_repo(&main);
+    let runner = make_runner();
+    let wt = dir.path().join("linked");
+    let request = WorktreeCreateRequest {
+        mode: WorktreeCreateMode::NewBranch,
+        target_path: wt.to_str().unwrap().into(),
+        branch_name: Some("new-feature".into()),
+        start_point: Some("HEAD".into()),
+    };
+    let preview = preview_create_worktree(&runner, &main, &request)
+        .await
+        .unwrap();
+    assert!(preview.valid);
+    git(&main, &["commit", "--allow-empty", "-qm", "changed start"]);
+    let result = tine_git::worktree::ops::create_worktree_checked(
+        &runner,
+        &main,
+        &request,
+        Some(&preview),
+        Duration::from_secs(30),
+        None,
+    )
+    .await;
+    assert!(matches!(result, Err(GitError::StaleSnapshot { .. })));
+    assert!(!wt.exists());
+    assert!(git(&main, &["branch", "--list", "new-feature"]).is_empty());
+}
+
+#[tokio::test]
+async fn moving_a_parent_does_not_break_nested_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_main_repo(&main);
+    let runner = make_runner();
+    let outer = dir.path().join("outer");
+    let inner = outer.join("inner");
+    for wt in [&outer, &inner] {
+        git(
+            &main,
+            &["worktree", "add", "--detach", wt.to_str().unwrap()],
+        );
+    }
+    let detail = get_worktree_detail(&runner, &main, outer.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(!detail.entry.actions.move_worktree.enabled);
+    let new = dir.path().join("renamed");
+    assert!(
+        move_worktree(&runner, &main, &detail.snapshot, new.to_str().unwrap())
+            .await
+            .is_err()
+    );
+    assert!(inner.join(".git").is_file());
+    assert!(!new.exists());
+}

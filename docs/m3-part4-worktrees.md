@@ -95,7 +95,7 @@ flowchart LR
 | `get_worktree_detail` | `repoId`, `path` | `WorktreeDetail` |
 | `suggest_worktree_path` | `repoId`, `branchOrRef` | `string` |
 | `preview_create_worktree` | `repoId`, `request` | `WorktreeCreatePreview` |
-| `create_worktree` | `repoId`, `request`, `taskId` | `WorktreeActionResult` |
+| `create_worktree` | `repoId`, `request`, `expectedPreview`, `taskId` | `WorktreeActionResult` |
 | `lock_worktree` | `repoId`, `path`, `reason?`, `expectedSnapshot` | `WorktreeActionResult` |
 | `unlock_worktree` | `repoId`, `path`, `expectedSnapshot` | `WorktreeActionResult` |
 | `move_worktree` | `repoId`, `path`, `targetPath`, `expectedSnapshot` | `WorktreeActionResult` |
@@ -123,7 +123,7 @@ flowchart LR
 | 锁定 / 解锁 | `worktree lock [--reason=<reason>] -- <path>` / `worktree unlock -- <path>` |
 | 移动 | `worktree move -- <source> <target>`（无 `--force`，无复制删除兜底） |
 | 安全移除 | `worktree remove -- <path>`（无 `--force`，不删分支） |
-| Prune 预览 / 执行 | `worktree prune --dry-run --verbose [--expire now]` / `worktree prune --verbose [--expire now]` |
+| Prune 预览 / 执行 | `worktree prune --dry-run --verbose --expire=<policy>` / `worktree prune --verbose --expire=<policy>` |
 
 注意：锁定使用 `--reason=<value>` 防止以 `-` 开头的理由被误解析为参数；新分支创建显式传入 `--no-track` 和已解析 OID，避免隐式错误跟踪或覆盖已有分支。
 
@@ -135,7 +135,7 @@ flowchart LR
 - **`try_acquire_worktree_lease`**：在短暂持有 `open_lock` 期间：
   1. 校验预订路径与 `busy_paths` 是否重叠（命中返回 `lockBusy`）；
   2. 收集全部共享 `common_git_dir` 或工作区路径与 `reserved_paths` 重叠的未关闭 `RepoContext`；
-  3. 对 `reject_open_paths`（Move 的源/目标、Remove 的目标）只要匹配到任意已打开或挂起标签即拒绝；
+  3. 对 `reject_open_paths`（Move 的源/目标、Remove 的目标、Prune 可识别的候选路径）只要匹配到任意已打开或挂起标签即拒绝；
   4. 按 `common_write_lock` → `repo_id` 排序后的全部 `ctx.write_lock` 执行非阻塞 `try_lock_owned()`（无死锁、任一失败立即全部释放并返回 `lockBusy`）；
   5. 将预订路径写入 `busy_paths`；租约 `Drop`（含取消或 panic unwind）自动释放所有锁、路径预订与闲置 `common_write_locks`。
 - **`try_acquire_common_ref_write_lease`**（供 `apply_ref_action` 使用）：仅获取 `common_write_lock` 与调用方自身 `write_lock`，既与 worktree 管理操作和兄弟分支操作互斥，又不阻塞其他工作树的独立 `create_commit`。
@@ -179,9 +179,9 @@ flowchart LR
 
 - 列表优先执行 `git worktree list --porcelain -z`（Git 2.36+），遇到不支持 `-z` 的错误自动回退至 `git worktree list --porcelain`，并通过 `unquote_git_path` 正确还原 C 转义与 CRLF 行尾。
 - 起点校验使用 `--end-of-options`（Git 2.24+），路径使用 `--`，锁理由使用 `--reason=<val>`，均兼容 Git 2.30+。
-- Prune 默认遵循 `gc.worktreePruneExpire`（未配置时为 `3.months.ago`），仅在用户显式勾选后传入 `--expire now`。
+- Prune 默认遵循 `gc.worktreePruneExpire`（未配置时为 `3.months.ago`），在预览与执行时均显式传入 `--expire=<policy>`。勾选立即清理会覆盖配置并使用 `now`。
 
-## 15. 自动化测试结果
+## 15. 初次交付的自动化测试结果（复验见第 20 节）
 
 环境：Linux x86_64、Git 2.43.0、Rust stable、Node.js + pnpm + Vitest。
 
@@ -205,7 +205,7 @@ Rust 测试明细：`tine_lib` 31（新增 `worktree_write_lease_coordinates_sha
 
 前端 Vitest 新增：`src/lib/worktreeModel.test.ts`（4 项）与 `src/lib/repoRefresh.test.ts` 扩展（1 项，验证 `refreshRelatedWorktrees` 协同刷新与挂起保护及 `worktreeDetail` 挂起清理）。
 
-## 16. 真实桌面验证结果（Linux Xvfb + 解包 DEB）
+## 16. 初次交付的真实桌面验证结果（Linux Xvfb + 解包 DEB）
 
 直接解包 `target/release/bundle/deb/Tine_0.1.0_amd64.deb` 并运行 `usr/bin/tine`，在 `xvfb-run` + `dbus-run-session` + 隔离 `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_CACHE_HOME` + 临时 Git 仓库 + XTest 鼠标/键盘事件下验证：
 
@@ -217,7 +217,7 @@ Rust 测试明细：`tine_lib` 31（新增 `worktree_write_lease_coordinates_sha
 | WorktreeDetailDialog（ignored / locked / open-in-tab） | Xvfb 桌面点击 + 截图 | 通过：ignored 显示 `Ignored (1)` 且无 `Clean` 徽章、禁用 `Remove…`；locked 显示 `Locked: removable ssd`、`Unlock…` 可用且禁用 `Move…`/`Remove…`；已打开标签显示 `Open in Tine`、`Switch to Tab` 且禁用 `Move…`/`Remove…` |
 | 创建新分支工作树并自动打开标签 | Xvfb 真实点击创建 + 落盘与 `repos.json` 校验 | 通过：`repo-multi-wt-ui-new` 在磁盘创建并检出 `[wt-ui-new]`，自动打开为第 3 个独立标签并写入 `repos.json` 的 `recent`/`openTabs`/`workspaces` |
 | 双击打开 linked worktree 与代理隔离 | Xvfb 双击 + 截图 + `repos.json` | 通过：`wt-01-clean` 独立标签显示 `Direct`（禁用代理），`repo-multi` 保留 `Proxy`（`http://127.0.0.1:7890`），主工作树标记 `MAIN OPEN` |
-| PruneWorktreesDialog 预览 | Xvfb 点击 + 截图 | 通过：正确列出 `wt-missing` 候选、默认 `3.months.ago` 策略、离线磁盘警告与共享仓库作用范围说明 |
+| PruneWorktreesDialog 预览 | Xvfb 点击 + 截图 | 初次交付时界面显示 `3.months.ago`，实际命令未应用保留期限。修复和复验见第 20 节 |
 | `960×640` 小窗口布局 | X11 `XMoveResizeWindow(960, 640)` + 截图 | 通过：弹窗内部滚动条正常、长路径自动换行、顶部标题与底部 `Close` 固定可用 |
 | 关闭全部标签后资源释放 | `Ctrl+W` ×2 + `/proc` 采样 | 通过：回到欢迎页，`tine-watch=0`、`tine-walk=0`、常驻 `git` 子进程为 `0` |
 
@@ -261,3 +261,33 @@ Rust 测试明细：`tine_lib` 31（新增 `worktree_write_lease_coordinates_sha
 - **部分成功恢复**：`Move` 成功后若 `repos.json` 处于只读或未来版本（`version > 1`），Tine 会保留原配置文件并返回部分成功提醒，用户需在打开新路径后手动核对代理与收藏设置。
 - **无 `--force` 与高级修复**：本阶段不提供强制删除、自动删除关联分支、后台自动 prune 或 `git worktree repair` 修复工具。
 - **Prune 提示文案**：`discover.rs` 中警告文案包含反引号（`` `git worktree prune` ``），不影响语义，后续可做纯文本润色。
+
+
+## 20. 2026-12-23 独立复验
+
+基线为 `b06c717`，初次交付为 `9886d3e` 至 `07719d6`。以下结果来自隔离的临时仓库和 XDG 配置，使用 Linux x86_64、Git 2.43.0。
+
+### 修复与回归测试
+
+- **移除时保护本地文件**。实测 `git worktree remove` 会删除带有 `assume-unchanged` 标记的已修改文件。详情与执行前检查 `git ls-files -v -z`，只要磁盘上存在标记为 `assume-unchanged` 或 `skip-worktree` 的文件就拒绝移除。稀疏检出中未落盘的文件不触发此限制。无法核验状态时也会阻止移除。
+- **清理期限与预览一致**。单独运行 `git worktree prune` 会选中刚断开的工作树，即使 `gc.worktreePruneExpire=never`。修复后显式传递策略，策略或候选变化会让旧确认失效。预览无法完整解析时中止，执行后只统计 Git 实际报告的记录。
+- **工作树身份与嵌套目录**。检查 linked worktree 管理记录中的 `gitdir` 是否指回对应的 `.git` 文件。两个工作树互换指针后，拒绝从管理界面打开、移动或移除异常目录。外层目录包含同一仓库的其他工作树时，也会阻止移动和移除。
+- **过期请求**。创建时在取得写锁后重新解析起始提交、目标路径和分支，并与已确认的预览核对。详情快照加入 Git 状态原始输出的摘要，未跟踪文件更名后即使数量相同也需重新确认。该摘要不包含文件内容。
+- **移动对话框**。目录选择器让用户选择父目录，自动附加原目录名。可编辑最终路径。移动和移除后的提示补充配置迁移警告。
+
+### 桌面操作与实测
+
+| 场景 | 复验结果 |
+| --- | --- |
+| 在侧栏和提交图右键菜单创建 | 两个入口均成功创建并切换到独立标签。切回主标签后，界面动作状态与后端 IPC 均拒绝移除已挂起的工作树。 |
+| 锁定、解锁与 F5 | 界面锁定和解锁成功。外部执行 `git worktree lock --reason external` 后按 F5，详情显示外部锁定原因，并可解锁。 |
+| 移动及移除 | 移动到含空格和中文的路径，确认独立代理设置和未知扩展字段迁移。移除后原分支仍存在。 |
+| 清理离线记录 | 默认预览排除刚离线的记录。勾选立即清理后仅出现一项，确认后记录移除，分支保留。 |
+| 多工作树 | 恢复 10 个标签后，主仓库和 12 个 linked worktree 均正确识别。单次桌面 IPC 列表读取约 16 ms，打开详情成功。 |
+
+### 本地检查
+
+- Rust 默认配置和 `core.autocrlf=true` 两轮各通过 274 项。隔离系统和全局 Git 配置、开启 `user.useConfigOnly` 并设置 `NO_PROXY=*` 和 `no_proxy=*` 后，12 项工作树测试与 8 项网络代理相关测试通过。
+- 前端 22 个测试文件共 143 项通过。Rustfmt、Clippy、类型检查、工作区构建、前端生产构建及 `git diff --check` 均通过。
+- 重新构建 8.99 MiB 的 Linux DEB，解包启动后在 960×640 窗口确认侧栏显示 13 个工作树及中文目录名，打开详情核对独立 Git 目录、共享目录、分支和提交。
+- Windows 与 macOS 真机桌面、Git 2.30 实机及物理移动硬盘离线场景仍未实测。离线测试通过将临时工作树目录移至其他路径模拟。

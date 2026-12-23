@@ -99,6 +99,11 @@ pub async fn detect_worktree_identity(
     let common_dir_str = simplify_path_key(&common_dir);
     let is_main = paths_equal_platform(&git_dir, &common_dir);
     let root_path = worktree_path.clone().unwrap_or_else(|| git_dir_str.clone());
+    if !is_main && !registration_matches(&git_dir, Path::new(&root_path)) {
+        return Err(GitError::StaleSnapshot {
+            message: "The linked worktree registration no longer points to this directory.".into(),
+        });
+    }
 
     Ok(WorktreeIdentityInfo {
         worktree_path,
@@ -109,6 +114,20 @@ pub async fn detect_worktree_identity(
         is_bare,
         is_linked: !is_main,
     })
+}
+
+// Git can store gitdir as an absolute path or relative to the admin directory.
+fn linked_gitfile(admin: &Path) -> Option<PathBuf> {
+    let raw = fs::read_to_string(admin.join("gitdir")).ok()?;
+    let raw = raw.trim_end_matches(['\r', '\n']);
+    if Path::new(raw).file_name()? != ".git" {
+        return None;
+    }
+    Some(resolve_rev_parse_path(admin, raw))
+}
+
+fn registration_matches(admin: &Path, root: &Path) -> bool {
+    linked_gitfile(admin).is_some_and(|path| paths_equal_platform(&path, &root.join(".git")))
 }
 
 /// Lists raw porcelain records from `git worktree list --porcelain -z`, falling back
@@ -363,7 +382,15 @@ async fn probe_worktree_entry(
         return outcome;
     }
 
-    outcome.is_main_confirmed = Some(paths_equal_platform(&wt_git_dir, &wt_common_dir));
+    // Two siblings can point at the same common directory even if their
+    // .git files were accidentally swapped. Check Git's reverse link too.
+    let is_main = paths_equal_platform(&wt_git_dir, &wt_common_dir);
+    if is_main != is_first || (!is_main && !registration_matches(&wt_git_dir, &canonical_wt)) {
+        outcome.is_corrupt = true;
+        outcome.unavailable_reason = Some("Worktree registration does not point back to this directory. Check the worktree before continuing.".into());
+        return outcome;
+    }
+    outcome.is_main_confirmed = Some(is_main);
     outcome.operation = detect_operation_in_git_dir(&wt_git_dir);
     outcome.git_dir = Some(wt_git_dir);
 
@@ -392,10 +419,6 @@ async fn probe_worktree_entry(
                 redact_text(&err.to_serializable().message)
             ));
         }
-    }
-
-    if outcome.is_main_confirmed.is_none() && is_first {
-        outcome.is_main_confirmed = Some(true);
     }
 
     outcome
@@ -754,6 +777,7 @@ fn build_snapshot(
     ignored_count: usize,
     has_detached_unique_commit: bool,
     initialized_submodules: &[String],
+    status_digest: &str,
 ) -> WorktreeSnapshot {
     let mut sorted_subs = initialized_submodules.to_vec();
     sorted_subs.sort();
@@ -783,6 +807,7 @@ fn build_snapshot(
         entry.operation_in_progress,
         has_detached_unique_commit,
         sorted_subs,
+        status_digest,
     ]);
     let snapshot_id = sha256_hex(payload.to_string().as_bytes());
     WorktreeSnapshot {
@@ -833,7 +858,7 @@ pub async fn get_worktree_detail(
     let target_canon =
         fs::canonicalize(target_trimmed).unwrap_or_else(|_| PathBuf::from(target_trimmed));
     let mut entry = entries
-        .into_iter()
+        .iter()
         .find(|e| {
             paths_equal_platform(Path::new(&e.path), &target_canon)
                 || paths_equal_platform(Path::new(&e.raw_path), Path::new(target_trimmed))
@@ -841,6 +866,7 @@ pub async fn get_worktree_detail(
                     .as_deref()
                     .is_some_and(|c| paths_equal_platform(Path::new(c), &target_canon))
         })
+        .cloned()
         .ok_or_else(|| GitError::StaleSnapshot {
             message: format!(
                 "Worktree '{target_trimmed}' was not found. Refresh the worktree list."
@@ -876,6 +902,22 @@ pub async fn get_worktree_detail(
         ));
     }
 
+    // Moving an outer worktree would leave nested worktrees registered at
+    // their old locations, even when ignored by the outer checkout.
+    if entries.iter().any(|other| {
+        let root = Path::new(&entry.path);
+        let path = Path::new(&other.path);
+        !paths_equal_platform(root, path)
+            && path
+                .ancestors()
+                .skip(1)
+                .any(|parent| paths_equal_platform(root, parent))
+    }) {
+        let message = "Another registered worktree is nested inside this directory. Move it first.";
+        move_blockers.push(message.into());
+        removal_blockers.push(message.into());
+    }
+
     let accessible_valid = !entry.is_bare
         && !entry.is_missing
         && !entry.is_inaccessible
@@ -883,7 +925,8 @@ pub async fn get_worktree_detail(
         && entry.unavailable_reason.is_none()
         && !entry.has_invalid_utf8;
 
-    let mut deep_status_failed = false;
+    let mut status_digest = String::new();
+    let mut deep_status_failed = entry.unavailable_reason.is_some();
     if accessible_valid {
         let wt_dir = Path::new(entry.canonical_path.as_deref().unwrap_or(&entry.path));
         // Independently detect ignored files (normal `git status` omits them, yet `git worktree remove`
@@ -904,6 +947,7 @@ pub async fn get_worktree_detail(
             .await
         {
             Ok(out) => {
+                status_digest = sha256_hex(&out.stdout);
                 let counts = parse_status_v2_counts_with_ignored(&out.stdout);
                 entry.staged_count = counts.staged_count;
                 entry.unstaged_count = counts.unstaged_count;
@@ -928,6 +972,27 @@ pub async fn get_worktree_detail(
                 safety_warnings.push(msg.clone());
                 entry.unavailable_reason = Some(msg);
                 entry.flags.unavailable = true;
+            }
+        }
+
+        // Git can delete local edits hidden by these index flags even without
+        // --force. Absent skip-worktree files are normal in sparse checkouts.
+        match runner.run_read(wt_dir, &["ls-files", "-v", "-z"]).await {
+            Ok(out) => {
+                let hidden = out.stdout.split(|b| *b == 0).any(|record| {
+                    let Some(&tag) = record.first() else { return false; };
+                    if tag != b'S' && !tag.is_ascii_lowercase() { return false; }
+                    let Some(path) = record.get(2..).and_then(|p| std::str::from_utf8(p).ok()) else {
+                        return true;
+                    };
+                    !matches!(fs::symlink_metadata(wt_dir.join(path)), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+                });
+                if hidden {
+                    removal_blockers.push("Files marked assume-unchanged or skip-worktree may contain hidden edits. Review the files and clear these index flags before removal.".into());
+                }
+            }
+            Err(_) => {
+                removal_blockers.push("Unable to check for files hidden by Git index flags.".into())
             }
         }
 
@@ -1096,6 +1161,7 @@ pub async fn get_worktree_detail(
         ignored_count,
         has_detached_unique_commit,
         &initialized_submodule_paths,
+        &status_digest,
     );
 
     let identity = detect_worktree_identity(runner, repo_path).await?;
@@ -1145,6 +1211,8 @@ pub async fn preview_prune(
     let identity = detect_worktree_identity(runner, repo_path).await?;
     let worktrees = list_worktrees(runner, repo_path).await?;
 
+    // Standalone worktree prune does not apply gc.worktreePruneExpire.
+    // Always pass an explicit expiry, including in dry-run mode.
     let configured_expire = runner
         .run_read(repo_path, &["config", "--get", "gc.worktreePruneExpire"])
         .await
@@ -1152,21 +1220,15 @@ pub async fn preview_prune(
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let policy = expire_arg
+        .or(configured_expire.as_deref())
+        .unwrap_or("3.months.ago");
     let effective_expire_label = match expire_arg {
-        Some("now") => {
-            "now (expire immediately — removes all unlocked missing/stale records)".into()
-        }
-        _ => match configured_expire {
-            Some(val) => format!("Repository default (gc.worktreePruneExpire = {val})"),
-            None => "Git default (gc.worktreePruneExpire = 3.months.ago)".into(),
-        },
+        Some("now") => "now (expire immediately)".to_string(),
+        _ => format!("gc.worktreePruneExpire = {policy}"),
     };
-
-    let mut args = vec!["worktree", "prune", "--dry-run", "--verbose"];
-    if let Some(exp) = expire_arg {
-        args.push("--expire");
-        args.push(exp);
-    }
+    let expiry = format!("--expire={policy}");
+    let args = ["worktree", "prune", "--dry-run", "--verbose", &expiry];
     let out = runner.run_read(repo_path, &args).await?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = out.stderr.as_str();
@@ -1189,6 +1251,12 @@ pub async fn preview_prune(
     }
 
     let parsed_lines = parse_worktree_prune_verbose(&combined);
+    if parsed_lines.len() != combined.lines().filter(|s| !s.trim().is_empty()).count() {
+        return Err(GitError::InvalidInput {
+            message: "Git returned unexpected prune output. Check the command log before retrying."
+                .into(),
+        });
+    }
     let mut candidates = Vec::new();
     let mut candidate_paths = HashSet::new();
     for line in parsed_lines {
@@ -1198,21 +1266,18 @@ pub async fn preview_prune(
             .and_then(|key| path_by_admin.get(key))
             .copied();
         let wt_path = matched.map(|w| w.path.clone()).or_else(|| {
-            // Try reading `<common_dir>/<admin_dir>/gitdir` for orphaned stale admin entries.
-            let admin = line.admin_dir.as_deref()?;
-            let gitdir_file = Path::new(&identity.common_dir).join(admin).join("gitdir");
-            fs::read_to_string(gitdir_file).ok().and_then(|raw| {
-                let trimmed = raw.trim();
-                let p = Path::new(trimmed);
-                let parent = if p.file_name().is_some_and(|n| n == ".git") {
-                    p.parent()
-                } else {
-                    Some(p)
-                }?;
-                Some(simplify_path_key(parent))
-            })
+            // Missing worktrees have no live git_dir probe.
+            let admin = Path::new(&identity.common_dir).join(line.admin_dir.as_deref()?);
+            let file = linked_gitfile(&admin)?;
+            Some(simplify_path_key(file.parent()?))
         });
-        if let Some(ref p) = wt_path {
+        let matched = matched.or_else(|| {
+            let target = Path::new(wt_path.as_deref()?);
+            worktrees
+                .iter()
+                .find(|wt| paths_equal_platform(Path::new(&wt.path), target))
+        });
+        if let Some(p) = matched.map(|wt| &wt.path).or(wt_path.as_ref()) {
             candidate_paths.insert(p.clone());
         }
         candidates.push(WorktreePruneCandidate {
@@ -1297,9 +1362,18 @@ pub async fn preview_prune(
     let snapshot_payload = serde_json::json!([
         identity.common_dir,
         expire_arg,
+        policy,
         candidates
             .iter()
-            .map(|c| (&c.admin_dir, &c.worktree_path, &c.reason))
+            .map(|c| (
+                &c.admin_dir,
+                &c.worktree_path,
+                &c.reason,
+                c.is_locked,
+                c.is_missing,
+                c.is_corrupt,
+                c.is_inaccessible
+            ))
             .collect::<Vec<_>>(),
         protected_entries
             .iter()
@@ -1310,7 +1384,7 @@ pub async fn preview_prune(
 
     Ok(WorktreePrunePreview {
         common_dir: identity.common_dir,
-        expire: expire_arg.map(str::to_string),
+        expire: Some(policy.to_string()),
         effective_expire_label,
         candidates,
         protected_entries,

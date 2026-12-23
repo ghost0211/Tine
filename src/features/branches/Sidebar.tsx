@@ -29,8 +29,11 @@ import {
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { titles, trackingName } from "./actions";
-import { RefDialog } from "./RefDialog";
 import type { CreateWorktreeInitial } from "@/features/worktrees/WorktreeDialogs";
+
+const RefDialog = lazy(() =>
+  import("./RefDialog").then((m) => ({ default: m.RefDialog })),
+);
 
 const SubmodulesSection = lazy(() =>
   import("@/features/submodules/SubmodulesSection").then((m) => ({ default: m.SubmodulesSection })),
@@ -576,7 +579,11 @@ export function Sidebar({
         </Group>
       </div>
 
-      {action && <RefDialog repo={repo} action={action} onClose={() => setAction(null)} />}
+      {action && (
+        <Suspense fallback={null}>
+          <RefDialog repo={repo} action={action} onClose={() => setAction(null)} />
+        </Suspense>
+      )}
     </aside>
   );
 }

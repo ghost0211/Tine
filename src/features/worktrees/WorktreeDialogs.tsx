@@ -26,6 +26,7 @@ import type {
 import {
   formatWorktreeOid,
   validateCreateWorktreeClient,
+  worktreeMoveDestination,
 } from "@/lib/worktreeModel";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 
@@ -156,7 +157,7 @@ export function CreateWorktreeDialog({
   }, [localBranches, worktrees]);
 
   const [mode, setMode] = useState<WorktreeCreateMode>(
-    initial?.mode ?? (defaultExisting && !initial?.startPoint ? "newBranch" : "newBranch"),
+    initial?.mode ?? "newBranch",
   );
   const [branchName, setBranchName] = useState(
     initial?.branchName ??
@@ -178,6 +179,7 @@ export function CreateWorktreeDialog({
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const previewSeqRef = useRef(0);
+  const [previewRevision, setPreviewRevision] = useState(0);
 
   // Suggest a path when the user changes branch/start-point before editing target manually.
   const suggestSource =
@@ -204,11 +206,12 @@ export function CreateWorktreeDialog({
 
   // Debounced backend validation & OID resolution preview.
   useEffect(() => {
+    const seq = ++previewSeqRef.current;
+    setPreview(null);
     if (!ipc.isDesktop() || !targetPath.trim()) {
-      setPreview(null);
+      setPreviewLoading(false);
       return;
     }
-    const seq = ++previewSeqRef.current;
     setPreviewLoading(true);
     const timer = window.setTimeout(() => {
       void ipc
@@ -221,15 +224,15 @@ export function CreateWorktreeDialog({
         .then((res) => {
           if (previewSeqRef.current === seq) setPreview(res);
         })
-        .catch(() => {
-          if (previewSeqRef.current === seq) setPreview(null);
+        .catch((err) => {
+          if (previewSeqRef.current === seq) setError(normalizeAppError(err).message);
         })
         .finally(() => {
           if (previewSeqRef.current === seq) setPreviewLoading(false);
         });
     }, 240);
     return () => window.clearTimeout(timer);
-  }, [branchName, mode, repoId, startPoint, targetPath]);
+  }, [branchName, mode, repoId, startPoint, targetPath, previewRevision]);
 
   const clientErrors = useMemo(
     () =>
@@ -252,7 +255,7 @@ export function CreateWorktreeDialog({
     !previewLoading &&
     targetPath.trim().length > 0 &&
     clientErrors.length === 0 &&
-    (preview === null || preview.valid);
+    preview?.valid === true;
 
   const browse = async () => {
     try {
@@ -295,7 +298,7 @@ export function CreateWorktreeDialog({
   };
 
   const submit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || !preview) return;
     const id = `wt-create-${Date.now()}`;
     setBusy(true);
     setStopping(false);
@@ -310,10 +313,12 @@ export function CreateWorktreeDialog({
           branchName: mode === "detached" ? null : branchName.trim() || null,
           startPoint: mode === "existingBranch" ? null : startPoint.trim() || null,
         },
+        preview,
         id,
       );
       onCreated(res, openAfterCreate);
     } catch (err) {
+      setPreviewRevision((revision) => revision + 1);
       setError(normalizeAppError(err).message);
     } finally {
       setBusy(false);
@@ -832,8 +837,8 @@ export function MoveWorktreeDialog({
 
   const browse = async () => {
     try {
-      const selected = await ipc.pickDirectory({ title: "Select Destination Directory" });
-      if (selected) setTargetPath(selected);
+      const selected = await ipc.pickDirectory({ title: "Choose Destination Parent Folder" });
+      if (selected) setTargetPath(worktreeMoveDestination(selected, detail.entry.path));
     } catch (err) {
       setError(normalizeAppError(err).message);
     }
@@ -961,7 +966,7 @@ export function MoveWorktreeDialog({
           </div>
         </div>
         <p className="leading-5 text-slate-400">
-          Uses official <code className="font-mono text-slate-200">git worktree move</code> (never copies and deletes). After moving, Tine migrates recent, favorite, workspace, and per-worktree proxy settings without overwriting existing target settings.
+          Browse selects the parent folder. Enter a new folder name if needed. Tine moves the worktree and updates saved paths while preserving existing destination settings.
         </p>
         {detail.moveBlockers.length > 0 && (
           <div className="rounded-md border border-rose-500/40 bg-rose-950/30 p-2.5 text-rose-200">

@@ -394,20 +394,21 @@ pub fn parse_worktree_prune_verbose(output: &str) -> Vec<ParsedPruneLine> {
         if trimmed.is_empty() {
             continue;
         }
-        let body = trimmed.strip_prefix("Removing ").unwrap_or(trimmed);
-        if let Some((admin_dir, reason)) = body.split_once(':') {
-            lines.push(ParsedPruneLine {
-                admin_dir: Some(admin_dir.trim().to_string()).filter(|s| !s.is_empty()),
-                reason: reason.trim().to_string(),
-                raw_line: trimmed.to_string(),
-            });
-        } else {
-            lines.push(ParsedPruneLine {
-                admin_dir: None,
-                reason: trimmed.to_string(),
-                raw_line: trimmed.to_string(),
-            });
+        // Diagnostics (e.g. warnings about config) are not prune candidates.
+        let Some(body) = trimmed.strip_prefix("Removing worktrees/") else {
+            continue;
+        };
+        let Some((name, reason)) = body.split_once(": ") else {
+            continue;
+        };
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+            continue;
         }
+        lines.push(ParsedPruneLine {
+            admin_dir: Some(format!("worktrees/{name}")),
+            reason: reason.trim().to_string(),
+            raw_line: trimmed.to_string(),
+        });
     }
     lines
 }

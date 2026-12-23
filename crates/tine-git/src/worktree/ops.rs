@@ -685,7 +685,25 @@ pub async fn create_worktree(
     cmd_timeout: Duration,
     cancel: Option<watch::Receiver<bool>>,
 ) -> Result<WorktreeActionResult> {
+    create_worktree_checked(runner, repo_path, request, None, cmd_timeout, cancel).await
+}
+
+/// Confirm both the resolved destination and the starting commit under the write lease.
+pub async fn create_worktree_checked(
+    runner: &GitCommandRunner,
+    repo_path: &Path,
+    request: &WorktreeCreateRequest,
+    expected: Option<&WorktreeCreatePreview>,
+    cmd_timeout: Duration,
+    cancel: Option<watch::Receiver<bool>>,
+) -> Result<WorktreeActionResult> {
     let prepared = prepare_create(runner, repo_path, request).await?;
+    if expected.is_some_and(|preview| preview != &prepared.preview) {
+        return Err(GitError::StaleSnapshot {
+            message: "The start point, path or branch changed. Refresh the preview and try again."
+                .into(),
+        });
+    }
     if !prepared.preview.valid {
         return Err(GitError::InvalidInput {
             message: prepared.preview.errors.join(" "),
@@ -979,11 +997,12 @@ pub async fn prune_worktrees(
         });
     }
 
-    let mut args = vec!["worktree", "prune", "--verbose"];
-    if let Some(exp) = expire_arg {
-        args.push("--expire");
-        args.push(exp);
-    }
+    let policy = preview
+        .expire
+        .as_deref()
+        .ok_or_else(|| GitError::Internal("Missing prune expiry".into()))?;
+    let expiry = format!("--expire={policy}");
+    let args = ["worktree", "prune", "--verbose", &expiry];
     let out = runner.run_write(repo_path, &args, None).await?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = out.stderr;
@@ -995,16 +1014,22 @@ pub async fn prune_worktrees(
         format!("{stdout}\n{stderr}")
     };
     let parsed = parse_worktree_prune_verbose(&combined);
-    let removed_paths: Vec<String> = preview
-        .candidates
+    let removed_paths: Vec<String> = parsed
         .iter()
-        .filter_map(|c| c.worktree_path.clone().or_else(|| c.admin_dir.clone()))
+        .filter_map(|line| {
+            let key = line.admin_dir.as_deref()?;
+            let candidate = preview
+                .candidates
+                .iter()
+                .find(|c| c.admin_dir.as_deref() == Some(key));
+            Some(
+                candidate
+                    .and_then(|c| c.worktree_path.clone())
+                    .unwrap_or_else(|| key.to_string()),
+            )
+        })
         .collect();
-    let removed_count = if parsed.is_empty() {
-        removed_paths.len()
-    } else {
-        parsed.len()
-    };
+    let removed_count = removed_paths.len();
 
     Ok(WorktreePruneResult {
         removed_count,

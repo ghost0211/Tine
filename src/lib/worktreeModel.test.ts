@@ -9,6 +9,7 @@ import {
   resolveWorktreeOpenTab,
   validateCreateWorktreeClient,
   worktreePrimaryLabel,
+  worktreeMoveDestination,
 } from "./worktreeModel";
 
 function makeEntry(overrides: Partial<WorktreeEntry> = {}): WorktreeEntry {
@@ -271,4 +272,11 @@ describe("worktreeModel", () => {
     expect(isRepoStillActiveForAsync("r2", 4, 5, open)).toBe(false);
     expect(isRepoStillActiveForAsync("closed", 5, 5, open)).toBe(false);
   });
+});
+
+it("appends the worktree folder to the selected destination parent", () => {
+  expect(worktreeMoveDestination("/repos/", "/src/中文 space")).toBe("/repos/中文 space");
+  expect(worktreeMoveDestination("/", "/src/demo")).toBe("/demo");
+  expect(worktreeMoveDestination("D:\\", "C:\\src\\demo")).toBe("D:\\demo");
+  expect(worktreeMoveDestination("\\\\share\\repos", "C:/src/demo")).toBe("\\\\share\\repos\\demo");
 });

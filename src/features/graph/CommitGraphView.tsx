@@ -27,9 +27,13 @@ import { useUiStore } from "@/stores/uiStore";
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
 import { returnToSuspendedHistory } from "@/features/history/openHistory";
 import { useHistoryStore } from "@/features/history/historyStore";
-import { CommitContextMenu, type CommitContextTarget } from "./CommitContextMenu";
+import type { CommitContextTarget } from "./CommitContextMenu";
 import { GraphLaneCell } from "./GraphLaneCell";
 import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
+
+const CommitContextMenu = lazy(() =>
+  import("./CommitContextMenu").then((m) => ({ default: m.CommitContextMenu })),
+);
 
 const CommitOperationDialog = lazy(() =>
   import("@/features/commit-operation/CommitOperationDialog").then((module) => ({ default: module.CommitOperationDialog })),
@@ -612,15 +616,17 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       )}
 
       {contextMenu && (
-        <CommitContextMenu
-          target={contextMenu.target}
-          x={contextMenu.x}
-          y={contextMenu.y}
-          onClose={() => setContextMenu(null)}
-          onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
-          onRevert={(oid) => openOperationDialog("revert", oid)}
-          onCreateWorktree={(oid) => setWorktreeCommitOid(oid)}
-        />
+        <Suspense fallback={null}>
+          <CommitContextMenu
+            target={contextMenu.target}
+            x={contextMenu.x}
+            y={contextMenu.y}
+            onClose={() => setContextMenu(null)}
+            onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
+            onRevert={(oid) => openOperationDialog("revert", oid)}
+            onCreateWorktree={(oid) => setWorktreeCommitOid(oid)}
+          />
+        </Suspense>
       )}
 
       {worktreeCommitOid && repoForWorktree && (

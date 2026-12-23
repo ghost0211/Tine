@@ -104,7 +104,8 @@ pub fn paths_equal_platform(a: &Path, b: &Path) -> bool {
     let sb = simplify_path_key(b);
     #[cfg(windows)]
     {
-        sa.eq_ignore_ascii_case(&sb)
+        sa.replace('/', "\\")
+            .eq_ignore_ascii_case(&sb.replace('/', "\\"))
     }
     #[cfg(not(windows))]
     {

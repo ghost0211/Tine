@@ -31,6 +31,12 @@ export function worktreeFolderName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
+/** Git move requires a new path. The directory picker selects its parent. */
+export function worktreeMoveDestination(parent: string, source: string): string {
+  const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
+  return parent.replace(/[\\/]+$/, "") + separator + worktreeFolderName(source);
+}
+
 export function operationLabel(kind: RepoOperationKind): string {
   switch (kind) {
     case "rebase":

@@ -176,6 +176,7 @@ pub async fn create_worktree(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
     request: WorktreeCreateRequest,
+    expected_preview: WorktreeCreatePreview,
     task_id: String,
 ) -> Result<WorktreeActionResult, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
@@ -192,10 +193,11 @@ pub async fn create_worktree(
         &[],
     )?;
     let task = WorktreeTaskGuard::new(Arc::clone(&state), &repo_id, task_id)?;
-    worktree::create_worktree(
+    worktree::ops::create_worktree_checked(
         &runner,
         &repo_path,
         &request,
+        Some(&expected_preview),
         WORKTREE_CREATE_TIMEOUT,
         Some(task.receiver()),
     )
@@ -286,13 +288,15 @@ pub async fn move_worktree(
             .map_err(|e| e.to_serializable())?;
 
     let reserved = [source_pb.clone(), resolved_target.clone()];
-    let reject_open = [source_pb, resolved_target];
+    let reject_open = [source_pb, resolved_target.clone()];
     let _lease =
         Arc::clone(&state).try_acquire_worktree_lease(&repo_id, &reserved, &reject_open)?;
 
-    let mut result = worktree::move_worktree(&runner, &repo_path, &expected_snapshot, &target_path)
-        .await
-        .map_err(|e| e.to_serializable())?;
+    let reserved_target = tine_git::submodule::path::simplify_path_key(&resolved_target);
+    let mut result =
+        worktree::move_worktree(&runner, &repo_path, &expected_snapshot, &reserved_target)
+            .await
+            .map_err(|e| e.to_serializable())?;
 
     // Migrate repos.json entries after Git succeeds. Never report the Git move
     // as failed if only the configuration migration fails.
@@ -427,8 +431,22 @@ pub async fn prune_worktrees(
 ) -> Result<WorktreePruneResult, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
-    let _lease = Arc::clone(&state).try_acquire_worktree_lease(&repo_id, &[], &[])?;
     let runner = state.runner();
+    let preview = worktree::preview_prune(&runner, &repo_path, expire.as_deref())
+        .await
+        .map_err(|e| e.to_serializable())?;
+    if preview.snapshot_id != expected_snapshot_id {
+        return Err(GitError::StaleSnapshot {
+            message: "Prune candidates changed. Review a fresh preview.".into(),
+        }
+        .to_serializable());
+    }
+    let paths: Vec<PathBuf> = preview
+        .candidates
+        .iter()
+        .filter_map(|candidate| candidate.worktree_path.as_ref().map(PathBuf::from))
+        .collect();
+    let _lease = Arc::clone(&state).try_acquire_worktree_lease(&repo_id, &paths, &paths)?;
     worktree::prune_worktrees(
         &runner,
         &repo_path,

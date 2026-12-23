@@ -664,9 +664,10 @@ export const ipc = {
   createWorktree: (
     repoId: string,
     request: WorktreeCreateRequest,
+    expectedPreview: WorktreeCreatePreview,
     taskId: string,
   ): Promise<WorktreeActionResult> =>
-    call<WorktreeActionResult>("create_worktree", { repoId, request, taskId }),
+    call<WorktreeActionResult>("create_worktree", { repoId, request, expectedPreview, taskId }),
 
   lockWorktree: (
     repoId: string,

@@ -707,7 +707,7 @@ export function WorktreesSection({
               setActionDialog(null);
               setDetailPath(null);
               void afterMutation(
-                res.message,
+                [res.message, ...res.warnings].join(" "),
                 res.warnings.length > 0 || res.configMigrationFailed
                   ? "warning"
                   : "success",
@@ -727,7 +727,7 @@ export function WorktreesSection({
               setActionDialog(null);
               setDetailPath(null);
               void afterMutation(
-                res.message,
+                [res.message, ...res.warnings].join(" "),
                 res.warnings.length > 0 ? "warning" : "success",
               );
             }}
