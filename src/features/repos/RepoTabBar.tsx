@@ -357,6 +357,9 @@ export function RepoTabBar({
     window.addEventListener("pointercancel", cancel, true);
   };
 
+  // Restoring or reordering tabs can move the active item without changing
+  // either its id or the number of open repositories.
+  const tabOrder = openRepos.map((repo) => repo.repoId).join(",");
   useEffect(() => {
     if (!activeRepoId) return;
     const container = scrollRef.current;
@@ -364,8 +367,14 @@ export function RepoTabBar({
     const node = container.querySelector<HTMLElement>(
       `[data-tab-repo-id="${activeRepoId}"]`,
     );
-    node?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeRepoId, openRepos.length]);
+    if (!node) return;
+    const reveal = () => node.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(container);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeRepoId, tabOrder]);
 
   const scrollTabs = (direction: -1 | 1) => {
     scrollRef.current?.scrollBy({ left: direction * 240, behavior: "smooth" });
