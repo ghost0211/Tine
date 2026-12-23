@@ -283,10 +283,14 @@ pub fn validate_target_path(
         }
     }
 
-    // Ensure the target does not collide with an already registered worktree path.
+    // A missing registered worktree may use an alias (including a Windows
+    // short name) for an existing ancestor. Resolve both sides identically.
     for existing in existing_worktree_paths {
-        let existing_norm = fs::canonicalize(existing).unwrap_or_else(|_| existing.clone());
-        if paths_equal_platform(&resolved, &existing_norm) {
+        let existing_norm =
+            normalize_existing_or_parent(existing).unwrap_or_else(|_| existing.clone());
+        if paths_equal_platform(raw_path, existing)
+            || paths_equal_platform(&resolved, &existing_norm)
+        {
             return Err(GitError::InvalidInput {
                 message: format!(
                     "Target path conflicts with an existing worktree: {}",
@@ -455,6 +459,19 @@ mod tests {
 
         #[cfg(unix)]
         {
+            let parent_alias = dir.path().join("parent-alias");
+            std::os::unix::fs::symlink(dir.path(), &parent_alias).unwrap();
+            let registered = parent_alias.join("existing-wt");
+            assert!(
+                validate_target_path(
+                    existing.to_str().unwrap(),
+                    &[registered],
+                    &git_dir,
+                    &common_dir,
+                    true
+                )
+                .is_err()
+            );
             // Symlink leaf rejected.
             let link = dir.path().join("sym-wt");
             let real_outside = dir.path().join("real-outside");

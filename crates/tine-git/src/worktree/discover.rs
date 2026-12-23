@@ -20,7 +20,7 @@ use super::parse::{
     parse_status_v2_counts_with_ignored, parse_worktree_list_porcelain,
     parse_worktree_list_porcelain_z, parse_worktree_prune_verbose, short_branch_name,
 };
-use super::path::{paths_equal_platform, validate_target_path};
+use super::path::{normalize_existing_or_parent, paths_equal_platform, validate_target_path};
 use super::types::{
     MAX_CONCURRENT_WORKTREE_PROBES, WorktreeActionAvailability, WorktreeActionCapabilities,
     WorktreeDetail, WorktreeEntry, WorktreeIdentityInfo, WorktreePruneCandidate,
@@ -123,7 +123,8 @@ fn linked_gitfile(admin: &Path) -> Option<PathBuf> {
     if Path::new(raw).file_name()? != ".git" {
         return None;
     }
-    Some(resolve_rev_parse_path(admin, raw))
+    let file = resolve_rev_parse_path(admin, raw);
+    Some(normalize_existing_or_parent(&file).unwrap_or(file))
 }
 
 fn registration_matches(admin: &Path, root: &Path) -> bool {
@@ -272,6 +273,9 @@ async fn probe_worktree_entry(
         Ok(m) => m,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             outcome.is_missing = true;
+            outcome.canonical_path = normalize_existing_or_parent(wt_path)
+                .ok()
+                .map(|p| simplify_path_key(&p));
             outcome.unavailable_reason =
                 Some("Worktree directory is missing or temporarily offline.".into());
             return outcome;
