@@ -162,13 +162,24 @@ pub async fn preview_submodule_sync(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
     path: Option<String>,
+    parent_chain: Option<Vec<String>>,
     recursive: Option<bool>,
 ) -> Result<Vec<SubmoduleSyncPreviewItem>, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let runner = state.runner();
-    submodule::preview_sync_urls(
+    let root = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    let (workdir, git_dir) = resolve_nested_workdir(
         &runner,
-        &ctx.handle,
+        &root,
+        &ctx.canonical_git_dir,
+        &parent_chain.unwrap_or_default(),
+    )
+    .await
+    .map_err(|e| e.to_serializable())?;
+    submodule::discover::preview_sync_in_dir(
+        &runner,
+        &workdir,
+        &git_dir,
         path.as_deref(),
         recursive.unwrap_or(false),
     )
@@ -317,22 +328,51 @@ pub async fn sync_submodules(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
     path: Option<String>,
+    parent_chain: Option<Vec<String>>,
+    expected_snapshots: Vec<String>,
     recursive: Option<bool>,
 ) -> Result<SubmoduleBatchResult, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let root_workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-    let lock_target: PathBuf = if let Some(ref p) = path {
-        submodule::resolve_safe_submodule_dir(&root_workdir, p).map_err(|e| e.to_serializable())?
-    } else {
-        root_workdir.clone()
-    };
-    let _lease =
-        Arc::clone(&state).try_acquire_submodule_write_lease(&repo_id, &[lock_target], false)?;
     let runner = state.runner();
-    submodule::sync_submodules(
+    let (workdir, git_dir) = resolve_nested_workdir(
         &runner,
         &root_workdir,
         &ctx.canonical_git_dir,
+        &parent_chain.unwrap_or_default(),
+    )
+    .await
+    .map_err(|e| e.to_serializable())?;
+    let lock_target: PathBuf = if let Some(ref p) = path {
+        submodule::resolve_safe_submodule_dir(&workdir, p).map_err(|e| e.to_serializable())?
+    } else {
+        workdir.clone()
+    };
+    let _lease =
+        Arc::clone(&state).try_acquire_submodule_write_lease(&repo_id, &[lock_target], false)?;
+    let preview = submodule::discover::preview_sync_in_dir(
+        &runner,
+        &workdir,
+        &git_dir,
+        path.as_deref(),
+        recursive.unwrap_or(false),
+    )
+    .await
+    .map_err(|e| e.to_serializable())?;
+    if preview
+        .iter()
+        .map(|item| &item.snapshot_id)
+        .ne(expected_snapshots.iter())
+    {
+        return Err(GitError::StaleSnapshot {
+            message: "The submodule URLs changed. Review a fresh preview before syncing.".into(),
+        }
+        .to_serializable());
+    }
+    submodule::sync_submodules(
+        &runner,
+        &workdir,
+        &git_dir,
         path.as_deref(),
         recursive.unwrap_or(false),
     )

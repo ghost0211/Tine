@@ -490,12 +490,14 @@ export const ipc = {
   previewSubmoduleSync: (
     repoId: string,
     path: string | null = null,
-    recursive = false,
+    recursive: boolean,
+    parentChain: string[],
   ): Promise<SubmoduleSyncPreviewItem[]> =>
     call<SubmoduleSyncPreviewItem[]>("preview_submodule_sync", {
       repoId,
       path,
       recursive,
+      parentChain,
     }),
 
   initSubmodule: (
@@ -558,12 +560,16 @@ export const ipc = {
   syncSubmodules: (
     repoId: string,
     path: string | null = null,
-    recursive = false,
+    recursive: boolean,
+    parentChain: string[],
+    expectedSnapshots: string[],
   ): Promise<SubmoduleBatchResult> =>
     call<SubmoduleBatchResult>("sync_submodules", {
       repoId,
       path,
       recursive,
+      parentChain,
+      expectedSnapshots,
     }),
 
   addSubmodule: (

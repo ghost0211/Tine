@@ -1163,6 +1163,7 @@ export interface SubmoduleDetail {
 }
 
 export interface SubmoduleSyncPreviewItem {
+  snapshotId: string;
   name: string;
   path: string;
   currentUrlDisplay: string | null;

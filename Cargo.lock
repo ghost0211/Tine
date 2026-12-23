@@ -4610,6 +4610,7 @@ dependencies = [
 name = "tine-git"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gix",
  "process-wrap",
  "serde",

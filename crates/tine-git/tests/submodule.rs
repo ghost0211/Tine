@@ -1279,3 +1279,131 @@ async fn resolves_relative_urls_and_redacts_secrets_in_sync_preview_and_details(
     let declared = det_sec.entry.declared_url.unwrap();
     assert!(!declared.contains("TOPSECRET_TOKEN") && !declared.contains("PRIVATE"));
 }
+
+#[tokio::test]
+async fn destructive_actions_preserve_ignored_files_and_unverified_directories() {
+    let tmp = TempDir::new().unwrap();
+    let (runner, _) = make_runner();
+    let parent = tmp.path().join("parent");
+    let seed = tmp.path().join("seed");
+    init_work_repo(&parent, true);
+    init_work_repo(&seed, true);
+    commit_file(
+        &seed,
+        ".gitignore",
+        "private.env\n",
+        "ignore local configuration",
+    );
+    let handle = GixRepoHandle::discover(&parent).unwrap();
+    for (path, remove, broken) in [
+        ("one", false, false),
+        ("two", true, false),
+        ("three", false, true),
+        ("four", true, true),
+    ] {
+        run_git(
+            &parent,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "--",
+                seed.to_str().unwrap(),
+                path,
+            ],
+        );
+        run_git(&parent, &["commit", "-qm", "record gitlink"]);
+        let child = parent.join(path);
+        let precious = child.join("private.env");
+        fs::write(&precious, "keep").unwrap();
+        if broken {
+            fs::remove_file(child.join(".git")).unwrap();
+        }
+        let before = snapshot_repo_files(&parent);
+        let detail =
+            get_submodule_detail(&runner, &handle, &[], path, &direct_parent(), &no_override)
+                .await
+                .unwrap();
+        let result = if remove {
+            remove_submodule(
+                &runner,
+                &parent,
+                handle.git_dir(),
+                path,
+                &detail.snapshot,
+                &direct_parent(),
+                &no_override,
+            )
+            .await
+        } else {
+            deinit_submodule(
+                &runner,
+                &parent,
+                handle.git_dir(),
+                path,
+                &detail.snapshot,
+                &direct_parent(),
+                &no_override,
+            )
+            .await
+        };
+        assert!(result.is_err(), "{path}: {result:?}");
+        assert_eq!(fs::read_to_string(precious).unwrap(), "keep");
+        assert_eq!(snapshot_repo_files(&parent), before);
+    }
+}
+
+#[tokio::test]
+async fn recorded_update_preserves_current_branch_and_rejects_same_oid_switch() {
+    let tmp = TempDir::new().unwrap();
+    let (runner, _) = make_runner();
+    let parent = tmp.path().join("parent");
+    let seed = tmp.path().join("seed");
+    init_work_repo(&parent, true);
+    init_work_repo(&seed, true);
+    run_git(
+        &parent,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--",
+            seed.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    run_git(&parent, &["commit", "-qm", "record gitlink"]);
+    let handle = GixRepoHandle::discover(&parent).unwrap();
+    let child = parent.join("lib");
+    let detail = get_submodule_detail(&runner, &handle, &[], "lib", &direct_parent(), &no_override)
+        .await
+        .unwrap();
+    let proxy = direct_parent();
+    let update = || {
+        update_submodule(
+            &runner,
+            "p",
+            &parent,
+            handle.git_dir(),
+            "lib",
+            SubmoduleUpdateMode::CheckoutRecorded,
+            false,
+            &detail.snapshot,
+            &proxy,
+            &no_override,
+            Duration::from_secs(15),
+            None,
+            |_| {},
+        )
+    };
+    update().await.unwrap();
+    assert_eq!(run_git(&child, &["branch", "--show-current"]), "main");
+    run_git(&child, &["checkout", "-qb", "other"]);
+    assert!(matches!(
+        update().await,
+        Err(GitError::StaleSnapshot { .. })
+    ));
+    assert_eq!(run_git(&child, &["branch", "--show-current"]), "other");
+}

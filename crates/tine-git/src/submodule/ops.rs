@@ -56,7 +56,16 @@ async fn run_network_git_with_progress(
     mut cancel: Option<watch::Receiver<bool>>,
     mut on_progress: impl FnMut(String, Option<u8>),
 ) -> Result<std::result::Result<(), (NetworkErrorKind, ErrorCode, String, String, String)>> {
-    let extra_envs = [("GCM_INTERACTIVE", "never")];
+    let extra_envs = [("GCM_INTERACTIVE", "never"), ("GIT_LITERAL_PATHSPECS", "1")];
+    // Nested fetches must each resolve their own proxy policy and write lease.
+    let mut isolated_args = vec![
+        "-c".into(),
+        "submodule.recurse=false".into(),
+        "-c".into(),
+        "fetch.recurseSubmodules=false".into(),
+    ];
+    isolated_args.extend_from_slice(args);
+    let args = &isolated_args;
     let (full_args, mut cmd) =
         spawn_network_command(runner, cwd, proxy_spec, args, &extra_envs, false);
     let display = format_command_for_log(
@@ -214,7 +223,11 @@ pub async fn init_submodule(
     }
     let safe_path = safe_dot_relative_path(&validated);
     runner
-        .run_write(workdir, &["submodule", "init", "--", &safe_path], None)
+        .run_write(
+            workdir,
+            &["--literal-pathspecs", "submodule", "init", "--", &safe_path],
+            None,
+        )
         .await?;
     Ok(SubmoduleActionResult {
         path: validated,
@@ -259,6 +272,11 @@ async fn verify_submodule_clean_and_safe(
     parent_head_gitlink: Option<&str>,
     target_oid: Option<&str>,
 ) -> Result<()> {
+    if let Some(reason) = &entry.unavailable_reason {
+        return Err(GitError::InvalidInput {
+            message: reason.clone(),
+        });
+    }
     if entry.has_invalid_utf8 {
         return Err(GitError::InvalidInput {
             message: "Submodule path or configuration contains invalid UTF-8 bytes.".into(),
@@ -328,6 +346,57 @@ async fn verify_submodule_clean_and_safe(
     Ok(())
 }
 
+// Network fetches can take minutes. Recheck the parent and child before
+// touching the checkout and preserve the branch if already at the target.
+#[allow(clippy::too_many_arguments)]
+async fn checkout_after_fetch(
+    runner: &GitCommandRunner,
+    workdir: &Path,
+    git_dir: &Path,
+    path: &str,
+    sub_dir: &Path,
+    target_oid: &str,
+    live_snapshot: &SubmoduleSnapshot,
+    parent_proxy_resolution: &ProxyConfigResolution,
+    proxy_lookup: ProxyLookupFn<'_>,
+) -> Result<()> {
+    let (fresh, snapshot, _, _) = compute_submodule_snapshot(
+        runner,
+        workdir,
+        git_dir,
+        path,
+        parent_proxy_resolution,
+        proxy_lookup,
+    )
+    .await?;
+    verify_snapshot(&snapshot, live_snapshot)?;
+    verify_submodule_clean_and_safe(
+        runner,
+        &fresh,
+        sub_dir,
+        false,
+        fresh.head_oid.as_deref(),
+        Some(target_oid),
+    )
+    .await?;
+    if fresh.actual_head_oid.as_deref() != Some(target_oid) {
+        runner
+            .run_write(
+                sub_dir,
+                &[
+                    "checkout",
+                    "--no-recurse-submodules",
+                    "--no-overwrite-ignore",
+                    "--detach",
+                    target_oid,
+                ],
+                None,
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 /// Updates a single submodule either to the parent Index gitlink commit (`CheckoutRecorded`)
 /// or to its configured remote tracking branch (`Remote`).
 /// Never uses `--force`, never runs custom `submodule.<name>.update` commands,
@@ -385,16 +454,20 @@ pub async fn update_submodule(
             message: "Submodule is not initialized. Use Init & Update instead.".into(),
         });
     }
-    if !entry.has_index_gitlink && mode == SubmoduleUpdateMode::CheckoutRecorded {
+    if !entry.has_index_gitlink {
         return Err(GitError::InvalidInput {
             message:
                 "Parent repository index does not contain a gitlink commit for this submodule."
                     .into(),
         });
     }
-    if let Some(reason) = &entry.unavailable_reason
-        && entry.is_checked_out
-    {
+    if ctx.gitmodules_conflicted || ctx.parent_operation.is_some() {
+        return Err(GitError::InvalidInput {
+            message: "Finish the parent Git operation and resolve .gitmodules before updating."
+                .into(),
+        });
+    }
+    if let Some(reason) = &entry.unavailable_reason {
         return Err(GitError::InvalidInput {
             message: reason.clone(),
         });
@@ -514,6 +587,12 @@ pub async fn update_submodule(
                 proxy_lookup,
             )
             .await?;
+            if !after.has_valid_git_repo
+                || after.index_oid.is_none()
+                || after.index_oid != after.actual_head_oid
+            {
+                return Err(GitError::InvalidInput { message: "Git did not check out the recorded submodule commit. Refresh and inspect the submodule.".into() });
+            }
             return Ok(SubmoduleActionResult {
                 path: validated,
                 name: Some(after.name),
@@ -527,7 +606,7 @@ pub async fn update_submodule(
     }
 
     // Re-read after potential clone (or directly when already checked out).
-    let (live_entry, _, live_ctx, live_sub_dir) = compute_submodule_snapshot(
+    let (live_entry, live_snapshot, live_ctx, live_sub_dir) = compute_submodule_snapshot(
         runner,
         workdir,
         git_dir,
@@ -536,6 +615,9 @@ pub async fn update_submodule(
         proxy_lookup,
     )
     .await?;
+    if entry.is_checked_out {
+        verify_snapshot(&live_snapshot, expected_snapshot)?;
+    }
     let sub_dir = live_sub_dir.ok_or_else(|| GitError::InvalidInput {
         message: "Submodule working directory is unavailable.".into(),
     })?;
@@ -674,14 +756,23 @@ pub async fn update_submodule(
                 }
             }
 
-            runner
-                .run_write(&sub_dir, &["checkout", "--detach", &target_oid], None)
-                .await?;
+            checkout_after_fetch(
+                runner,
+                workdir,
+                git_dir,
+                &validated,
+                &sub_dir,
+                &target_oid,
+                &live_snapshot,
+                parent_proxy_resolution,
+                proxy_lookup,
+            )
+            .await?;
             let short = &target_oid[..target_oid.len().min(7)];
             Ok(SubmoduleActionResult {
                 path: validated,
                 name: Some(live_entry.name),
-                message: format!("Checked out recorded commit {short} (detached HEAD)."),
+                message: format!("Checked out recorded commit {short}."),
                 warnings,
                 parent_gitlink_changed: false,
                 new_actual_head_oid: Some(target_oid),
@@ -826,9 +917,18 @@ pub async fn update_submodule(
             .await?;
 
             let previous_head = live_entry.actual_head_oid.clone();
-            runner
-                .run_write(&sub_dir, &["checkout", "--detach", &target_oid], None)
-                .await?;
+            checkout_after_fetch(
+                runner,
+                workdir,
+                git_dir,
+                &validated,
+                &sub_dir,
+                &target_oid,
+                &live_snapshot,
+                parent_proxy_resolution,
+                proxy_lookup,
+            )
+            .await?;
             let short = &target_oid[..target_oid.len().min(7)];
             let ref_label = resolved_branch
                 .as_deref()
@@ -845,7 +945,7 @@ pub async fn update_submodule(
             Ok(SubmoduleActionResult {
                 path: validated,
                 name: Some(live_entry.name),
-                message: format!("Updated submodule to {ref_label} ({short}, detached HEAD)."),
+                message: format!("Updated submodule to {ref_label} ({short})."),
                 warnings,
                 parent_gitlink_changed,
                 new_actual_head_oid: Some(target_oid),
@@ -952,9 +1052,46 @@ fn sync_recursive_inner<'a>(
                     continue;
                 }
             };
+            resolve_safe_submodule_dir(workdir, &validated)?;
+            if !ctx.index_gitlinks.contains_key(&validated)
+                || ctx.conflicted_paths.contains(&validated)
+            {
+                items.push(SubmoduleBatchItemResult {
+                    path: validated,
+                    name: Some(name),
+                    depth,
+                    status: SubmoduleBatchStatus::Skipped,
+                    message: "Missing or conflicted gitlink.".into(),
+                    warnings: Vec::new(),
+                    error: None,
+                });
+                continue;
+            }
+            let gm = &ctx.gitmodules.entries[&name];
+            if gm.has_invalid_utf8
+                || gm
+                    .url
+                    .as_deref()
+                    .is_none_or(super::path::is_disallowed_remote_helper)
+            {
+                items.push(SubmoduleBatchItemResult {
+                    path: validated,
+                    name: Some(name),
+                    depth,
+                    status: SubmoduleBatchStatus::Skipped,
+                    message: "Unsupported submodule URL or configuration.".into(),
+                    warnings: Vec::new(),
+                    error: None,
+                });
+                continue;
+            }
             let safe_path = safe_dot_relative_path(&validated);
             match runner
-                .run_write(workdir, &["submodule", "sync", "--", &safe_path], None)
+                .run_write(
+                    workdir,
+                    &["--literal-pathspecs", "submodule", "sync", "--", &safe_path],
+                    None,
+                )
                 .await
             {
                 Ok(_) => {
@@ -1311,7 +1448,7 @@ pub async fn add_submodule(
         .filter(|s| !s.is_empty())
     {
         Some(raw) => validate_submodule_name(raw)?,
-        None => path.clone(),
+        None => validate_submodule_name(&path)?,
     };
     let branch = match request
         .branch
@@ -1348,7 +1485,17 @@ pub async fn add_submodule(
             message: "Resolve conflicts in .gitmodules before adding a submodule.".into(),
         });
     }
-    if ctx.index_gitlinks.contains_key(&path) || ctx.head_gitlinks.contains_key(&path) {
+    if ctx.gitmodules_error.is_some() || check_gitmodules_unstaged(runner, workdir).await?.0 {
+        return Err(GitError::InvalidInput {
+            message: "Fix or stage existing .gitmodules edits before adding a submodule.".into(),
+        });
+    }
+    if ctx
+        .index_gitlinks
+        .keys()
+        .any(|tracked| Path::new(&path).starts_with(tracked))
+        || ctx.head_gitlinks.contains_key(&path)
+    {
         return Err(GitError::InvalidInput {
             message: format!("A submodule gitlink already exists at '{path}'."),
         });
@@ -1369,14 +1516,13 @@ pub async fn add_submodule(
 
     // Check tracked regular files at exact path or ancestor.
     let safe_path = safe_dot_relative_path(&path);
-    if let Ok(tracked) = runner
+    let tracked = runner
         .run_read(
             workdir,
             &["--literal-pathspecs", "ls-files", "-z", "--", &safe_path],
         )
-        .await
-        && !tracked.stdout.is_empty()
-    {
+        .await?;
+    if !tracked.stdout.is_empty() {
         return Err(GitError::InvalidInput {
             message: format!("Path '{path}' is already tracked in this repository."),
         });
@@ -1525,7 +1671,7 @@ pub async fn deinit_submodule(
 ) -> Result<SubmoduleActionResult> {
     let validated = validate_submodule_path(path)?;
     let _ = resolve_safe_submodule_dir(workdir, &validated)?;
-    let (entry, current_snapshot, _ctx, sub_dir_opt) = compute_submodule_snapshot(
+    let (entry, current_snapshot, ctx, sub_dir_opt) = compute_submodule_snapshot(
         runner,
         workdir,
         git_dir,
@@ -1535,6 +1681,23 @@ pub async fn deinit_submodule(
     )
     .await?;
     verify_snapshot(&current_snapshot, expected_snapshot)?;
+    if let Some(reason) = &entry.unavailable_reason {
+        return Err(GitError::InvalidInput {
+            message: reason.clone(),
+        });
+    }
+    if ctx.gitmodules_conflicted || ctx.gitmodules_error.is_some() || ctx.parent_operation.is_some()
+    {
+        return Err(GitError::InvalidInput {
+            message: "Resolve parent operations and .gitmodules errors before removing a worktree."
+                .into(),
+        });
+    }
+    if entry.has_valid_git_repo
+        && let Some(dir) = &sub_dir_opt
+    {
+        super::discover::verify_removal_contents(runner, dir).await?;
+    }
 
     if !entry.is_initialized && !entry.is_checked_out {
         return Err(GitError::InvalidInput {
@@ -1565,7 +1728,17 @@ pub async fn deinit_submodule(
 
     let safe_path = safe_dot_relative_path(&validated);
     runner
-        .run_write(workdir, &["submodule", "deinit", "--", &safe_path], None)
+        .run_write(
+            workdir,
+            &[
+                "--literal-pathspecs",
+                "submodule",
+                "deinit",
+                "--",
+                &safe_path,
+            ],
+            None,
+        )
         .await?;
     Ok(SubmoduleActionResult {
         path: validated,
@@ -1607,12 +1780,24 @@ pub async fn remove_submodule(
     )
     .await?;
     verify_snapshot(&current_snapshot, expected_snapshot)?;
-
-    if ctx.gitmodules_conflicted {
+    if let Some(reason) = &entry.unavailable_reason {
         return Err(GitError::InvalidInput {
-            message: "Resolve conflicts in .gitmodules before removing a submodule.".into(),
+            message: reason.clone(),
         });
     }
+    if ctx.gitmodules_conflicted || ctx.gitmodules_error.is_some() || ctx.parent_operation.is_some()
+    {
+        return Err(GitError::InvalidInput {
+            message: "Resolve parent operations and .gitmodules errors before removing a worktree."
+                .into(),
+        });
+    }
+    if entry.has_valid_git_repo
+        && let Some(dir) = &sub_dir_opt
+    {
+        super::discover::verify_removal_contents(runner, dir).await?;
+    }
+
     let (gm_unstaged, gm_conflict) = check_gitmodules_unstaged(runner, workdir).await?;
     if gm_conflict {
         return Err(GitError::InvalidInput {
@@ -1648,7 +1833,11 @@ pub async fn remove_submodule(
     let safe_path = safe_dot_relative_path(&validated);
     if entry.has_index_gitlink {
         runner
-            .run_write(workdir, &["rm", "--", &safe_path], None)
+            .run_write(
+                workdir,
+                &["--literal-pathspecs", "rm", "--", &safe_path],
+                None,
+            )
             .await?;
     } else if entry.has_gitmodules_entry {
         if !is_safe_config_submodule_name(&entry.name) {

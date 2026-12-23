@@ -204,6 +204,8 @@ export function validateAddSubmoduleForm(
     errors.url = "Repository URL is too long.";
   } else if (hasControlChars(url) || /\s/.test(url)) {
     errors.url = "URL cannot contain whitespace or control characters.";
+  } else if (/[?#]/.test(url)) {
+    errors.url = "Remove query parameters and fragments before saving a URL in .gitmodules.";
   } else if (url.startsWith("-")) {
     errors.url = "URL cannot start with '-'.";
   } else if (/^[a-zA-Z0-9+_-]+::/.test(url)) {
@@ -267,7 +269,7 @@ export function validateAddSubmoduleForm(
     const segments = path.split("/");
     if (segments.some((s) => s === "" || s === "." || s === "..")) {
       errors.path = "Path cannot contain '.', '..', or empty segments.";
-    } else if (segments.some((s) => s.replace(/[. ]+$/, "").toLowerCase() === ".git")) {
+    } else if (segments.some((s) => ["", ".git", "git~1"].includes(s.replace(/[. ]+$/, "").toLowerCase()))) {
       errors.path = "Path cannot reference a .git directory.";
     } else if (segments.some((s) => s.includes(":"))) {
       errors.path = "Path segments cannot contain ':'.";
@@ -284,7 +286,7 @@ export function validateAddSubmoduleForm(
     } else if (
       name
         .split("/")
-        .some((s) => !s || s === "." || s === ".." || s.replace(/[. ]+$/, "").toLowerCase() === ".git")
+        .some((s) => !s || s === "." || s === ".." || ["", ".git", "git~1"].includes(s.replace(/[. ]+$/, "").toLowerCase()))
     ) {
       errors.name = "Module name cannot contain '.', '..', or '.git' segments.";
     } else if (existingNames.includes(name)) {

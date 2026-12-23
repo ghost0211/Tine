@@ -68,8 +68,8 @@ flowchart LR
 | 操作 | 核心语义 | 安全限制 |
 | --- | --- | --- |
 | **Init** | `git submodule init -- <path>`，仅把 URL 注册到 `.git/config` | 不克隆、不 fetch、不检出文件；UI 明确区分仅注册配置与 Init & Update |
-| **Update / Init & Update** | 未检出时执行 `git -c submodule.<name>.update=checkout submodule update [--init] --checkout --progress -- <path>`；已检出时按需 fetch 后 `git checkout --detach <index_oid>` | 目标为父仓库 Index Gitlink；禁用 `--force`；忽略并警告自定义 `!` update 命令；检测脏工作区、未跟踪、冲突、进行中操作与孤立分离提交 |
-| **Update to Remote** | 按本地/声明 `branch`（`.` 解析为父仓库当前分支；未配置使用 `refs/remotes/<remote>/HEAD`）执行带代理 fetch 并 `git checkout --detach <target_oid>` | 与普通 Update 明确区分；父仓库仅呈现未暂存 gitlink 变更，不自动提交；Detached/Unborn 父仓库下拒绝 `branch = .` |
+| **Update / Init & Update** | 未检出时执行 `git -c submodule.<name>.update=checkout submodule update [--init] --checkout --progress -- <path>`；已检出时按需 fetch，仅在目标提交不同时执行 `git checkout --detach <index_oid>` | 目标为父仓库 Index Gitlink；禁用 `--force`；忽略并警告自定义 `!` update 命令；检测脏工作区、未跟踪、冲突、进行中操作与孤立分离提交 |
+| **Update to Remote** | 按本地/声明 `branch`（`.` 解析为父仓库当前分支；未配置使用 `refs/remotes/<remote>/HEAD`）执行带代理 fetch，仅在目标提交不同时执行 `git checkout --detach <target_oid>` | 与普通 Update 明确区分；父仓库仅呈现未暂存 gitlink 变更，不自动提交；Detached/Unborn 父仓库下拒绝 `branch = .` |
 | **Sync URL** | 预览当前/目标脱敏 URL 差异后逐模块执行 `git submodule sync -- <path>` | 正确解析相对 URL；不修改代理配置或无关配置；可选递归并防环 |
 | **Add** | `git submodule add [--name <name>] [-b <branch>] -- <url> <path>` | 保持 `.gitmodules` + gitlink 原生暂存且不自动提交；拒绝已有非空目录、已追踪路径、重名/冲突路径、明文 HTTP(S) 凭据与仓库根以 `-` 开头的路径（规避 Git 2.43 内部 `git add` 未加 `--` 的缺陷，子目录如 `libs/-dash` 与 `-dash-name` 正常支持）；失败/取消后不盲删目录并给出恢复提示 |
 | **Deinit** | `git submodule deinit -- <path>` | 禁用 `--force`；明确确认工作区文件会被清除而 `.gitmodules`、gitlink 与 `.git/modules/<name>` 保留；脏/未跟踪/冲突/孤立提交/已打开独立标签均阻止 |
@@ -77,7 +77,10 @@ flowchart LR
 
 ## 6. 用户数据保护与过期快照
 
-- 执行写操作前均重新计算 `SubmoduleSnapshot`（仓库身份、路径、名称、父 HEAD/分支、三方 OID、URL 摘要、`configuredBranch`、`.gitmodules` 摘要、初始化/检出状态、暂存/未暂存/未跟踪/冲突与进行中操作），与预览不一致时返回 `staleSnapshot`。
+- 执行带详情快照的单项操作前重新计算 `SubmoduleSnapshot`（仓库身份、路径、名称、父 HEAD/分支、子模块当前分支、三方 OID、URL 摘要、`configuredBranch`、`.gitmodules` 摘要、初始化/检出状态、暂存/未暂存/未跟踪/冲突与进行中操作），与预览不一致时返回 `staleSnapshot`。
+- 已检出的子模块在 fetch 后、切换提交前再次校验快照。检出时使用 `--no-overwrite-ignore`，避免覆盖被忽略的文件。
+- Deinit 和 Remove 在写入前额外检查被忽略的文件。存在这类文件、已初始化的嵌套子模块或无法识别的非空工作目录时拒绝清理。
+- Sync URL 预览与执行共用 `parentChain` 定位父仓库。取得写锁后重新计算预览，逐项核对 `expectedSnapshots`，过期请求返回 `staleSnapshot`。
 - 涉及本地独有提交保护：
   - **Update / Update to Remote / Deinit**：若子模块处于 Detached HEAD 且 `actualHeadOid` 不被任何本地分支、远程跟踪分支或标签包含，则阻止操作。
   - **Remove**：除上述检查外，若存在未推送到任何远程跟踪分支的本地提交（或在无远程跟踪引用时与父仓库 `HEAD` gitlink 不一致），则拒绝移除；详情界面同样直接禁用对应按钮并展示原因。
@@ -122,10 +125,10 @@ flowchart LR
 ## 11. 独立标签打开、性能与刷新策略
 
 - **Open in New Tab** 先调用 `verify_submodule_open_path` 严格确认子模块已检出且指向独立于父仓库的 Git 仓库，再复用 `App.tsx` 的 `requestOpenPath` → `openRepo` 去重与未保存冲突保护，防止未初始化目录被 Git 向上发现成父仓库。
-- 无子模块仓库仅执行轻量级本地检查；12 个子模块通过 `Semaphore(4)` 受控并发探针读取一级列表，不为每个子模块额外注册常驻 watcher；`submoduleDetail` 在标签挂起时随重查询一起释放。
+- 无子模块仓库仅执行轻量级本地检查；12 个子模块通过 `buffered(4)` 受控并发探针读取一级列表，不为每个子模块额外注册常驻 watcher；`submoduleDetail` 在标签挂起时随重查询一起释放。
 - 子模块操作后同步刷新父仓库及所有路径匹配的已打开子模块标签；外部修改子模块 HEAD 或 `.gitmodules` 后可通过 focus/F5 立即刷新识别。
 
-## 12. 自动化测试结果
+## 12. 初次交付的自动化测试结果（复验见第 16 节）
 
 环境：Linux x86_64、Git 2.43.0、Rust stable、Node.js + pnpm + Vitest。
 
@@ -164,7 +167,7 @@ Rust 测试明细：`tine_lib` 29（新增 `submodule_write_lease` 1 项）、`t
 | 外部 Git 提交（`libs/sub-05`）后按 `F5` | 通过：Sidebar 状态点变为琥珀色并更新 SHA，Local Changes 出现 `libs/sub-05 SUB` |
 | 关闭全部 3 个标签（`Ctrl+W` ×3） | 通过：回到欢迎页，RSS 约 184 MiB、24 线程、0 个 git 子进程 |
 
-**未在桌面实测的事项**：
+**初次交付时未覆盖的场景（复验见第 16 节）**
 - 未在桌面 UI 中点击触发 `Update to Remote`、真实 `Add` 克隆与挂起代理进度条/取消截图留影（对应代理继承、多代理隔离、407、超时与取消均已由真实 `git http-backend` + `MockProxyServer` 的 `submodule_proxy` 集成测试覆盖）。
 - 未在 Windows 或 macOS 真机桌面实测界面、`JobObject` 与 `CREATE_NO_WINDOW`。
 - 未在远程 Windows CI 上运行本次新增测试（Windows Rust 测试数量需以推送后 CI 结果为准）。
@@ -184,3 +187,17 @@ Rust 测试明细：`tine_lib` 29（新增 `submodule_write_lease` 1 项）、`t
 - `UpdateSubmoduleDialog` 当前从 `SubmoduleDetailDialog` 触发时会以两层原生 `<dialog>` 叠加显示；后续可按需改为单层切换视图以进一步减少视觉层级。
 - 暂不支持子模块冲突的完整可视化合并工具、自动提交父仓库变更、自动递归 Push、Worktree 管理 UI 或 Git LFS 管理。
 - `src-tauri/src/commands/submodule.rs` 对单次网络操作默认设置 120s 超时；后续可按需提供可配置超时或远程分支选择器。
+
+## 16. 2026-12-23 独立复验
+
+在 Linux x86_64、Git 2.43.0 上使用临时仓库和隔离的桌面配置。复验基于 `fed5c31` 与 `105e7c9`，包含本次修复。
+
+| 场景 | 结果 |
+| --- | --- |
+| 本地数据保护 | 修复前复现了 Deinit 删除忽略文件、无须更新时分支变为 detached HEAD。新增回归测试覆盖这两项、异常非空目录以及同一提交上切换分支后旧请求失效。 |
+| 嵌套 URL 同步 | 通过 Tauri IPC 对根仓库与嵌套仓库的同名子模块执行预览和同步。外部修改嵌套配置后旧预览被拒绝，刷新后仅嵌套配置改变。 |
+| 添加和更新到远端 | 在 Linux Xvfb 界面通过本地 HTTP 添加 `libs/验证 repo`，确认暂存区只有 `.gitmodules` 和 gitlink。提交后向临时远端推送新提交，点击 Update to Remote，子模块 HEAD 与远端一致，父仓库仅出现未暂存的指针变更。 |
+| Linux 安装包 | `pnpm tauri build --bundles deb` 通过。解包并运行 8.70 MiB 的 deb 中的程序，在 960×640 窗口恢复 10 个仓库标签，侧栏列出 12 个子模块，打开详情核对三个提交指针。 |
+| 自动化检查 | Rust 默认配置与 `core.autocrlf=true` 各通过 252 项。隔离系统和全局 Git 配置并设置 `NO_PROXY=*`、`no_proxy=*` 后，代理及子模块相关的 20 项测试通过。前端 21 个测试文件共 137 项通过。格式、Clippy、类型检查、Rust 与前端构建均通过。 |
+
+仍需在 Windows 和 macOS 桌面、Git 2.30、真实 TFS 和企业 NTLM 代理环境中验证。代理挂起时的取消由集成测试覆盖，尚未在桌面手动操作。

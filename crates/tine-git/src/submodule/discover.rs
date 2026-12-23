@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
+use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
 
 use crate::cli::GitCommandRunner;
 use crate::cli::proxy::{ProxyConfigResolution, redact_text};
@@ -52,6 +51,7 @@ pub(crate) struct RepoSubmoduleContext {
     pub parent_head_oid: Option<String>,
     pub parent_head_branch: Option<String>,
     pub parent_is_detached: bool,
+    pub parent_operation: Option<RepoOperationKind>,
     pub parent_default_remote_url: Option<String>,
     pub parent_common_dir: PathBuf,
     pub repo_identity: String,
@@ -85,6 +85,7 @@ pub(crate) async fn load_repo_submodule_context(
     let common_dir = canonical_common_dir(&canonical_git);
     let mut ctx = RepoSubmoduleContext {
         parent_common_dir: common_dir,
+        parent_operation: detect_operation_in_git_dir(git_dir),
         repo_identity: simplify_path_key(&canonical_git),
         ..Default::default()
     };
@@ -140,7 +141,20 @@ pub(crate) async fn load_repo_submodule_context(
     if let Ok(out) = local_out {
         ctx.local_config = parse_git_config_null_list(&out.stdout);
     }
-    ctx.parent_default_remote_url = pick_default_remote_url(&ctx.local_config);
+    if let Some(branch) = &ctx.parent_head_branch
+        && let Ok(out) = runner
+            .run_read(
+                workdir,
+                &["config", "--get", &format!("branch.{branch}.remote")],
+            )
+            .await
+    {
+        let remote = String::from_utf8_lossy(&out.stdout);
+        ctx.parent_default_remote_url = ctx.local_config.remotes.get(remote.trim()).cloned();
+    }
+    if ctx.parent_default_remote_url.is_none() {
+        ctx.parent_default_remote_url = pick_default_remote_url(&ctx.local_config);
+    }
 
     // .gitmodules status (dirty / staged / untracked).
     if let Ok(gm_status) = runner
@@ -263,16 +277,15 @@ pub(crate) async fn resolve_effective_transport_url(
         });
     }
     // Expand `url.<base>.insteadOf` without touching the network.
-    let expanded = match runner
+    let out = runner
         .run_read(repo_dir, &["ls-remote", "--get-url", "--", &resolved_rel])
-        .await
-    {
-        Ok(out) => {
-            let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if line.is_empty() { resolved_rel } else { line }
-        }
-        Err(_) => resolved_rel,
-    };
+        .await?;
+    let expanded = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if expanded.is_empty() || expanded.chars().any(char::is_control) {
+        return Err(GitError::InvalidInput {
+            message: "Cannot resolve a safe submodule transport URL.".into(),
+        });
+    }
     if is_disallowed_remote_helper(&expanded) {
         return Err(GitError::InvalidInput {
             message: "Expanded submodule URL uses an unsupported or unsafe remote helper.".into(),
@@ -718,6 +731,57 @@ async fn inspect_valid_submodule_worktree(
     info
 }
 
+/// Git may delete ignored files during deinit and rm, even without --force.
+/// Do not descend into an initialized nested worktree behind its own guard.
+pub(crate) async fn verify_removal_contents(
+    runner: &GitCommandRunner,
+    sub_dir: &Path,
+) -> Result<()> {
+    let status = runner
+        .run_read(
+            sub_dir,
+            &[
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "-uall",
+                "--ignored=matching",
+                "--ignore-submodules=none",
+            ],
+        )
+        .await?;
+    if !status.stdout.is_empty() {
+        return Err(GitError::InvalidInput {
+            message: "Submodule contains changes, untracked or ignored files. Back them up and clear the worktree before deinitializing or removing it.".into(),
+        });
+    }
+    let index = runner
+        .run_read(sub_dir, &["ls-files", "--stage", "-z"])
+        .await?;
+    for item in index
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|r| r.starts_with(b"160000 "))
+    {
+        let path = std::str::from_utf8(item)
+            .ok()
+            .and_then(|s| s.split_once('\t'))
+            .ok_or_else(|| GitError::InvalidInput {
+                message: "Cannot verify nested submodule path.".into(),
+            })?
+            .1;
+        let dir = resolve_safe_submodule_dir(sub_dir, path)?;
+        if dir.try_exists()? && fs::read_dir(dir)?.next().is_some() {
+            return Err(GitError::InvalidInput {
+                message: format!(
+                    "Deinitialize nested submodule '{path}' first to protect its files."
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Checks whether a detached HEAD commit inside `sub_dir` is unreachable from any branch, tag, or remote ref.
 pub(crate) async fn check_detached_unique_commit(
     runner: &GitCommandRunner,
@@ -803,7 +867,23 @@ pub(crate) async fn check_unpushed_local_commits(
         return false;
     }
 
-    // No remote-tracking refs: compare HEAD against parent recorded commit.
+    // Without remote refs, other local branches can still contain unique commits.
+    if let Some(base) = parent_head_gitlink {
+        let Ok(out) = runner
+            .run_read(
+                sub_dir,
+                &["rev-list", "-n", "1", "--branches", "--not", base],
+            )
+            .await
+        else {
+            return true;
+        };
+        if !out.stdout.is_empty() {
+            return true;
+        }
+    } else {
+        return true;
+    }
     if let Some(sub_head) = actual_head_oid
         && parent_head_gitlink != Some(sub_head)
     {
@@ -1064,7 +1144,7 @@ async fn build_entry(
     let custom_update_command = update_raw
         .as_deref()
         .filter(|u| is_custom_update_command(u))
-        .map(redact_text);
+        .map(|_| "custom command hidden".to_owned());
 
     let sub_config_key = submodule_config_key(workdir, &cand.path);
     let sub_override = proxy_lookup(&sub_config_key);
@@ -1098,6 +1178,17 @@ async fn build_entry(
                 unavailable_reason = Some(err.to_serializable().message);
             }
         }
+    }
+
+    if unavailable_reason.is_none()
+        && probe.dir_exists
+        && !probe.dir_is_empty
+        && !probe.has_valid_git_repo
+    {
+        unavailable_reason = Some(
+            "The target directory is not empty and its repository identity cannot be verified."
+                .into(),
+        );
     }
 
     let wt_info = if probe.has_valid_git_repo
@@ -1279,35 +1370,25 @@ pub(crate) async fn list_submodules_in_dir(
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_SUBMODULE_PROBES));
-    let mut entries = Vec::with_capacity(candidates.len());
-    let mut tasks = Vec::with_capacity(candidates.len());
-    for cand in candidates {
-        let permit = semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|e| GitError::Internal(format!("submodule semaphore closed: {e}")))?;
-        let runner_c = runner.clone();
-        let workdir_c = workdir.to_path_buf();
-        let git_dir_c = git_dir.to_path_buf();
-        let chain_c = parent_chain.clone();
-        let (entry, _, _) = build_entry(
-            &runner_c,
-            &workdir_c,
-            &git_dir_c,
-            &ctx,
-            cand,
-            chain_c,
-            parent_proxy_resolution,
-            proxy_lookup,
-        )
-        .await;
-        drop(permit);
-        tasks.push(entry);
-    }
-    entries.extend(tasks);
-    Ok(entries)
+    // Poll at most four probes together, returning entries in the original
+    // sorted order. Dropping the list future cancels all in-flight probes.
+    Ok(stream::iter(candidates)
+        .map(|cand| {
+            build_entry(
+                runner,
+                workdir,
+                git_dir,
+                &ctx,
+                cand,
+                parent_chain.clone(),
+                parent_proxy_resolution,
+                proxy_lookup,
+            )
+        })
+        .buffered(MAX_CONCURRENT_SUBMODULE_PROBES)
+        .map(|(entry, _, _)| entry)
+        .collect()
+        .await)
 }
 
 /// Walks a `parent_chain` of relative submodule paths starting at the opened repository root,
@@ -1330,6 +1411,12 @@ pub async fn resolve_nested_workdir(
     visited.insert(cur_git.clone());
 
     for seg in parent_chain {
+        validate_submodule_path(seg)?;
+        if !is_index_gitlink(runner, &cur_work, seg).await? {
+            return Err(GitError::InvalidInput {
+                message: "Nested parent is not a registered Gitlink.".into(),
+            });
+        }
         let next_dir = resolve_safe_submodule_dir(&cur_work, seg)?;
         let common = canonical_common_dir(&cur_git);
         let probe = probe_submodule_repo(runner, &next_dir, &cur_git, &common).await;
@@ -1416,6 +1503,10 @@ pub(crate) fn build_snapshot_from_parts(
         "headLink": entry.head_oid,
         "indexLink": entry.index_oid,
         "actualHead": entry.actual_head_oid,
+        "actualBranch": entry.current_branch,
+        "unavailable": entry.unavailable_reason,
+        "parentOperation": ctx.parent_operation,
+        "defaultRemote": ctx.parent_default_remote_url,
         "declaredUrl": declared_url_digest,
         "configuredUrl": configured_url_digest,
         "branch": entry.configured_branch,
@@ -1658,6 +1749,16 @@ pub async fn get_submodule_detail(
     }
 
     let mut entry = entry;
+    if let Some(dir) = &sub_dir_opt
+        && entry.has_valid_git_repo
+        && (entry.actions.remove.enabled || entry.actions.deinit.enabled)
+        && let Err(err) = verify_removal_contents(runner, dir).await
+    {
+        let reason = err.to_serializable().message;
+        entry.actions.remove = SubmoduleActionAvailability::deny(&reason);
+        entry.actions.deinit = SubmoduleActionAvailability::deny(&reason);
+        safety_warnings.push(reason);
+    }
     if has_detached_unique_commit {
         let reason = "Submodule HEAD is a detached local commit not reachable from any branch, tag, or remote ref. Create a branch first.";
         if entry.actions.update.enabled {
@@ -1729,12 +1830,29 @@ pub async fn preview_sync_urls(
     let root_workdir = handle.workdir().ok_or_else(|| GitError::InvalidInput {
         message: "Bare repositories have no working tree submodules.".into(),
     })?;
+    preview_sync_in_dir(
+        runner,
+        root_workdir,
+        handle.git_dir(),
+        target_path,
+        recursive,
+    )
+    .await
+}
+
+pub async fn preview_sync_in_dir(
+    runner: &GitCommandRunner,
+    workdir: &Path,
+    git_dir: &Path,
+    target_path: Option<&str>,
+    recursive: bool,
+) -> Result<Vec<SubmoduleSyncPreviewItem>> {
     let mut visited = HashSet::new();
     let mut items = Vec::new();
     collect_sync_preview(
         runner,
-        root_workdir,
-        handle.git_dir(),
+        workdir,
+        git_dir,
         target_path,
         recursive,
         0,
@@ -1781,7 +1899,7 @@ fn collect_sync_preview<'a>(
             let target_resolved = if cand.has_invalid_utf8 {
                 blocked_reason = Some("Contains invalid UTF-8 bytes.".into());
                 None
-            } else if let Err(err) = validate_submodule_path(&cand.path) {
+            } else if let Err(err) = resolve_safe_submodule_dir(workdir, &cand.path) {
                 blocked_reason = Some(err.to_string());
                 None
             } else if ctx.gitmodules_conflicted {
@@ -1813,7 +1931,21 @@ fn collect_sync_preview<'a>(
                 && blocked_reason.is_none()
                 && target_resolved.is_some();
 
+            let identity = serde_json::json!([
+                ctx.repo_identity,
+                ctx.parent_head_oid,
+                ctx.gitmodules_digest,
+                cand.name,
+                cand.path,
+                current_raw,
+                target_resolved,
+                blocked_reason,
+                cand.index_entry
+                    .as_ref()
+                    .and_then(|i| i.stage0_oid.as_ref())
+            ]);
             items.push(SubmoduleSyncPreviewItem {
+                snapshot_id: sha256_hex(identity.to_string().as_bytes()),
                 name: cand.name.clone(),
                 path: cand.path.clone(),
                 current_url_display: current_display,
@@ -1881,6 +2013,11 @@ pub(crate) async fn get_submodule_remote_url(
         .run_read(sub_dir, &["ls-remote", "--get-url", "--", remote])
         .await?;
     let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if is_disallowed_remote_helper(&url) || url.chars().any(char::is_control) {
+        return Err(GitError::InvalidInput {
+            message: "Unsupported submodule remote transport.".into(),
+        });
+    }
     if url.is_empty() {
         return Err(GitError::InvalidInput {
             message: format!("Remote '{remote}' has no valid URL."),

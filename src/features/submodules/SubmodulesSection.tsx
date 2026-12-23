@@ -315,7 +315,7 @@ export function SubmodulesSection({
   } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
-  const [syncTarget, setSyncTarget] = useState<string | null | undefined>(undefined);
+  const [syncTarget, setSyncTarget] = useState<{ path: string | null; parentChain: string[] }>();
   const [updateTarget, setUpdateTarget] = useState<{
     detail: SubmoduleDetail;
     mode: SubmoduleUpdateMode;
@@ -526,11 +526,12 @@ export function SubmodulesSection({
     }
   };
 
-  const runSync = async (targetPath: string | null, recursive: boolean) => {
+  const runSync = async (recursive: boolean, snapshots: string[]) => {
+    if (!syncTarget) return;
     setBusy(true);
     useUiStore.getState().setRepoError(repoId, null);
     try {
-      const res = await ipc.syncSubmodules(repoId, targetPath, recursive);
+      const res = await ipc.syncSubmodules(repoId, syncTarget.path, recursive, syncTarget.parentChain, snapshots);
       setSyncTarget(undefined);
       setBatchResult(res);
       await refreshParentAndAffected();
@@ -704,7 +705,7 @@ export function SubmodulesSection({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setSyncTarget(null)}
+                onClick={() => setSyncTarget({ path: null, parentChain: [] })}
                 className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-500 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
               >
                 <FolderGit2 size={11} />
@@ -808,7 +809,7 @@ export function SubmodulesSection({
             title={menu.entry.actions.sync.reason ?? undefined}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
             onClick={() => {
-              setSyncTarget(menu.entry.path);
+              setSyncTarget(menu.entry);
               setMenu(null);
             }}
           >
@@ -860,7 +861,7 @@ export function SubmodulesSection({
             onOpenUpdate={(detail, mode, init) =>
               setUpdateTarget({ detail, mode, init })
             }
-            onOpenSync={(detail) => setSyncTarget(detail.entry.path)}
+            onOpenSync={(detail) => setSyncTarget(detail.entry)}
             onOpenDeinit={(detail) =>
               setDangerTarget({ action: "deinit", detail })
             }
@@ -886,10 +887,11 @@ export function SubmodulesSection({
         {syncTarget !== undefined && (
           <SyncSubmoduleDialog
             repoId={repoId}
-            targetPath={syncTarget}
+            targetPath={syncTarget.path}
+            parentChain={syncTarget.parentChain}
             busy={busy}
             onClose={() => setSyncTarget(undefined)}
-            onConfirm={(recursive) => void runSync(syncTarget, recursive)}
+            onConfirm={(recursive, snapshots) => void runSync(recursive, snapshots)}
           />
         )}
         {batchOpen && (

@@ -355,14 +355,16 @@ export function AddSubmoduleDialog({
 export function SyncSubmoduleDialog({
   repoId,
   targetPath,
+  parentChain,
   onClose,
   onConfirm,
   busy,
 }: {
   repoId: string;
   targetPath: string | null;
+  parentChain: string[];
   onClose: () => void;
-  onConfirm: (recursive: boolean) => void;
+  onConfirm: (recursive: boolean, snapshots: string[]) => void;
   busy: boolean;
 }) {
   const [recursive, setRecursive] = useState(false);
@@ -375,7 +377,7 @@ export function SyncSubmoduleDialog({
     setLoading(true);
     setError(null);
     void ipc
-      .previewSubmoduleSync(repoId, targetPath, recursive)
+      .previewSubmoduleSync(repoId, targetPath, recursive, parentChain)
       .then((res) => {
         if (active) setItems(res);
       })
@@ -388,12 +390,12 @@ export function SyncSubmoduleDialog({
     return () => {
       active = false;
     };
-  }, [repoId, targetPath, recursive]);
+  }, [repoId, targetPath, recursive, parentChain]);
 
   return (
     <ModalFrame
       title={targetPath ? "Sync Submodule URL" : "Sync All Submodule URLs"}
-      subtitle={targetPath ?? "All submodules declared in .gitmodules"}
+      subtitle={targetPath ? [...parentChain, targetPath].join("/") : "All submodules declared in .gitmodules"}
       busy={busy}
       onClose={onClose}
       footer={
@@ -408,8 +410,8 @@ export function SyncSubmoduleDialog({
           </button>
           <button
             type="button"
-            disabled={busy || loading || Boolean(error)}
-            onClick={() => onConfirm(recursive)}
+            disabled={busy || loading || Boolean(error) || !items.length || items.every((item) => item.blockedReason)}
+            onClick={() => onConfirm(recursive, items.map((item) => item.snapshotId))}
             className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}

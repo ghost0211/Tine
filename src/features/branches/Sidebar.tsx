@@ -1,7 +1,6 @@
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { closeAllHistoryForRepo } from "@/features/history/openHistory";
 import { StashGroup } from "@/features/sync/StashGroup";
-import { SubmodulesSection } from "@/features/submodules/SubmodulesSection";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRightLeft,
@@ -17,13 +16,17 @@ import {
   Tag,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ipc } from "@/lib/ipc";
 import type { OpenedRepo, RefAction } from "@/lib/types";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { titles, trackingName } from "./actions";
 import { RefDialog } from "./RefDialog";
+
+const SubmodulesSection = lazy(() =>
+  import("@/features/submodules/SubmodulesSection").then((m) => ({ default: m.SubmodulesSection })),
+);
 
 interface SidebarProps {
   repo: OpenedRepo;
@@ -393,14 +396,17 @@ export function Sidebar({
         )}
         {!info.isBare && <StashGroup repoId={repoId} canSave={!!info.headOid} />}
         {!info.isBare && (
-          <SubmodulesSection
-            repoId={repoId}
-            expanded={groupExpanded("submodules", true)}
-            onToggle={(open) => setGroupExpanded("submodules", open)}
-            onOpenRepoPath={onOpenRepoPath}
-            onOpenNetworkSettings={onOpenNetworkSettings}
-            onNotice={onNotice}
-          />
+          <Suspense fallback={null}>
+            <SubmodulesSection
+              key={repoId}
+              repoId={repoId}
+              expanded={groupExpanded("submodules", true)}
+              onToggle={(open) => setGroupExpanded("submodules", open)}
+              onOpenRepoPath={onOpenRepoPath}
+              onOpenNetworkSettings={onOpenNetworkSettings}
+              onNotice={onNotice}
+            />
+          </Suspense>
         )}
         <Group
           title="Tags"

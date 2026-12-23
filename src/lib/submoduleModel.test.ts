@@ -273,3 +273,12 @@ describe("submoduleModel", () => {
     ).toBe(false);
   });
 });
+
+it("rejects URL tokens and Git directory aliases before Add", () => {
+  const errors = validateAddSubmoduleForm({
+    url: "https://example.test/lib.git?token=private", path: "libs/GIT~1/config", name: "", branch: "",
+  }, [], []);
+  expect(errors.url).toBeTruthy();
+  expect(errors.url).not.toContain("private");
+  expect(errors.path).toBeTruthy();
+});

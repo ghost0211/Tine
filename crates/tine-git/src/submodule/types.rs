@@ -179,6 +179,7 @@ pub struct SubmoduleDetail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmoduleSyncPreviewItem {
+    pub snapshot_id: String,
     pub name: String,
     pub path: String,
     pub current_url_display: Option<String>,

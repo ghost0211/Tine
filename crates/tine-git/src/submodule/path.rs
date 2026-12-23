@@ -142,7 +142,10 @@ pub fn validate_submodule_path(raw: &str) -> Result<String> {
         }
         // Reject Windows 8.3 short alias for `.git` or trailing dot/space tricks on `.git`.
         let trimmed_win = segment.trim_end_matches(['.', ' ']);
-        if trimmed_win.eq_ignore_ascii_case(".git") {
+        if trimmed_win.eq_ignore_ascii_case(".git")
+            || trimmed_win.eq_ignore_ascii_case("git~1")
+            || trimmed_win.is_empty()
+        {
             return Err(GitError::InvalidInput {
                 message: "Submodule path cannot reference .git.".into(),
             });
@@ -229,6 +232,7 @@ pub fn validate_submodule_name(raw: &str) -> Result<String> {
             });
         }
     }
+    validate_submodule_path(raw)?;
     if raw.contains(':') {
         return Err(GitError::InvalidInput {
             message: "Submodule name cannot contain ':'.".into(),
@@ -268,6 +272,12 @@ pub fn validate_submodule_add_url(raw: &str) -> Result<String> {
     if raw.starts_with('-') {
         return Err(GitError::InvalidInput {
             message: "Repository URL cannot start with '-'.".into(),
+        });
+    }
+    if raw.contains(['?', '#']) {
+        return Err(GitError::InvalidInput {
+            message: "Remove query parameters and fragments before saving a URL in .gitmodules."
+                .into(),
         });
     }
     if is_disallowed_remote_helper(raw) {
@@ -670,6 +680,7 @@ mod tests {
             "",
             "https://alice:secret@github.com/org/repo.git",
             "http://token@127.0.0.1:8080/repo.git",
+            "https://example.com/repo.git?token=secret",
             "ssh://alice:secret@host/repo.git",
             "ext::sh -c whoami",
             "fd::1",

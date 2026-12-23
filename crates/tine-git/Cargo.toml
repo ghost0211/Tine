@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Hybrid Git engine (gix + git CLI) and incremental commit graph layout for Tine"
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 gix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
