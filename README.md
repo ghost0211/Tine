@@ -25,6 +25,7 @@
   - [x] **M3 Part 1**：多仓库标签页、每仓库独立工作区、Active / Suspended / Closed 生命周期、repos.json 持久化与恢复、收藏分组、快速切换器、快捷键与后台挂起（[实现与验证记录](docs/m3-part1-workspaces.md)）
   - [x] **M3 Part 2**：每仓库 HTTP/HTTPS 代理配置（跟随/禁用/自定义）、`repos.json` 安全持久化、子进程级隔离注入、只读 `ls-remote` 连接测试、错误分类与全链路脱敏（[实现与验证记录](docs/m3-part2-proxy.md)）
   - [x] **M3 Part 3**：Git Submodule 子模块管理（组合状态、三方 Gitlink OID、Init/Update/Update to Remote/Sync/Add/Deinit/Remove、嵌套懒加载、独立标签打开、Local Changes 指针视图、每子模块代理隔离与父子无死锁写锁）（[实现与验证记录](docs/m3-part3-submodules.md)）
+  - [x] **M3 Part 4**：Git Worktree 工作树管理（工作树枚举与身份模型、分支占用感知、4 模式创建、独立标签与代理隔离、Lock/Unlock/Move/Safe Remove/Prune、共享仓库写锁、`repos.json` 路径迁移与跨工作树协同刷新）（[实现与验证记录](docs/m3-part4-worktrees.md)）
 
 ### M1 当前进度
 
@@ -71,6 +72,15 @@
 - 代理隔离与并发锁：复用 M3 Part 2 代理机制实现子模块独立覆盖/父仓库继承/失效阻止（穿透子模块 `clone`/`fetch` 子进程）；通过 `SubmoduleWriteLease` 稳定顺序锁定父仓库与已打开子模块标签并预订路径防止并发写入通道。
 
 详细架构、数据模型、安全边界、代理验证、测试及 Xvfb 桌面实测结果见 [M3 Part 3 文档](docs/m3-part3-submodules.md)。
+
+### M3 Part 4 已完成功能
+
+- Sidebar **Worktrees** 分区与详情弹窗：从主仓库、bare 仓库或任意 linked worktree 正确发现整个工作树集合（优先 `--porcelain -z`，兼容 Git 2.30 回退 `--porcelain`），区分工作树根目录、独立 `git_dir` 与共享 `common_dir`，展示 Main/Linked/Current/Open/Detached/Unborn/Locked/Missing/Prunable/Dirty/Conflict 状态并支持受控并发探测（上限 4）。
+- 创建与上下文集成：支持已有本地分支、从起点创建新分支（`--no-track`）、从远程跟踪分支创建本地跟踪分支与 Detached HEAD 四种模式（含实时预览、路径建议、取消与失败不盲删）；在 Branches 中标记其他工作树占用分支（`WT` 徽章、禁用 Switch/Delete 并提供跳转），在分支/远程分支/提交历史右键菜单与详情页提供创建工作树入口。
+- 安全生命周期与 Prune：支持 **Lock / Unlock**（可选原因、`--reason=` 防注入）、**Move**（官方 `git worktree move` 与不覆盖冲突的 `repos.json` 路径迁移，妥善报告部分成功）、**Safe Remove**（无 `--force`，独立检测 ignored 文件、脏/未跟踪/冲突/进行中操作/孤立分离提交/已初始化子模块与打开标签，不删除关联分支）及 **Prune**（`--dry-run --verbose` 预览、默认到期策略与可选 `--expire now`、锁定保护与过期快照拒绝）。
+- 并发安全与跨工作树刷新：通过 `WorktreeWriteLease`（共享 `common_dir` 锁 + 统一 `busy_paths` 预订，兼容 `SubmoduleWriteLease`）保护管理操作、共享分支引用变更与打开/关闭路径；`refreshRelatedWorktrees` 仅刷新当前活跃兄弟标签，挂起兄弟标签标记 `pendingRefresh` 而不唤醒后台重查询。
+
+详细架构、身份模型、锁设计、测试及 Xvfb 解包 DEB 桌面实测结果见 [M3 Part 4 文档](docs/m3-part4-worktrees.md)。
 
 ### M2 已完成功能
 

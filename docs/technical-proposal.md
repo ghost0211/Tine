@@ -400,6 +400,15 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 3. **代理隔离与多仓库写锁**：子模块按“子模块独立覆盖 > 父仓库继承 > 跟随系统”解析代理（失效配置直接阻止），通过 `-c http.proxy=`、`-c remote.<remote>.proxy=`、`-c http.<url>.proxy=` 与移除代理/`NO_PROXY` 环境变量穿透内部 `clone`/`fetch` 子进程；`AppState::try_acquire_submodule_write_lease` 按 `repo_id` 稳定顺序锁定父仓库与重叠的已打开子模块标签并预订路径防止并发打开写入。
 4. **前端与性能**：Sidebar 增加一级非递归 `Submodules` 分区与按需嵌套展开；详情/操作对话框使用 `React.lazy` 独立分包；Local Changes 渲染专用 `SubmoduleChangeView` 指针面板；打开独立标签前经 `verify_submodule_open_path` 防止未初始化目录向上发现成父仓库。
 
+### 4.11 Worktree 工作树管理（M3 Part 4 实现）
+
+详细架构、身份模型、锁设计、测试及实测结果见 [M3 Part 4 文档](m3-part4-worktrees.md)。
+
+1. **引擎与身份模型（`tine-git::worktree`）**：独立承载 `types / parse / path / discover / ops`；通过 `rev-parse` 严格区分工作树根目录、独立 `git_dir` 与共享 `common_dir`（禁止按目录名拼接 `.git/worktrees/...`）。优先执行 `worktree list --porcelain -z` 并兼容 Git 2.30 回退至 `--porcelain`（含 C 转义还原与 CRLF 处理）；按上限 4 受控并发探测状态，`ignored` / 子模块 / 分离 HEAD 独有提交仅在详情与写入前按需深检。
+2. **安全操作与快照校验**：支持 4 种创建模式（已有分支、`--no-track` 新分支、跟踪远程分支、Detached HEAD），取消/超时/失败均回收子进程且不盲删文件或分支；支持 Lock/Unlock（`--reason=` 防注入）、Move（官方 `git worktree move`）与 Safe Remove（禁止 `--force`、保留关联分支、独立检查 ignored 文件）及 Prune（`--dry-run --verbose` 预览与可选 `--expire now`）。所有写操作持有锁后重读并比对 SHA-256 `snapshotId`。
+3. **共享仓库写锁与配置迁移**：`AppState` 维护按 canonical `common_dir` 索引的 `common_write_locks` 与统一 `busy_paths`（同时协调 `WorktreeWriteLease` 与 `SubmoduleWriteLease`）；`apply_ref_action` 使用 `try_acquire_common_ref_write_lease` 并在后端独立校验分支占用；`Move` / `Remove` 后分别经 `ConfigStore::migrate_repo_path`（不覆盖目标已有配置、保留未知字段、部分成功明确提示）与 `remove_stale_repo_path` 更新 `repos.json`。
+4. **前端集成与跨工作树刷新**：`WorktreesSection` / `WorktreeDetailDialog` / `WorktreeDialogs` 均按需 `React.lazy` 分块；Branches 显示 `WT` 占用徽章、跳转入口与禁用态，Commit Graph 右键及详情页支持创建工作树；`refreshRelatedWorktrees` 仅刷新同 `commonDir` 的 Active 兄弟标签，对 Suspended 兄弟标签标记 `pendingRefresh`。
+
 ## 5. 前端架构设计
 
 ### 5.1 技术栈
