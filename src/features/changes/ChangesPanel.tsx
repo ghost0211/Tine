@@ -36,6 +36,7 @@ import {
 import { startChangesFileHistory } from "@/features/history/openHistory";
 import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
 import {
   afterCommit,
@@ -285,18 +286,20 @@ export function ChangesPanel({
 
   const invalidateAfterMutation = useCallback(
     async (refreshGraph: boolean) => {
+      if (refreshGraph) {
+        await Promise.all([
+          refreshRelatedWorktrees(queryClient, repoId, true),
+          queryClient.invalidateQueries({ queryKey: ["commandLog"] }),
+        ]);
+        return;
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["repo", repoId, "status"] }),
         queryClient.invalidateQueries({ queryKey: ["repo", repoId, "diff"] }),
         queryClient.invalidateQueries({ queryKey: ["repo", repoId, "submodules"] }),
         queryClient.invalidateQueries({ queryKey: ["repo", repoId, "submoduleDetail"] }),
+        queryClient.invalidateQueries({ queryKey: ["repo", repoId, "worktrees"] }),
         queryClient.invalidateQueries({ queryKey: ["commandLog"] }),
-        ...(refreshGraph
-          ? [
-              queryClient.invalidateQueries({ queryKey: ["repo", repoId, "overview"] }),
-              queryClient.invalidateQueries({ queryKey: ["repo", repoId, "graph"] }),
-            ]
-          : []),
       ]);
     },
     [queryClient, repoId],

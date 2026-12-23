@@ -60,6 +60,14 @@ import type {
   SubmoduleSnapshot,
   SubmoduleSyncPreviewItem,
   SubmoduleUpdateMode,
+  WorktreeActionResult,
+  WorktreeCreatePreview,
+  WorktreeCreateRequest,
+  WorktreeDetail,
+  WorktreeEntry,
+  WorktreePrunePreview,
+  WorktreePruneResult,
+  WorktreeSnapshot,
 } from "./types";
 
 export function normalizeAppError(err: unknown): AppError {
@@ -128,12 +136,16 @@ async function callCancellable<T>(
 export const ipc = {
   isDesktop: (): boolean => isTauri(),
 
-  pickDirectory: async (): Promise<string | null> => {
+  pickDirectory: async (options?: {
+    title?: string;
+    defaultPath?: string;
+  }): Promise<string | null> => {
     ensureTauriRuntime();
     const selected = await openDialog({
       directory: true,
       multiple: false,
-      title: "Open Git Repository",
+      title: options?.title ?? "Open Git Repository",
+      defaultPath: options?.defaultPath,
     });
     return typeof selected === "string" ? selected : null;
   },
@@ -157,6 +169,9 @@ export const ipc = {
     call<RepoConfigLoadResult>("load_repo_config", {
       legacyRecentPaths,
     }),
+
+  getRepoConfig: (): Promise<RepoConfig> =>
+    call<RepoConfig>("get_repo_config"),
 
   saveRepoConfig: (config: RepoConfig): Promise<RepoConfig> =>
     call<RepoConfig>("save_repo_config", { config }),
@@ -627,4 +642,100 @@ export const ipc = {
 
   cancelSubmoduleTask: (repoId: string, taskId: string): Promise<boolean> =>
     call<boolean>("cancel_submodule_task", { repoId, taskId }),
+
+  listWorktrees: (repoId: string): Promise<WorktreeEntry[]> =>
+    call<WorktreeEntry[]>("list_worktrees", { repoId }),
+
+  getWorktreeDetail: (repoId: string, path: string): Promise<WorktreeDetail> =>
+    call<WorktreeDetail>("get_worktree_detail", { repoId, path }),
+
+  suggestWorktreePath: (
+    repoId: string,
+    branchOrRef: string,
+  ): Promise<string> =>
+    call<string>("suggest_worktree_path", { repoId, branchOrRef }),
+
+  previewCreateWorktree: (
+    repoId: string,
+    request: WorktreeCreateRequest,
+  ): Promise<WorktreeCreatePreview> =>
+    call<WorktreeCreatePreview>("preview_create_worktree", { repoId, request }),
+
+  createWorktree: (
+    repoId: string,
+    request: WorktreeCreateRequest,
+    taskId: string,
+  ): Promise<WorktreeActionResult> =>
+    call<WorktreeActionResult>("create_worktree", { repoId, request, taskId }),
+
+  lockWorktree: (
+    repoId: string,
+    path: string,
+    reason: string | null,
+    expectedSnapshot: WorktreeSnapshot,
+  ): Promise<WorktreeActionResult> =>
+    call<WorktreeActionResult>("lock_worktree", {
+      repoId,
+      path,
+      reason,
+      expectedSnapshot,
+    }),
+
+  unlockWorktree: (
+    repoId: string,
+    path: string,
+    expectedSnapshot: WorktreeSnapshot,
+  ): Promise<WorktreeActionResult> =>
+    call<WorktreeActionResult>("unlock_worktree", {
+      repoId,
+      path,
+      expectedSnapshot,
+    }),
+
+  moveWorktree: (
+    repoId: string,
+    path: string,
+    targetPath: string,
+    expectedSnapshot: WorktreeSnapshot,
+  ): Promise<WorktreeActionResult> =>
+    call<WorktreeActionResult>("move_worktree", {
+      repoId,
+      path,
+      targetPath,
+      expectedSnapshot,
+    }),
+
+  removeWorktree: (
+    repoId: string,
+    path: string,
+    expectedSnapshot: WorktreeSnapshot,
+  ): Promise<WorktreeActionResult> =>
+    call<WorktreeActionResult>("remove_worktree", {
+      repoId,
+      path,
+      expectedSnapshot,
+    }),
+
+  previewPruneWorktrees: (
+    repoId: string,
+    expire: string | null = null,
+  ): Promise<WorktreePrunePreview> =>
+    call<WorktreePrunePreview>("preview_prune_worktrees", { repoId, expire }),
+
+  pruneWorktrees: (
+    repoId: string,
+    expire: string | null,
+    expectedSnapshotId: string,
+  ): Promise<WorktreePruneResult> =>
+    call<WorktreePruneResult>("prune_worktrees", {
+      repoId,
+      expire,
+      expectedSnapshotId,
+    }),
+
+  verifyWorktreeOpenPath: (repoId: string, path: string): Promise<string> =>
+    call<string>("verify_worktree_open_path", { repoId, path }),
+
+  cancelWorktreeTask: (repoId: string, taskId: string): Promise<boolean> =>
+    call<boolean>("cancel_worktree_task", { repoId, taskId }),
 };

@@ -1,4 +1,4 @@
-import { RotateCcw, Undo2 } from "lucide-react";
+import { FolderGit2, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface CommitContextTarget {
@@ -14,6 +14,7 @@ interface CommitContextMenuProps {
   onClose: () => void;
   onCherryPick: (oid: string) => void;
   onRevert: (oid: string) => void;
+  onCreateWorktree?: (oid: string) => void;
 }
 
 const MENU_MARGIN = 8;
@@ -25,6 +26,7 @@ export function CommitContextMenu({
   onClose,
   onCherryPick,
   onRevert,
+  onCreateWorktree,
 }: CommitContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -149,6 +151,22 @@ export function CommitContextMenu({
           </span>
         </span>
       </button>
+      {onCreateWorktree && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => run(onCreateWorktree)}
+          className="flex w-full items-start gap-2 border-t border-slate-800 px-3 py-2 text-left outline-none hover:bg-slate-800 focus:bg-slate-800 focus:ring-1 focus:ring-sky-500/60 focus:ring-inset"
+        >
+          <FolderGit2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+          <span>
+            <span className="block font-medium text-slate-100">Create Worktree...</span>
+            <span className="mt-0.5 block text-[10px] text-slate-500">
+              New branch or detached worktree at this commit
+            </span>
+          </span>
+        </button>
+      )}
     </div>
   );
 }

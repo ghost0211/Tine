@@ -46,6 +46,7 @@ export type RepoState =
 export interface RepoInfo {
   rootPath: string;
   gitDir: string;
+  commonDir?: string | null;
   workdir: string | null;
   name: string;
   isBare: boolean;
@@ -1237,4 +1238,196 @@ export interface SubmoduleAddOutcome {
   recoveryHints: string[];
   errorKind: NetworkErrorKind | null;
   error: AppError | null;
+}
+
+export interface WorktreeStateFlags {
+  main: boolean;
+  current: boolean;
+  bare: boolean;
+  linked: boolean;
+  detached: boolean;
+  unborn: boolean;
+  locked: boolean;
+  prunable: boolean;
+  missing: boolean;
+  inaccessible: boolean;
+  corrupt: boolean;
+  dirty: boolean;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+  operationInProgress: boolean;
+  unavailable: boolean;
+}
+
+export interface WorktreeActionAvailability {
+  enabled: boolean;
+  reason: string | null;
+}
+
+export interface WorktreeActionCapabilities {
+  openInTab: WorktreeActionAvailability;
+  lock: WorktreeActionAvailability;
+  unlock: WorktreeActionAvailability;
+  moveWorktree: WorktreeActionAvailability;
+  remove: WorktreeActionAvailability;
+  prune: WorktreeActionAvailability;
+}
+
+export interface WorktreeEntry {
+  path: string;
+  rawPath: string;
+  canonicalPath: string | null;
+  gitDir: string | null;
+  commonDir: string;
+  isMain: boolean;
+  isCurrent: boolean;
+  isBare: boolean;
+  isLinked: boolean;
+  isOpenInTine: boolean;
+  headOid: string | null;
+  shortOid: string | null;
+  headBranch: string | null;
+  branchRef: string | null;
+  isDetached: boolean;
+  isUnborn: boolean;
+  isLocked: boolean;
+  lockReason: string | null;
+  isPrunable: boolean;
+  pruneReason: string | null;
+  isMissing: boolean;
+  isInaccessible: boolean;
+  isCorrupt: boolean;
+  hasStaged: boolean;
+  hasUnstaged: boolean;
+  hasUntracked: boolean;
+  hasConflicts: boolean;
+  isDirty: boolean;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictCount: number;
+  operationInProgress: RepoOperationKind | null;
+  unavailableReason: string | null;
+  hasInvalidUtf8: boolean;
+  unknownFields: string[];
+  flags: WorktreeStateFlags;
+  actions: WorktreeActionCapabilities;
+}
+
+export interface WorktreeSnapshot {
+  repoIdentity: string;
+  worktreePath: string;
+  canonicalPath: string | null;
+  gitDir: string | null;
+  commonDir: string;
+  isMain: boolean;
+  isBare: boolean;
+  headOid: string | null;
+  headBranch: string | null;
+  isDetached: boolean;
+  isUnborn: boolean;
+  isLocked: boolean;
+  lockReason: string | null;
+  isPrunable: boolean;
+  pruneReason: string | null;
+  isMissing: boolean;
+  isInaccessible: boolean;
+  isCorrupt: boolean;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  ignoredCount: number;
+  conflictCount: number;
+  operationKind: RepoOperationKind | null;
+  hasDetachedUniqueCommit: boolean;
+  initializedSubmodules: string[];
+  snapshotId: string;
+}
+
+export interface WorktreeDetail {
+  entry: WorktreeEntry;
+  headSubject: string | null;
+  ignoredCount: number;
+  hasIgnoredFiles: boolean;
+  hasDetachedUniqueCommit: boolean;
+  hasInitializedSubmodules: boolean;
+  initializedSubmodulePaths: string[];
+  removalBlockers: string[];
+  moveBlockers: string[];
+  safetyWarnings: string[];
+  snapshot: WorktreeSnapshot;
+  commonDirMatchesRepo: boolean;
+}
+
+export type WorktreeCreateMode =
+  | "existingBranch"
+  | "newBranch"
+  | "trackRemoteBranch"
+  | "detached";
+
+export interface WorktreeCreateRequest {
+  mode: WorktreeCreateMode;
+  targetPath: string;
+  branchName: string | null;
+  startPoint: string | null;
+}
+
+export interface WorktreeCreatePreview {
+  targetPath: string;
+  resolvedPath: string;
+  mode: WorktreeCreateMode;
+  branchName: string | null;
+  resolvedStartOid: string | null;
+  resolvedStartShortOid: string | null;
+  resolvedStartSubject: string | null;
+  resolvedUpstream: string | null;
+  occupiedByPath: string | null;
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface WorktreeActionResult {
+  path: string;
+  newPath: string | null;
+  branch: string | null;
+  headOid: string | null;
+  message: string;
+  warnings: string[];
+  configMigrationFailed: boolean;
+  configMigrationError: string | null;
+}
+
+export interface WorktreePruneCandidate {
+  worktreePath: string | null;
+  adminDir: string | null;
+  reason: string;
+  isLocked: boolean;
+  lockReason: string | null;
+  isMissing: boolean;
+  isInaccessible: boolean;
+  isCorrupt: boolean;
+  isPrunable: boolean;
+  rawLine: string;
+}
+
+export interface WorktreePrunePreview {
+  commonDir: string;
+  expire: string | null;
+  effectiveExpireLabel: string;
+  candidates: WorktreePruneCandidate[];
+  protectedEntries: WorktreePruneCandidate[];
+  snapshotId: string;
+  warnings: string[];
+}
+
+export interface WorktreePruneResult {
+  removedCount: number;
+  removedPaths: string[];
+  stdout: string;
+  stderr: string;
+  message: string;
+  warnings: string[];
 }

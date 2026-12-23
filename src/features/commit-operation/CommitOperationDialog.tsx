@@ -23,7 +23,7 @@ import {
 } from "react";
 import { formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import { refreshRepo } from "@/lib/repoRefresh";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type {
   AppError,
   CommitOperationKind,
@@ -241,14 +241,14 @@ export function CommitOperationDialog({
         outcome: null,
       };
       queryClient.setQueryData(["repo", repoId, "rebaseState"], state);
-      await refreshRepo(queryClient, repoId, true);
+      await refreshRelatedWorktrees(queryClient, repoId, true);
       void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
     } catch (err) {
       const error = normalizeAppError(err);
       const view = classifyCommitOperationError(error);
       setLocalError({ view, error });
       // Git may have changed the index or started a sequencer even on failure.
-      void refreshRepo(queryClient, repoId, true);
+      void refreshRelatedWorktrees(queryClient, repoId, true);
       void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
       if (useUiStore.getState().activeRepoId === repoId) {
         await loadPreview();

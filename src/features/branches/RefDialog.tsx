@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type { AppError, OpenedRepo, RefAction } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import { actionFromForm, titles } from "./actions";
@@ -72,11 +73,7 @@ export function RefDialog({
           });
         }
       }
-      await Promise.all(
-        ["overview", "remotes", "graph", "status", "diff"].map((scope) =>
-          client.invalidateQueries({ queryKey: ["repo", repoId, scope] }),
-        ),
-      );
+      await refreshRelatedWorktrees(client, repoId, true);
       onClose();
     } catch (err) {
       setError(normalizeAppError(err));

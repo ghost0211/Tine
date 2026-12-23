@@ -3,7 +3,7 @@ import { Archive, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { formatCommitTime } from "@/lib/format";
-import { refreshRepo } from "@/lib/repoRefresh";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type { StashAction, StashEntry } from "@/lib/types";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
@@ -56,7 +56,7 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
       useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
     } finally {
       // A failed pop can still leave conflicts in the worktree.
-      await refreshRepo(client, repoId);
+      await refreshRelatedWorktrees(client, repoId, true);
       void client.invalidateQueries({ queryKey: ["commandLog"] });
       setChoice(null);
       setBusy(false);

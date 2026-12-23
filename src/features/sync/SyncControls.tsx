@@ -13,7 +13,7 @@ import {
 import { useEffect, useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { proxyBadgeInfo } from "@/lib/proxyModel";
-import { refreshRepo } from "@/lib/repoRefresh";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { OpenedRepo, Progress, StatusSummary, SyncAction } from "@/lib/types";
@@ -104,7 +104,7 @@ export function SyncControls({
       setTask(null);
       const stillActive = useUiStore.getState().activeRepoId === repoId;
       if (stillActive) {
-        await refreshRepo(client, repoId);
+        await refreshRelatedWorktrees(client, repoId, true);
       } else {
         useUiStore.getState().updateRepoRuntime(repoId, {
           pendingRefresh: true,

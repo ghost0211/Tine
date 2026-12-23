@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Copy,
   FileText,
+  FolderGit2,
   GitCommitHorizontal,
   GitMerge,
   History as HistoryIcon,
@@ -31,6 +32,7 @@ interface CommitDetailPaneProps {
   onClose: () => void;
   onCherryPick: (oid: string) => void;
   onRevert: (oid: string) => void;
+  onCreateWorktree?: (oid: string) => void;
   onUnavailable?: (message: string) => void;
 }
 
@@ -40,6 +42,7 @@ export function CommitDetailPane({
   onClose,
   onCherryPick,
   onRevert,
+  onCreateWorktree,
   onUnavailable,
 }: CommitDetailPaneProps) {
   const workspace = useUiStore(
@@ -226,6 +229,17 @@ export function CommitDetailPane({
             <RotateCcw className="h-3 w-3 text-rose-400" />
             Revert...
           </button>
+          {onCreateWorktree && (
+            <button
+              type="button"
+              onClick={() => onCreateWorktree(oid)}
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-white"
+              title="Create a linked worktree starting at this commit"
+            >
+              <FolderGit2 className="h-3 w-3 text-sky-400" />
+              Worktree...
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>

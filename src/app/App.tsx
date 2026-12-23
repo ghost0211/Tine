@@ -31,7 +31,11 @@ import {
   guardConflictLeaveMany,
   useConflictGuardStore,
 } from "@/features/conflict/conflictGuard";
-import { refreshRepo, suspendRepoQueries, useRepoWatch } from "@/lib/repoRefresh";
+import {
+  refreshRelatedWorktrees,
+  suspendRepoQueries,
+  useRepoWatch,
+} from "@/lib/repoRefresh";
 import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
 import type { ChangesPanelHandle } from "@/features/changes/ChangesPanel";
@@ -436,7 +440,7 @@ export function App() {
         });
         if (update.kind !== "messageRequested") {
           if (isActive) {
-            void refreshRepo(queryClient, repoId, true);
+            void refreshRelatedWorktrees(queryClient, repoId, true);
           }
           void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
         }
@@ -695,6 +699,8 @@ export function App() {
       "worktreeBlame",
       "submodules",
       "submoduleDetail",
+      "worktrees",
+      "worktreeDetail",
     ]) {
       void queryClient.invalidateQueries({ queryKey: ["repo", repoId, scope] });
     }
@@ -1020,6 +1026,7 @@ export function App() {
               changesCount={changesCount}
               conflictCount={conflictCount}
               onOpenRepoPath={handleOpenPath}
+              onSwitchRepoTab={handleSwitchTab}
               onOpenNetworkSettings={() => setNetworkDialogRepoId(currentRepo.repoId)}
               onNotice={(message, tone = "success") =>
                 setNotice({ message, tone })
@@ -1030,6 +1037,7 @@ export function App() {
                 <CommitGraphView
                   key={currentRepo.repoId}
                   repoId={currentRepo.repoId}
+                  onOpenRepoPath={handleOpenPath}
                   onNotice={(message, tone = "success") =>
                     setNotice({ message, tone })
                   }

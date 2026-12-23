@@ -22,6 +22,7 @@ const HEAVY_REPO_QUERY_SCOPES = [
   "conflictMergeDoc",
   "commitDetail",
   "submoduleDetail",
+  "worktreeDetail",
 ] as const;
 
 export function refreshRepo(client: QueryClient, repoId: string, full = true) {
@@ -37,8 +38,10 @@ export function refreshRepo(client: QueryClient, repoId: string, full = true) {
         "commitDetail",
         "submodules",
         "submoduleDetail",
+        "worktrees",
+        "worktreeDetail",
       ]
-    : ["status", "diff", "submodules", "submoduleDetail"];
+    : ["status", "diff", "submodules", "submoduleDetail", "worktrees"];
   // An external git add can resolve conflicts without touching refs.
   if (
     !full &&
@@ -53,6 +56,33 @@ export function refreshRepo(client: QueryClient, repoId: string, full = true) {
     ),
     client.invalidateQueries({ queryKey: ["repo", repoId, "worktreeBlame"] }),
   ]);
+}
+
+/**
+ * Refreshes `sourceRepoId` and coordinates open sibling worktrees sharing the same
+ * Git common directory without waking heavy queries on suspended tabs.
+ */
+export function refreshRelatedWorktrees(
+  client: QueryClient,
+  sourceRepoId: string,
+  full = true,
+) {
+  const ui = useUiStore.getState();
+  const source = ui.openRepos.find((r) => r.repoId === sourceRepoId);
+  const tasks: Promise<unknown>[] = [refreshRepo(client, sourceRepoId, full)];
+  const commonDir = source?.info.commonDir;
+  if (!commonDir) return Promise.all(tasks);
+
+  for (const sibling of ui.openRepos) {
+    if (sibling.repoId === sourceRepoId) continue;
+    if (sibling.info.commonDir !== commonDir) continue;
+    if (sibling.repoId === ui.activeRepoId) {
+      tasks.push(refreshRepo(client, sibling.repoId, full));
+    } else {
+      ui.updateRepoRuntime(sibling.repoId, { pendingRefresh: true });
+    }
+  }
+  return Promise.all(tasks);
 }
 
 /** Cancel in-flight read queries and release heavy cached data for a suspended tab. */

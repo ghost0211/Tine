@@ -14,6 +14,8 @@ import {
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
+import { worktreesQueryKey } from "@/lib/worktreeModel";
 import type {
   CommitOperationKind,
   CommitOperationResult,
@@ -37,8 +39,15 @@ const CommitDetailPane = lazy(() =>
   import("./CommitDetailPane").then((module) => ({ default: module.CommitDetailPane })),
 );
 
+const CreateWorktreeDialog = lazy(() =>
+  import("@/features/worktrees/WorktreeDialogs").then((module) => ({
+    default: module.CreateWorktreeDialog,
+  })),
+);
+
 interface CommitGraphViewProps {
   repoId: string;
+  onOpenRepoPath?: (path: string) => void;
   onNotice?: (message: string, tone?: "success" | "warning") => void;
 }
 
@@ -80,7 +89,7 @@ function RefBadge({ item }: { item: RefInfo }) {
   );
 }
 
-export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
+export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGraphViewProps) {
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
   );
@@ -116,6 +125,16 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   } | null>(null);
   const [operationDialog, setOperationDialog] =
     useState<OperationDialogTarget | null>(null);
+  const [worktreeCommitOid, setWorktreeCommitOid] = useState<string | null>(null);
+  const repoForWorktree = useUiStore(
+    (s) => s.openRepos.find((r) => r.repoId === repoId) ?? null,
+  );
+  const { data: cachedWorktrees = [] } = useQuery({
+    queryKey: worktreesQueryKey(repoId),
+    queryFn: () => ipc.listWorktrees(repoId),
+    enabled: Boolean(worktreeCommitOid) && ipc.isDesktop(),
+    staleTime: 15_000,
+  });
   const [revealOid, setRevealOid] = useState<string | null>(null);
   const revealGraphFetchesRef = useRef<{ oid: string | null; count: number }>({
     oid: null,
@@ -587,6 +606,7 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
             onClose={() => setSelectedCommitOid(null)}
             onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
             onRevert={(oid) => openOperationDialog("revert", oid)}
+            onCreateWorktree={(oid) => setWorktreeCommitOid(oid)}
           />
         </Suspense>
       )}
@@ -599,7 +619,27 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
           onClose={() => setContextMenu(null)}
           onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
           onRevert={(oid) => openOperationDialog("revert", oid)}
+          onCreateWorktree={(oid) => setWorktreeCommitOid(oid)}
         />
+      )}
+
+      {worktreeCommitOid && repoForWorktree && (
+        <Suspense fallback={null}>
+          <CreateWorktreeDialog
+            repoId={repoId}
+            refs={repoForWorktree.refs}
+            worktrees={cachedWorktrees}
+            initial={{ mode: "newBranch", startPoint: worktreeCommitOid }}
+            onClose={() => setWorktreeCommitOid(null)}
+            onCreated={(result, openAfterCreate) => {
+              setWorktreeCommitOid(null);
+              onNotice?.(result.message, result.warnings.length > 0 ? "warning" : "success");
+              void refreshRelatedWorktrees(queryClient, repoId, true);
+              void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
+              if (openAfterCreate) onOpenRepoPath?.(result.path);
+            }}
+          />
+        </Suspense>
       )}
 
       {operationDialog && (

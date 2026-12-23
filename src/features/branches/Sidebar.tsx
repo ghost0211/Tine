@@ -7,7 +7,9 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  ExternalLink,
   FileDiff,
+  FolderGit2,
   GitBranch,
   History,
   Link2,
@@ -17,15 +19,25 @@ import {
   Trash2,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ipc } from "@/lib/ipc";
-import type { OpenedRepo, RefAction } from "@/lib/types";
+import { ipc, normalizeAppError } from "@/lib/ipc";
+import type { OpenedRepo, RefAction, WorktreeEntry } from "@/lib/types";
+import {
+  buildBranchOccupancyMap,
+  resolveWorktreeOpenTab,
+  worktreesQueryKey,
+} from "@/lib/worktreeModel";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { titles, trackingName } from "./actions";
 import { RefDialog } from "./RefDialog";
+import type { CreateWorktreeInitial } from "@/features/worktrees/WorktreeDialogs";
 
 const SubmodulesSection = lazy(() =>
   import("@/features/submodules/SubmodulesSection").then((m) => ({ default: m.SubmodulesSection })),
+);
+
+const WorktreesSection = lazy(() =>
+  import("@/features/worktrees/WorktreesSection").then((m) => ({ default: m.WorktreesSection })),
 );
 
 interface SidebarProps {
@@ -33,6 +45,7 @@ interface SidebarProps {
   changesCount: number;
   conflictCount: number;
   onOpenRepoPath?: (path: string) => void;
+  onSwitchRepoTab?: (repoId: string) => void;
   onOpenNetworkSettings?: () => void;
   onNotice?: (message: string, tone?: "success" | "warning") => void;
 }
@@ -103,7 +116,9 @@ function Row({
   title,
   icon,
   current,
+  badge,
   actions,
+  extraActions,
   onAction,
   onSelect,
   detail,
@@ -112,7 +127,9 @@ function Row({
   title: string;
   icon: ReactNode;
   current?: boolean;
+  badge?: ReactNode;
   actions: RefAction[];
+  extraActions?: ReactNode;
   onAction: (action: RefAction) => void;
   onSelect?: () => void;
   detail?: string;
@@ -144,7 +161,11 @@ function Row({
           HEAD
         </span>
       )}
+      {!current && badge && (
+        <span className="shrink-0 group-hover:hidden group-focus-within:hidden">{badge}</span>
+      )}
       <div className="flex w-0 shrink-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
+        {extraActions}
         {actions.map((action) => {
           const label = titles[action.kind] + " · " + name;
           const remove =
@@ -183,10 +204,12 @@ export function Sidebar({
   changesCount,
   conflictCount,
   onOpenRepoPath,
+  onSwitchRepoTab,
   onOpenNetworkSettings,
   onNotice,
 }: SidebarProps) {
   const { repoId, info, refs } = repo;
+  const openRepos = useUiStore((s) => s.openRepos);
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
   );
@@ -200,12 +223,43 @@ export function Sidebar({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const [action, setAction] = useState<RefAction | null>(null);
+  const [externalWorktreeCreate, setExternalWorktreeCreate] =
+    useState<CreateWorktreeInitial | null>(null);
   const { data: remotes = [], error } = useQuery({
     queryKey: ["repo", repoId, "remotes"],
     queryFn: () => ipc.listRemotes(repoId),
     enabled: ipc.isDesktop(),
     staleTime: 15_000,
   });
+  const {
+    data: worktrees = [],
+    isLoading: worktreesLoading,
+    isFetching: worktreesFetching,
+    error: worktreesError,
+    refetch: refetchWorktrees,
+  } = useQuery({
+    queryKey: worktreesQueryKey(repoId),
+    queryFn: () => ipc.listWorktrees(repoId),
+    enabled: ipc.isDesktop(),
+    staleTime: 15_000,
+  });
+  const occupiedElsewhere = useMemo(
+    () => buildBranchOccupancyMap(worktrees, { excludeCurrent: true }),
+    [worktrees],
+  );
+  const openOccupiedWorktree = async (entry: WorktreeEntry) => {
+    const existing = resolveWorktreeOpenTab(entry, openRepos);
+    if (existing) {
+      onSwitchRepoTab?.(existing.repoId);
+      return;
+    }
+    try {
+      const verified = await ipc.verifyWorktreeOpenPath(repoId, entry.path);
+      onOpenRepoPath?.(verified);
+    } catch (err) {
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
+    }
+  };
   useEffect(() => {
     if (workspace.sidebarScrollTop > 0 && scrollRef.current) {
       const top = workspace.sidebarScrollTop;
@@ -317,19 +371,72 @@ export function Sidebar({
           add={target ? { kind: "createBranch", name: "", target, switch: !info.isBare } : null}
         >
           {local.map(({ fullName, name, targetOid, isHead }) => {
+            const occupied = occupiedElsewhere.get(name);
             const actions: RefAction[] = [];
-            if (!isHead && !info.isBare) actions.push({ kind: "switchBranch", name });
+            if (!isHead && !info.isBare && !occupied) {
+              actions.push({ kind: "switchBranch", name });
+            }
             actions.push({ kind: "renameBranch", name, newName: "" });
-            if (!isHead) actions.push({ kind: "deleteBranch", name });
+            if (!isHead && !occupied) {
+              actions.push({ kind: "deleteBranch", name });
+            }
+            const title = occupied
+              ? `${fullName} · ${targetOid.slice(0, 8)}\nChecked out in worktree: ${occupied.path}`
+              : `${fullName} · ${targetOid.slice(0, 8)}`;
             return (
               <Row
                 key={fullName}
                 name={name}
                 current={isHead}
-                title={fullName + " · " + targetOid.slice(0, 8)}
-                icon={<GitBranch size={14} className="text-emerald-400" />}
+                badge={
+                  occupied ? (
+                    <span
+                      className="rounded border border-sky-500/40 bg-sky-500/15 px-1 py-0.5 text-[8px] font-semibold text-sky-300"
+                      title={`Checked out in worktree: ${occupied.path}`}
+                    >
+                      WT
+                    </span>
+                  ) : null
+                }
+                title={title}
+                icon={<GitBranch size={14} className={occupied ? "text-sky-400" : "text-emerald-400"} />}
                 onSelect={() => inspect(targetOid)}
                 actions={actions}
+                extraActions={
+                  <>
+                    {occupied && (
+                      <button
+                        type="button"
+                        title={`Open worktree (${occupied.path})`}
+                        aria-label={`Open worktree for ${name}`}
+                        onClick={() => void openOccupiedWorktree(occupied)}
+                        className="rounded p-1 text-sky-400 hover:bg-slate-700 hover:text-sky-200"
+                      >
+                        <ExternalLink size={12} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title={
+                        occupied || isHead
+                          ? `Create worktree from ${name} (new branch)`
+                          : `Create worktree for ${name}`
+                      }
+                      aria-label={`Create worktree from ${name}`}
+                      onClick={() => {
+                        setGroupExpanded("worktrees", true);
+                        setExternalWorktreeCreate(
+                          occupied || isHead
+                            ? { mode: "newBranch", startPoint: name }
+                            : { mode: "existingBranch", branchName: name },
+                        );
+                      }}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-emerald-300"
+                    >
+                      <FolderGit2 size={12} />
+                    </button>
+                  </>
+                }
                 onAction={setAction}
               />
             );
@@ -385,6 +492,24 @@ export function Sidebar({
                 icon={<GitBranch size={14} className="text-sky-400" />}
                 onSelect={() => inspect(targetOid)}
                 onAction={setAction}
+                extraActions={
+                  <button
+                    type="button"
+                    title={`Create worktree tracking ${name}`}
+                    aria-label={`Create worktree tracking ${name}`}
+                    onClick={() => {
+                      setGroupExpanded("worktrees", true);
+                      setExternalWorktreeCreate({
+                        mode: "trackRemoteBranch",
+                        startPoint: name,
+                        branchName: trackingName(name, remotes),
+                      });
+                    }}
+                    className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-emerald-300"
+                  >
+                    <FolderGit2 size={12} />
+                  </button>
+                }
                 actions={
                   info.isBare
                     ? []
@@ -408,6 +533,24 @@ export function Sidebar({
             />
           </Suspense>
         )}
+        <Suspense fallback={null}>
+          <WorktreesSection
+            key={repoId}
+            repo={repo}
+            worktrees={worktrees}
+            isLoading={worktreesLoading}
+            isFetching={worktreesFetching}
+            error={worktreesError}
+            expanded={groupExpanded("worktrees", true)}
+            onToggle={(open) => setGroupExpanded("worktrees", open)}
+            onRefresh={() => void refetchWorktrees()}
+            onOpenRepoPath={onOpenRepoPath}
+            onSwitchRepoTab={onSwitchRepoTab}
+            onNotice={onNotice}
+            externalCreateInitial={externalWorktreeCreate}
+            onClearExternalCreate={() => setExternalWorktreeCreate(null)}
+          />
+        </Suspense>
         <Group
           title="Tags"
           count={tags.length}
