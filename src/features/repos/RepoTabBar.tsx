@@ -7,6 +7,7 @@ import {
   FolderGit2,
   FolderOpen,
   Loader2,
+  Network,
   Plus,
   Search,
   Star,
@@ -46,6 +47,7 @@ interface RepoTabContextMenuProps {
   onClose: () => void;
   onCloseTab: (repoId: string) => void;
   onCloseMany: (repoIds: string[], purpose: string) => void;
+  onOpenNetworkSettings?: (repoId: string) => void;
   rightRepoIds: string[];
   otherRepoIds: string[];
 }
@@ -59,6 +61,7 @@ function RepoTabContextMenu({
   onClose,
   onCloseTab,
   onCloseMany,
+  onOpenNetworkSettings,
   rightRepoIds,
   otherRepoIds,
 }: RepoTabContextMenuProps) {
@@ -246,6 +249,17 @@ function RepoTabContextMenu({
         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
         Reveal in File Manager
       </button>
+      {onOpenNetworkSettings && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => run(() => onOpenNetworkSettings(repo.repoId))}
+          className={itemClass}
+        >
+          <Network className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+          Network / Proxy Settings…
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
@@ -271,6 +285,7 @@ interface RepoTabBarProps {
   onCloseMany: (repoIds: string[], purpose: string) => void;
   onOpenAnother: () => void;
   onOpenQuickSwitcher: () => void;
+  onOpenNetworkSettings?: (repoId: string) => void;
 }
 
 export function RepoTabBar({
@@ -279,6 +294,7 @@ export function RepoTabBar({
   onCloseMany,
   onOpenAnother,
   onOpenQuickSwitcher,
+  onOpenNetworkSettings,
 }: RepoTabBarProps) {
   const openRepos = useUiStore((s) => s.openRepos);
   const activeRepoId = useUiStore((s) => s.activeRepoId);
@@ -617,6 +633,7 @@ export function RepoTabBar({
               onClose={() => setMenu(null)}
               onCloseTab={onCloseTab}
               onCloseMany={onCloseMany}
+              onOpenNetworkSettings={onOpenNetworkSettings}
               rightRepoIds={rightRepoIds}
               otherRepoIds={otherRepoIds}
             />

@@ -57,6 +57,7 @@ import {
 } from "@/app/shortcuts";
 import { repoStateLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { redactSensitiveText } from "@/lib/proxyModel";
 import type {
   AppError,
   RebaseOutcome,
@@ -83,6 +84,12 @@ const QuickSwitcher = lazy(() =>
 
 const RepoManagerDialog = lazy(() =>
   import("@/features/repos/RepoManagerDialog").then((module) => ({ default: module.RepoManagerDialog })),
+);
+
+const RepoNetworkDialog = lazy(() =>
+  import("@/features/sync/RepoNetworkDialog").then((module) => ({
+    default: module.RepoNetworkDialog,
+  })),
 );
 
 const FileHistoryView = lazy(() =>
@@ -147,6 +154,7 @@ export function App() {
   const changesPanel = useRef<ChangesPanelHandle>(null);
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
+  const [networkDialogRepoId, setNetworkDialogRepoId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
     tone: "success" | "warning";
@@ -631,6 +639,7 @@ export function App() {
       }
       for (const repoId of repoIds) {
         // Removing the query also cancels its in-flight fetch.
+        setNetworkDialogRepoId((current) => (current === repoId ? null : current));
         closeAllHistoryForRepo(repoId);
         useConflictGuardStore.getState().clearRepo(repoId);
         queryClient.removeQueries({ queryKey: ["repo", repoId] });
@@ -843,6 +852,7 @@ export function App() {
           onOpenQuickSwitcher={() =>
             useUiStore.getState().setQuickSwitcherOpen(true)
           }
+          onOpenNetworkSettings={(repoId) => setNetworkDialogRepoId(repoId)}
         />
 
         <div className="flex shrink-0 items-center gap-1.5 pl-1">
@@ -854,6 +864,7 @@ export function App() {
                 active={active}
                 repo={active ? (currentRepo ?? repo) : repo}
                 status={active ? status : undefined}
+                onOpenNetworkSettings={(repoId) => setNetworkDialogRepoId(repoId)}
               />
             );
           })}
@@ -948,10 +959,10 @@ export function App() {
               <div className="flex min-w-0 items-start gap-2">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                 <div className="min-w-0">
-                  <p className="font-medium">{lastError.message}</p>
+                  <p className="font-medium">{redactSensitiveText(lastError.message)}</p>
                   {lastError.command && (
                     <p className="mt-0.5 truncate font-mono text-[11px] text-rose-300/80">
-                      $ {lastError.command}
+                      $ {redactSensitiveText(lastError.command)}
                     </p>
                   )}
                 </div>
@@ -961,11 +972,13 @@ export function App() {
                   type="button"
                   onClick={() => {
                     const payload = [
-                      `[${lastError.code}] ${lastError.message}`,
+                      `[${lastError.code}] ${redactSensitiveText(lastError.message)}`,
                       lastError.command
-                        ? `Command: ${lastError.command}`
+                        ? `Command: ${redactSensitiveText(lastError.command)}`
                         : null,
-                      lastError.stderr ? `Stderr:\n${lastError.stderr}` : null,
+                      lastError.stderr
+                        ? `Stderr:\n${redactSensitiveText(lastError.stderr)}`
+                        : null,
                     ]
                       .filter(Boolean)
                       .join("\n");
@@ -1172,6 +1185,28 @@ export function App() {
           />
         </Suspense>
       )}
+
+      {networkDialogRepoId &&
+        (() => {
+          const targetRepo = openRepos.find(
+            (repo) => repo.repoId === networkDialogRepoId,
+          );
+          if (!targetRepo) return null;
+          return (
+            <Suspense fallback={null}>
+              <RepoNetworkDialog
+                key={targetRepo.repoId}
+                repo={
+                  targetRepo.repoId === activeRepoId && currentRepo
+                    ? currentRepo
+                    : targetRepo
+                }
+                onClose={() => setNetworkDialogRepoId(null)}
+                onSaved={(message) => setNotice({ message, tone: "success" })}
+              />
+            </Suspense>
+          );
+        })()}
 
       {/* Collapsible Git Command Log drawer */}
       <CommandLogDrawer />

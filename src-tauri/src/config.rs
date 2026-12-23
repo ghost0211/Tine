@@ -8,6 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tine_git::cli::proxy::{
+    ProxyConfig, ProxyConfigResolution, ProxyMode, parse_proxy_config_value, redact_text,
+};
 
 pub const REPO_CONFIG_VERSION: u32 = 1;
 pub const CONFIG_FILE_NAME: &str = "repos.json";
@@ -127,14 +130,20 @@ pub struct PersistedWorkspace {
     pub history: Option<PersistedHistoryWorkspace>,
     #[serde(default)]
     pub suspended_history: Option<PersistedHistoryWorkspace>,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
 }
 
-/// Reserved for M3 Part 2 per-repository proxy and other future settings.
+/// Per-repository settings persisted in `repos.json`.
+/// `proxy` stays a raw JSON `Value` so unknown/future M3 Part 1+ formats are
+/// preserved untouched until the user explicitly updates or resets them.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<Value>,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -158,6 +167,20 @@ pub struct RepoConfig {
     pub workspaces: BTreeMap<String, PersistedWorkspace>,
     #[serde(default)]
     pub repo_settings: BTreeMap<String, RepoSettings>,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Backend view of one repository's HTTP/HTTPS proxy configuration and persistence state.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoProxyState {
+    pub repo_path: String,
+    pub name: String,
+    pub proxy: ProxyConfig,
+    pub invalid_saved_message: Option<String>,
+    pub can_save: bool,
+    pub save_disabled_reason: Option<String>,
 }
 
 fn default_version() -> u32 {
@@ -180,6 +203,7 @@ impl Default for RepoConfig {
             restore_workspace: true,
             workspaces: BTreeMap::new(),
             repo_settings: BTreeMap::new(),
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -631,6 +655,7 @@ impl RepoConfig {
 struct StoreState {
     config: RepoConfig,
     loaded: bool,
+    save_disabled_reason: Option<String>,
 }
 
 pub struct ConfigStore {
@@ -645,6 +670,7 @@ impl ConfigStore {
             state: Mutex::new(StoreState {
                 config: RepoConfig::default(),
                 loaded: false,
+                save_disabled_reason: None,
             }),
         }
     }
@@ -684,6 +710,7 @@ impl ConfigStore {
             .lock()
             .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
         state.loaded = false;
+        state.save_disabled_reason = None;
         let path = self.path();
         let mut notice = None;
         let mut config = match fs::read(&path) {
@@ -706,9 +733,11 @@ impl ConfigStore {
                         .and_then(|v| v.get("version")?.as_u64())
                         .is_some_and(|v| v > u64::from(REPO_CONFIG_VERSION))
                     {
-                        return Err(ConfigLoadError::Io(format!(
+                        let message = format!(
                             "{reason}. Saving is disabled to preserve the newer configuration."
-                        )));
+                        );
+                        state.save_disabled_reason = Some(message.clone());
+                        return Err(ConfigLoadError::Io(message));
                     }
                     let backup = self.backup_corrupt_file(&bytes, &reason);
                     notice = Some(match backup {
@@ -717,9 +746,11 @@ impl ConfigStore {
                             backup.display()
                         ),
                         None => {
-                            return Err(ConfigLoadError::Io(format!(
+                            let message = format!(
                                 "Cannot back up unreadable repository configuration ({reason}). Saving is disabled."
-                            )));
+                            );
+                            state.save_disabled_reason = Some(message.clone());
+                            return Err(ConfigLoadError::Io(message));
                         }
                     });
                     RepoConfig::default()
@@ -727,10 +758,9 @@ impl ConfigStore {
             },
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => RepoConfig::default(),
             Err(err) => {
-                return Err(ConfigLoadError::Io(format!(
-                    "failed to read {}: {err}",
-                    path.display()
-                )));
+                let message = format!("failed to read {}: {err}", path.display());
+                state.save_disabled_reason = Some(message.clone());
+                return Err(ConfigLoadError::Io(message));
             }
         };
 
@@ -744,6 +774,7 @@ impl ConfigStore {
         let missing_paths = config.missing_paths();
         state.config = config.clone();
         state.loaded = true;
+        state.save_disabled_reason = None;
         Ok(ConfigLoadResult {
             config,
             notice,
@@ -751,13 +782,10 @@ impl ConfigStore {
         })
     }
 
-    pub fn save(&self, mut config: RepoConfig) -> Result<RepoConfig, ConfigLoadError> {
-        config.normalize();
-        let text = config.to_json_string().map_err(ConfigLoadError::Io)?;
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+    fn ensure_writable(&self, state: &StoreState) -> Result<(), ConfigLoadError> {
+        if let Some(reason) = &state.save_disabled_reason {
+            return Err(ConfigLoadError::Io(reason.clone()));
+        }
         if !state.loaded
             && self
                 .path()
@@ -768,6 +796,16 @@ impl ConfigStore {
                 "Saving requires a successful configuration load.".into(),
             ));
         }
+        Ok(())
+    }
+
+    fn persist_locked(
+        &self,
+        state: &mut StoreState,
+        mut config: RepoConfig,
+    ) -> Result<RepoConfig, ConfigLoadError> {
+        config.normalize();
+        let text = config.to_json_string().map_err(ConfigLoadError::Io)?;
         fs::create_dir_all(&self.dir)
             .map_err(|err| ConfigLoadError::Io(format!("failed to create config dir: {err}")))?;
         atomic_write(&self.dir, &self.path(), text.as_bytes()).map_err(|err| {
@@ -775,7 +813,146 @@ impl ConfigStore {
         })?;
         state.config = config.clone();
         state.loaded = true;
+        state.save_disabled_reason = None;
         Ok(config)
+    }
+
+    pub fn save(&self, config: RepoConfig) -> Result<RepoConfig, ConfigLoadError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        self.ensure_writable(&state)?;
+        self.persist_locked(&mut state, config)
+    }
+
+    /// Saves workspace/tab/recent/favorite state while preserving authoritative
+    /// `repoSettings` and unknown extension fields already stored on the backend.
+    /// This prevents debounced frontend workspace writes from clobbering newer
+    /// proxy settings saved through `update_repo_proxy`.
+    pub fn save_preserving_repo_settings(
+        &self,
+        mut config: RepoConfig,
+    ) -> Result<RepoConfig, ConfigLoadError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        self.ensure_writable(&state)?;
+        config.repo_settings = state.config.repo_settings.clone();
+        for (key, value) in &state.config.extra {
+            config
+                .extra
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+        for (path, incoming_ws) in &mut config.workspaces {
+            let key = normalize_path_string(path);
+            if let Some(existing_ws) = state.config.workspaces.get(&key) {
+                for (field, value) in &existing_ws.extra {
+                    incoming_ws
+                        .extra
+                        .entry(field.clone())
+                        .or_insert_with(|| value.clone());
+                }
+            }
+        }
+        self.persist_locked(&mut state, config)
+    }
+
+    /// Reads the effective proxy configuration resolution for a repository path.
+    pub fn repo_proxy_resolution(&self, repo_path: &str) -> ProxyConfigResolution {
+        let key = normalize_path_string(repo_path);
+        let raw = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.config.repo_settings.get(&key)?.proxy.clone());
+        parse_proxy_config_value(raw.as_ref())
+    }
+
+    /// Returns the repository's proxy configuration view for the network settings dialog.
+    pub fn repo_proxy_state(
+        &self,
+        repo_path: &str,
+        name: &str,
+    ) -> Result<RepoProxyState, ConfigLoadError> {
+        let key = normalize_path_string(repo_path);
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        let raw = state
+            .config
+            .repo_settings
+            .get(&key)
+            .and_then(|settings| settings.proxy.as_ref());
+        let (proxy, invalid_saved_message) = match parse_proxy_config_value(raw) {
+            ProxyConfigResolution::Valid(cfg) => (cfg, None),
+            ProxyConfigResolution::Invalid { reason } => {
+                (ProxyConfig::follow_system(), Some(reason))
+            }
+        };
+        let save_disabled_reason = if let Some(reason) = &state.save_disabled_reason {
+            Some(reason.clone())
+        } else if !state.loaded
+            && self
+                .path()
+                .try_exists()
+                .map_err(|err| ConfigLoadError::Io(err.to_string()))?
+        {
+            Some("Saving requires a successful configuration load.".into())
+        } else {
+            None
+        };
+        let can_save = save_disabled_reason.is_none();
+        Ok(RepoProxyState {
+            repo_path: key,
+            name: name.to_string(),
+            proxy,
+            invalid_saved_message,
+            can_save,
+            save_disabled_reason,
+        })
+    }
+
+    /// Atomically updates only `repoSettings[repo_path].proxy` while preserving
+    /// every other repository setting, unknown extension field, and workspace state.
+    pub fn update_repo_proxy(
+        &self,
+        repo_path: &str,
+        proxy: &ProxyConfig,
+    ) -> Result<ProxyConfig, ConfigLoadError> {
+        let validated = proxy
+            .validated()
+            .map_err(|err| ConfigLoadError::Io(redact_text(&err.to_string())))?;
+        let key = normalize_path_string(repo_path);
+        if key.is_empty() {
+            return Err(ConfigLoadError::Io(
+                "Repository path cannot be empty.".into(),
+            ));
+        }
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        self.ensure_writable(&state)?;
+        let mut next = state.config.clone();
+        if validated.mode == ProxyMode::FollowSystem {
+            if let Some(settings) = next.repo_settings.get_mut(&key) {
+                settings.proxy = None;
+                if settings.extra.is_empty() {
+                    next.repo_settings.remove(&key);
+                }
+            }
+        } else {
+            let value = serde_json::to_value(&validated)
+                .map_err(|err| ConfigLoadError::Io(err.to_string()))?;
+            let settings = next.repo_settings.entry(key).or_default();
+            settings.proxy = Some(value);
+        }
+        self.persist_locked(&mut state, next)?;
+        Ok(validated)
     }
 
     pub fn current(&self) -> RepoConfig {
@@ -889,6 +1066,7 @@ mod tests {
                 },
             )]),
             repo_settings: BTreeMap::new(),
+            extra: BTreeMap::new(),
         }
     }
 
@@ -1100,6 +1278,7 @@ mod tests {
                     "mode": "future-http-proxy",
                     "url": "http://127.0.0.1:8080"
                 })),
+                extra: BTreeMap::new(),
             },
         );
         config.recent.push(RecentRepo {
@@ -1152,5 +1331,144 @@ mod tests {
         let missing_paths = config.missing_paths();
         assert_eq!(missing_paths.len(), 1);
         assert!(missing_paths[0].ends_with("missing"));
+    }
+
+    #[test]
+    fn proxy_updates_preserve_unknown_fields_and_ignore_stale_workspace_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let initial = r#"{
+            "version": 1,
+            "unknownTopLevel": { "keep": true },
+            "recent": [{ "path": "/tmp/repo-a", "name": "repo-a" }],
+            "openTabs": ["/tmp/repo-a"],
+            "activeTabPath": "/tmp/repo-a",
+            "workspaces": {
+                "/tmp/repo-a": { "activeView": "graph", "futureWsField": 42 }
+            },
+            "repoSettings": {
+                "/tmp/repo-a": {
+                    "proxy": { "mode": "future-http-proxy", "url": "http://127.0.0.1:8888" },
+                    "futureSetting": "keep-me"
+                },
+                "/tmp/repo-b": {
+                    "proxy": { "mode": "disabled" }
+                }
+            }
+        }"#;
+        fs::write(store.path(), initial).unwrap();
+        store.load(&[], 100).unwrap();
+
+        let state_a = store.repo_proxy_state("/tmp/repo-a", "repo-a").unwrap();
+        assert!(state_a.invalid_saved_message.is_some());
+        assert!(matches!(
+            store.repo_proxy_resolution("/tmp/repo-a"),
+            ProxyConfigResolution::Invalid { .. }
+        ));
+
+        let mut stale = store.current();
+        stale.repo_settings.clear();
+        stale.extra.clear();
+        stale
+            .workspaces
+            .get_mut("/tmp/repo-a")
+            .unwrap()
+            .extra
+            .clear();
+        store.save_preserving_repo_settings(stale).unwrap();
+        let raw_after_stale: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert_eq!(raw_after_stale["unknownTopLevel"]["keep"], true);
+        assert_eq!(
+            raw_after_stale["workspaces"]["/tmp/repo-a"]["futureWsField"],
+            42
+        );
+        assert_eq!(
+            raw_after_stale["repoSettings"]["/tmp/repo-a"]["proxy"]["mode"],
+            "future-http-proxy"
+        );
+        assert_eq!(
+            raw_after_stale["repoSettings"]["/tmp/repo-a"]["futureSetting"],
+            "keep-me"
+        );
+
+        store
+            .update_repo_proxy("/tmp/repo-a", &ProxyConfig::custom("http://127.0.0.1:7890"))
+            .unwrap();
+        let state_a = store.repo_proxy_state("/tmp/repo-a", "repo-a").unwrap();
+        assert_eq!(state_a.proxy, ProxyConfig::custom("http://127.0.0.1:7890"));
+        assert!(state_a.invalid_saved_message.is_none());
+        let state_b = store.repo_proxy_state("/tmp/repo-b", "repo-b").unwrap();
+        assert_eq!(state_b.proxy, ProxyConfig::disabled());
+
+        store
+            .update_repo_proxy("/tmp/repo-a", &ProxyConfig::follow_system())
+            .unwrap();
+        let raw_after_reset: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert!(
+            raw_after_reset["repoSettings"]["/tmp/repo-a"]
+                .get("proxy")
+                .is_none()
+        );
+        assert_eq!(
+            raw_after_reset["repoSettings"]["/tmp/repo-a"]["futureSetting"],
+            "keep-me"
+        );
+        store
+            .update_repo_proxy("/tmp/repo-b", &ProxyConfig::follow_system())
+            .unwrap();
+        let raw_final: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert!(raw_final["repoSettings"].get("/tmp/repo-b").is_none());
+    }
+
+    #[test]
+    fn future_config_blocks_proxy_writes_and_concurrent_updates_preserve_all_repos() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ConfigStore::new(dir.path().to_path_buf()));
+        let future = r#"{"version": 99}"#;
+        fs::write(store.path(), future).unwrap();
+        assert!(store.load(&[], 1).is_err());
+        let state = store.repo_proxy_state("/tmp/a", "a").unwrap();
+        assert!(!state.can_save);
+        assert!(state.save_disabled_reason.is_some());
+        assert!(
+            store
+                .update_repo_proxy("/tmp/a", &ProxyConfig::disabled())
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), future);
+
+        let dir2 = tempfile::tempdir().unwrap();
+        let store2 = Arc::new(ConfigStore::new(dir2.path().to_path_buf()));
+        store2.load(&[], 1).unwrap();
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let s = Arc::clone(&store2);
+                std::thread::spawn(move || {
+                    let path = format!("/tmp/repo-{i}");
+                    let cfg = if i % 2 == 0 {
+                        ProxyConfig::disabled()
+                    } else {
+                        ProxyConfig::custom(format!("http://127.0.0.1:{}", 7800 + i))
+                    };
+                    s.update_repo_proxy(&path, &cfg).unwrap();
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        for i in 0..8 {
+            let path = format!("/tmp/repo-{i}");
+            let st = store2.repo_proxy_state(&path, "r").unwrap();
+            let expected = if i % 2 == 0 {
+                ProxyConfig::disabled()
+            } else {
+                ProxyConfig::custom(format!("http://127.0.0.1:{}", 7800 + i))
+            };
+            assert_eq!(st.proxy, expected);
+        }
     }
 }

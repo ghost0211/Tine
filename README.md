@@ -23,6 +23,7 @@
 - [x] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame 与 File History（[综合验收记录](docs/m2-acceptance.md)）
 - [ ] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、自动更新与多平台安装包
   - [x] **M3 Part 1**：多仓库标签页、每仓库独立工作区、Active / Suspended / Closed 生命周期、repos.json 持久化与恢复、收藏分组、快速切换器、快捷键与后台挂起（[实现与验证记录](docs/m3-part1-workspaces.md)）
+  - [x] **M3 Part 2**：每仓库 HTTP/HTTPS 代理配置（跟随/禁用/自定义）、`repos.json` 安全持久化、子进程级隔离注入、只读 `ls-remote` 连接测试、错误分类与全链路脱敏（[实现与验证记录](docs/m3-part2-proxy.md)）
 
 ### M1 当前进度
 
@@ -50,6 +51,16 @@
 - 快速切换器（`Ctrl/Cmd+K`）、标签快捷键、每仓库错误与后台结果隔离、批量关闭未保存冲突编辑的预检查，以及仓库管理器中的最近/收藏/分组维护。
 
 详细架构、配置格式、快捷键、真实桌面与资源验证结果见 [M3 Part 1 文档](docs/m3-part1-workspaces.md)。
+
+### M3 Part 2 已完成功能
+
+- 每仓库独立 HTTP/HTTPS 代理模式：**Follow system / Git configuration**（默认）、**Disable proxy (direct connection)**、**Custom HTTP / HTTPS proxy**；仅对目标为 HTTP(S) 的 `fetch`/`pull`/`push`/`ls-remote` 子进程生效，兼容 Git 2.30，不影响 SSH / `git@` / `file://` / 本地仓库，不修改全局或仓库 `.git/config`，不禁用 TLS 校验。
+- 复用 `repos.json` 的 `repoSettings.<canonicalPath>.proxy`：独立原子更新、保留未知扩展字段与未来版本保护、防止防抖旧快照覆盖、linked worktree 独立配置、关闭仓库保留与重启恢复。
+- 子进程级覆盖与环境隔离：通过 `-c http.proxy=` + `-c remote.<name>.proxy=` 并移除子进程代理与 `NO_PROXY` 环境变量，可靠覆盖 `http.<url>.proxy`、`remote.<name>.proxy`、`GIT_CONFIG_*` 及 `NO_PROXY` 绕过问题。
+- 网络设置对话框（顶部同步栏状态按钮及标签右键菜单入口）：实时 URL 校验、保存/取消（含未保存确认）/恢复默认、多 remote 选择、非 HTTP 范围提示、无 remote 空状态、基于只读 `git ls-remote` 的草稿连接测试（超时、主动取消、空仓库识别与 11 类错误分类）。
+- 安全与脱敏：拒绝明文嵌入代理凭据（企业 NTLM 环境推荐使用无凭据本地转发代理），对命令日志、进度事件、错误详情、连接测试结果与 `Debug` 输出全面脱敏。
+
+详细架构、优先级验证、企业/TFS/NTLM 示例、测试及 Xvfb 桌面实测结果见 [M3 Part 2 文档](docs/m3-part2-proxy.md)。
 
 ### M2 已完成功能
 

@@ -1,8 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, CloudDownload, Loader2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CloudDownload,
+  Globe,
+  Loader2,
+  Network,
+  ShieldAlert,
+  ShieldOff,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { proxyBadgeInfo } from "@/lib/proxyModel";
 import { refreshRepo } from "@/lib/repoRefresh";
+import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { OpenedRepo, Progress, StatusSummary, SyncAction } from "@/lib/types";
 import { ActionDialog, field } from "./ActionDialog";
@@ -17,13 +29,19 @@ export function SyncControls({
   repo,
   active,
   status,
+  onOpenNetworkSettings,
 }: {
   repo: OpenedRepo;
   active: boolean;
   status?: StatusSummary;
+  onOpenNetworkSettings?: (repoId: string) => void;
 }) {
   const client = useQueryClient();
   const { repoId, info } = repo;
+  const rawProxy = useRepoConfigStore(
+    (s) => s.config.repoSettings[info.rootPath]?.proxy,
+  );
+  const proxyBadge = proxyBadgeInfo(rawProxy);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [task, setTask] = useState<Task | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -107,36 +125,74 @@ export function SyncControls({
 
   if (task)
     return (
-      <div
-        role="status"
-        className="flex w-72 items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
-      >
-        <Loader2 size={13} className="shrink-0 animate-spin text-emerald-400" />
-        <span className="font-medium">{labels[task.kind]}</span>
-        <div className="min-w-0 flex-1">
-          <p title={task.progress.message} className="truncate text-slate-300">
-            {task.stopping ? "Cancelling…" : task.progress.message}
-          </p>
-          {task.progress.percent !== null && (
-            <div className="mt-0.5 h-0.5 bg-slate-700">
-              <div
-                className="h-full bg-emerald-400"
-                style={{ width: task.progress.percent + "%" }}
-              />
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          disabled={task.stopping}
-          aria-label="Cancel network operation"
-          onClick={() => void cancel(task.id)}
-          className="rounded px-1 text-rose-300 hover:bg-rose-950"
+      <div className="flex items-center gap-1.5">
+        <div
+          role="status"
+          className="flex w-72 items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
         >
-          Cancel
-        </button>
+          <Loader2 size={13} className="shrink-0 animate-spin text-emerald-400" />
+          <span className="font-medium">{labels[task.kind]}</span>
+          <div className="min-w-0 flex-1">
+            <p title={task.progress.message} className="truncate text-slate-300">
+              {task.stopping ? "Cancelling…" : task.progress.message}
+            </p>
+            {task.progress.percent !== null && (
+              <div className="mt-0.5 h-0.5 bg-slate-700">
+                <div
+                  className="h-full bg-emerald-400"
+                  style={{ width: task.progress.percent + "%" }}
+                />
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={task.stopping}
+            aria-label="Cancel network operation"
+            onClick={() => void cancel(task.id)}
+            className="rounded px-1 text-rose-300 hover:bg-rose-950"
+          >
+            Cancel
+          </button>
+        </div>
+        {onOpenNetworkSettings && (
+          <button
+            type="button"
+            onClick={() => onOpenNetworkSettings(repoId)}
+            title={proxyBadge.title}
+            aria-label="Network and proxy settings"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-300 hover:border-slate-700 hover:text-white"
+          >
+            {proxyBadge.tone === "rose" ? (
+              <ShieldAlert size={13} className="text-rose-400" />
+            ) : proxyBadge.tone === "amber" ? (
+              <ShieldOff size={13} className="text-amber-400" />
+            ) : proxyBadge.tone === "sky" ? (
+              <Network size={13} className="text-sky-400" />
+            ) : (
+              <Globe size={13} className="text-slate-400" />
+            )}
+          </button>
+        )}
       </div>
     );
+
+  const ProxyIcon =
+    proxyBadge.tone === "rose"
+      ? ShieldAlert
+      : proxyBadge.tone === "amber"
+        ? ShieldOff
+        : proxyBadge.tone === "sky"
+          ? Network
+          : Globe;
+  const proxyButtonTone =
+    proxyBadge.tone === "rose"
+      ? "border-rose-500/50 bg-rose-950/35 text-rose-200 hover:border-rose-400/70"
+      : proxyBadge.tone === "amber"
+        ? "border-amber-500/40 bg-amber-950/25 text-amber-200 hover:border-amber-400/60"
+        : proxyBadge.tone === "sky"
+          ? "border-sky-500/40 bg-sky-950/25 text-sky-200 hover:border-sky-400/60"
+          : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-white";
 
   return (
     <>
@@ -148,6 +204,21 @@ export function SyncControls({
         >
           {notice}
           <X size={12} />
+        </button>
+      )}
+      {onOpenNetworkSettings && (
+        <button
+          type="button"
+          onClick={() => onOpenNetworkSettings(repoId)}
+          title={proxyBadge.title}
+          aria-label="Network and proxy settings"
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${proxyButtonTone}`}
+        >
+          <ProxyIcon size={13} className="shrink-0" />
+          <span className="hidden xl:inline">{proxyBadge.shortLabel}</span>
+          {proxyBadge.tone !== "neutral" && (
+            <span className="xl:hidden">{proxyBadge.shortLabel}</span>
+          )}
         </button>
       )}
       <div className="flex rounded-md border border-slate-800 bg-slate-900 text-xs">

@@ -310,10 +310,11 @@ sequenceDiagram
 ### 4.6 远程认证、内网代理与多仓库管理
 
 - **凭据与认证**：完全复用系统配置（Git Credential Manager / macOS Keychain / libsecret / SSH Agent / GPG Agent）。遇到认证失败时解析 stderr 给出明确引导，不拦截或存储凭据。
-- **每仓库代理（含内网 TFS/NTLM 场景）**：
-  - 在应用本地配置中支持为每个仓库单独设置代理模式：`跟随系统/Git配置` / `禁用代理` / `自定义 HTTP(S) 代理（如 http://127.0.0.1:xxxx 本地 NTLM 代理）`。
-  - 执行 `fetch`/`pull`/`push`/`ls-remote` 等远程命令时，通过命令行 `-c http.proxy=...` 或子进程环境变量注入，**不修改仓库 `.git/config` 也不污染全局配置**。
-  - 若代理 URL 含凭据，日志与错误信息中自动脱敏。
+- **每仓库代理（含内网 TFS/NTLM 场景，M3 Part 2 已实现）**：
+  - 在 `repos.json` 的 `repoSettings.<canonicalPath>.proxy` 中为每个仓库单独设置代理模式：`followSystem`（默认，跟随系统/Git 配置）/ `disabled`（禁用代理直连）/ `custom`（自定义无凭据 HTTP/HTTPS 代理，如 `http://127.0.0.1:3128` 本地 NTLM 转发代理）。详细设计与验证见 [M3 Part 2 文档](m3-part2-proxy.md)。
+  - 仅在目标操作涉及 HTTP(S) 有效 URL（含 `insteadOf`/`pushInsteadOf`）且运行 `fetch`/`pull`/`push`/`ls-remote` 时，通过 `-c http.proxy=...` 与 `-c remote.<name>.proxy=...` 注入，并在 `disabled`/`custom` 模式下从该子进程移除 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`（含小写）以覆盖 `http.<url>.proxy`、`remote.<name>.proxy` 及 `NO_PROXY` 绕过问题；兼容 Git 2.30，不修改仓库 `.git/config`、全局 Git 配置或 Tine 进程环境，不禁用 TLS 校验。
+  - 拒绝在自定义代理 URL 中嵌入凭据，并对命令日志、进度事件、错误详情、连接测试结果及 `Debug` 输出执行全链路脱敏（URL userinfo、查询参数/片段、Authorization/Proxy-Authorization 头、`Bearer`/`Basic` 令牌）。
+  - 通过只读 `git ls-remote` 提供连接测试（支持未保存草稿、多 remote 选择、非 HTTP 范围提示、空仓库识别、超时/取消与多信号错误分类）。
 - **多仓库多标签**：
   - 支持同时打开多个仓库标签页、收藏/分组仓库（书签树）、快速切换仓库（`Ctrl+K` / `Cmd+K`）。
 

@@ -36,6 +36,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::config::load_repo_config,
             commands::config::save_repo_config,
+            commands::config::get_repo_proxy_config,
+            commands::config::set_repo_proxy_config,
+            commands::config::test_repo_proxy,
             commands::detect_git_env,
             commands::reveal_repo_path,
             commands::open_repo,

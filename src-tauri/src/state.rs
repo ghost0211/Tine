@@ -210,6 +210,12 @@ impl RepoContext {
             .to_path_buf()
     }
 
+    /// Canonical path key used in `repos.json` (`workspaces` and `repoSettings`).
+    /// Linked worktrees retain distinct worktree paths and therefore distinct settings.
+    pub fn config_key(&self) -> String {
+        crate::config::normalize_path_string(&self.repo_path().to_string_lossy())
+    }
+
     pub fn require_workdir(&self) -> Result<PathBuf> {
         self.handle
             .workdir()
@@ -1246,5 +1252,49 @@ mod tests {
         state.register_history_session(&repo_id, session);
         assert_eq!(state.history_session_count_for_repo(&repo_id), 0);
         assert!(state.repos.read().unwrap().get(&repo_id).is_none());
+    }
+
+    #[test]
+    fn linked_worktree_keeps_distinct_proxy_config_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let main_repo = dir.path().join("main");
+        let wt_repo = dir.path().join("wt-feature");
+        init_repo(&main_repo, "f.txt", "a\n");
+        let status = std::process::Command::new("git")
+            .current_dir(&main_repo)
+            .args(["worktree", "add", "-b", "feature"])
+            .arg(&wt_repo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let state = AppState::with_config_dir(dir.path().join("cfg"));
+        let store = state.config_store().unwrap();
+        store.load(&[], 1).unwrap();
+        let opened_main = state.open_repo(&main_repo).unwrap();
+        let opened_wt = state.open_repo(&wt_repo).unwrap();
+        assert_ne!(opened_main.repo_id, opened_wt.repo_id);
+
+        let key_main = state.get_repo(&opened_main.repo_id).unwrap().config_key();
+        let key_wt = state.get_repo(&opened_wt.repo_id).unwrap().config_key();
+        assert_ne!(key_main, key_wt);
+
+        store
+            .update_repo_proxy(
+                &key_main,
+                &tine_git::cli::proxy::ProxyConfig::custom("http://127.0.0.1:7890"),
+            )
+            .unwrap();
+        store
+            .update_repo_proxy(&key_wt, &tine_git::cli::proxy::ProxyConfig::disabled())
+            .unwrap();
+        assert_eq!(
+            store.repo_proxy_state(&key_main, "main").unwrap().proxy,
+            tine_git::cli::proxy::ProxyConfig::custom("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            store.repo_proxy_state(&key_wt, "wt-feature").unwrap().proxy,
+            tine_git::cli::proxy::ProxyConfig::disabled()
+        );
     }
 }

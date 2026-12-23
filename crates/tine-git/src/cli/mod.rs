@@ -1,5 +1,6 @@
 pub mod diff;
 pub mod network;
+pub mod proxy;
 pub mod refs;
 pub mod stash;
 pub mod status;
@@ -71,8 +72,9 @@ impl CommandLogStore {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let sanitized_stderr = redact_text(stderr);
         let stderr_preview = {
-            let trimmed = stderr.trim();
+            let trimmed = sanitized_stderr.trim();
             if trimmed.is_empty() {
                 None
             } else {
@@ -83,7 +85,7 @@ impl CommandLogStore {
             id,
             timestamp_ms,
             repo_path: repo_path.map(|p| p.to_string_lossy().into_owned()),
-            command,
+            command: redact_text(&command),
             exit_code,
             duration_ms: duration.as_millis() as u64,
             stderr_preview,
@@ -93,7 +95,7 @@ impl CommandLogStore {
             if guard.len() >= MAX_COMMAND_LOG_ENTRIES {
                 guard.pop_front();
             }
-            guard.push_back((entry, stderr.to_owned()));
+            guard.push_back((entry, sanitized_stderr));
         }
     }
 
@@ -603,7 +605,7 @@ impl GitReadProcess {
     }
 }
 
-async fn wait_for_cancel(cancel: &mut Option<watch::Receiver<bool>>) {
+pub(crate) async fn wait_for_cancel(cancel: &mut Option<watch::Receiver<bool>>) {
     match cancel {
         Some(rx) => {
             if *rx.borrow() {
@@ -710,9 +712,13 @@ pub(crate) fn classify_stderr(stderr: &str) -> (ErrorCode, bool) {
     if lower.contains("index.lock") || lower.contains("unable to create") && lower.contains(".lock")
     {
         (ErrorCode::LockBusy, true)
-    } else if lower.contains("authentication failed")
+    } else if lower.contains("returned error: 407")
+        || lower.contains("response 407")
+        || lower.contains("proxy authentication required")
+        || lower.contains("authentication failed")
         || lower.contains("permission denied (publickey)")
         || lower.contains("could not read username")
+        || lower.contains("could not read password")
     {
         (ErrorCode::AuthFailed, false)
     } else if lower.contains("not a git repository") {
@@ -732,7 +738,7 @@ pub(crate) fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
     let mut parts = Vec::with_capacity(args.len() + 1);
     parts.push(exe_name);
     for arg in args {
-        let sanitized = redact_url_credentials(arg);
+        let sanitized = redact_text(arg);
         if sanitized.contains(' ') {
             parts.push(format!("\"{sanitized}\""));
         } else {
@@ -742,41 +748,7 @@ pub(crate) fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
     parts.join(" ")
 }
 
-pub(crate) fn redact_text(text: &str) -> String {
-    text.split_inclusive(char::is_whitespace)
-        .map(|part| {
-            if part.contains("://")
-                && let Some((url, _)) = part.split_once(['?', '#'])
-            {
-                return format!(
-                    "{}?…{}",
-                    redact_url_credentials(url),
-                    &part[part.trim_end().len()..]
-                );
-            }
-            redact_url_credentials(part)
-        })
-        .collect()
-}
-
-fn redact_url_credentials(arg: &str) -> String {
-    // Redact patterns like https://user:pass@host -> https://***@host
-    if let Some(scheme_end) = arg.find("://") {
-        let after_scheme = &arg[scheme_end + 3..];
-        let authority = after_scheme
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or_default();
-        if let Some(at_pos) = authority.rfind('@') {
-            return format!(
-                "{}://***@{}",
-                &arg[..scheme_end],
-                &after_scheme[at_pos + 1..]
-            );
-        }
-    }
-    arg.to_string()
-}
+pub use proxy::{redact_text, redact_url_credentials};
 
 #[cfg(test)]
 mod tests {

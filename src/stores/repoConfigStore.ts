@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   FavoriteGroupRecord,
+  ProxyConfig,
   RepoConfig,
   RepoConfigLoadResult,
 } from "@/lib/types";
@@ -44,6 +45,7 @@ interface RepoConfigState {
   renameGroup: (groupId: string, name: string) => void;
   deleteGroup: (groupId: string) => void;
   setRestoreWorkspace: (restore: boolean) => void;
+  setRepoProxy: (path: string, proxy: ProxyConfig | null) => void;
   markMissing: (path: string) => void;
   clearMissing: (path: string) => void;
   reset: () => void;
@@ -140,6 +142,32 @@ export const useRepoConfigStore = create<RepoConfigState>((set, get) => ({
     set((state) => ({
       config: setRestoreWorkspace(state.config, restore),
     })),
+
+  setRepoProxy: (path, proxy) =>
+    set((state) => {
+      const repoSettings = { ...state.config.repoSettings };
+      const existing = repoSettings[path] ? { ...repoSettings[path] } : {};
+      if (!proxy || proxy.mode === "followSystem") {
+        delete existing.proxy;
+        if (Object.keys(existing).length === 0) {
+          delete repoSettings[path];
+        } else {
+          repoSettings[path] = existing;
+        }
+      } else {
+        existing.proxy =
+          proxy.mode === "custom"
+            ? { mode: "custom", url: proxy.url ?? "" }
+            : { mode: "disabled" };
+        repoSettings[path] = existing;
+      }
+      return {
+        config: {
+          ...state.config,
+          repoSettings,
+        },
+      };
+    }),
 
   markMissing: (path) =>
     set((state) => ({

@@ -42,8 +42,12 @@ import type {
   PreviousBlameRequest,
   PreviousBlameTarget,
   Progress,
+  ProxyConfig,
+  ProxyTestRequest,
+  ProxyTestResult,
   RepoConfig,
   RepoConfigLoadResult,
+  RepoProxyState,
   StashEntry,
   StashAction,
 } from "./types";
@@ -146,6 +150,24 @@ export const ipc = {
 
   saveRepoConfig: (config: RepoConfig): Promise<RepoConfig> =>
     call<RepoConfig>("save_repo_config", { config }),
+
+  getRepoProxyConfig: (repoId: string): Promise<RepoProxyState> =>
+    call<RepoProxyState>("get_repo_proxy_config", { repoId }),
+
+  setRepoProxyConfig: (
+    repoId: string,
+    proxy: ProxyConfig,
+  ): Promise<RepoProxyState> =>
+    call<RepoProxyState>("set_repo_proxy_config", { repoId, proxy }),
+
+  testRepoProxy: (
+    repoId: string,
+    request: ProxyTestRequest,
+    signal?: AbortSignal,
+  ): Promise<ProxyTestResult> =>
+    callCancellable(signal, (taskId) =>
+      call<ProxyTestResult>("test_repo_proxy", { repoId, request, taskId }),
+    ),
 
   revealRepoPath: (options: {
     repoId?: string | null;

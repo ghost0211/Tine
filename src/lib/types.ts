@@ -951,8 +951,69 @@ export interface PersistedWorkspace {
   suspendedHistory?: PersistedHistoryWorkspace | null;
 }
 
+export type ProxyMode = "followSystem" | "disabled" | "custom";
+
+export interface ProxyConfig {
+  mode: ProxyMode;
+  url?: string | null;
+}
+
+export interface RepoProxyState {
+  repoPath: string;
+  name: string;
+  proxy: ProxyConfig;
+  invalidSavedMessage: string | null;
+  canSave: boolean;
+  saveDisabledReason: string | null;
+}
+
+export type RemoteTransport =
+  | "http"
+  | "https"
+  | "ssh"
+  | "git"
+  | "file"
+  | "local"
+  | "other";
+
+export type NetworkErrorKind =
+  | "invalidProxyUrl"
+  | "proxyConnectionFailed"
+  | "proxyAuthFailed"
+  | "dnsResolutionFailed"
+  | "timeout"
+  | "tlsError"
+  | "authFailed"
+  | "permissionDenied"
+  | "repositoryNotFound"
+  | "cancelled"
+  | "unknown";
+
+export interface ProxyTestRequest {
+  remote: string;
+  proxy: ProxyConfig;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  remote: string;
+  remoteUrlDisplay: string;
+  transport: RemoteTransport;
+  effectiveMode: ProxyMode;
+  proxyApplied: boolean;
+  proxyUrlDisplay: string | null;
+  elapsedMs: number;
+  emptyRepository: boolean;
+  message: string;
+  note: string | null;
+  errorKind: NetworkErrorKind | null;
+  command: string | null;
+  stderr: string | null;
+}
+
 export interface RepoSettingsRecord {
   proxy?: unknown;
+  [key: string]: unknown;
 }
 
 export interface RepoConfig {
