@@ -4,11 +4,18 @@ interface DirtyEntry {
   path: string;
 }
 
+export interface PendingLeaveEntry {
+  repoId: string;
+  path: string;
+}
+
 export interface PendingLeave {
   repoId: string;
   path: string;
   purpose: string;
   proceed: () => void;
+  cancel?: () => void;
+  entries: PendingLeaveEntry[];
 }
 
 interface ConflictGuardState {
@@ -20,6 +27,13 @@ interface ConflictGuardState {
     repoId: string,
     purpose: string,
     proceed: () => void,
+    cancel?: () => void,
+  ) => boolean;
+  requestLeaveMany: (
+    repoIds: readonly string[],
+    purpose: string,
+    proceed: () => void,
+    cancel?: () => void,
   ) => boolean;
   confirmLeave: () => void;
   cancelLeave: () => void;
@@ -31,8 +45,13 @@ export const useConflictGuardStore = create<ConflictGuardState>((set, get) => ({
   setDirty: (repoId, path, dirty) =>
     set((state) => {
       const next = { ...state.dirty };
-      if (dirty) next[repoId] = { path };
-      else delete next[repoId];
+      if (dirty) {
+        next[repoId] = { path };
+      } else if (next[repoId]?.path === path) {
+        delete next[repoId];
+      } else {
+        return state;
+      }
       return { dirty: next };
     }),
   clearRepo: (repoId) =>
@@ -42,22 +61,34 @@ export const useConflictGuardStore = create<ConflictGuardState>((set, get) => ({
       delete next[repoId];
       return { dirty: next };
     }),
-  requestLeave: (repoId, purpose, proceed) => {
-    const entry = get().dirty[repoId];
-    if (!entry) {
+  requestLeaveMany: (repoIds, purpose, proceed, cancel) => {
+    const dirty = get().dirty;
+    const entries: PendingLeaveEntry[] = [];
+    const seen = new Set<string>();
+    for (const repoId of repoIds) {
+      if (seen.has(repoId)) continue;
+      seen.add(repoId);
+      const entry = dirty[repoId];
+      if (entry) entries.push({ repoId, path: entry.path });
+    }
+    if (entries.length === 0) {
       proceed();
       return true;
     }
     set({
       pendingLeave: {
-        repoId,
-        path: entry.path,
+        repoId: entries[0].repoId,
+        path: entries[0].path,
         purpose,
         proceed,
+        cancel,
+        entries,
       },
     });
     return false;
   },
+  requestLeave: (repoId, purpose, proceed, cancel) =>
+    get().requestLeaveMany([repoId], purpose, proceed, cancel),
   confirmLeave: () => {
     const pending = get().pendingLeave;
     if (!pending) return;
@@ -66,13 +97,19 @@ export const useConflictGuardStore = create<ConflictGuardState>((set, get) => ({
     set({ pendingLeave: null });
     pending.proceed();
   },
-  cancelLeave: () => set({ pendingLeave: null }),
+  cancelLeave: () => {
+    const pending = get().pendingLeave;
+    if (!pending) return;
+    set({ pendingLeave: null });
+    pending.cancel?.();
+  },
 }));
 
 export function guardConflictLeave(
   repoId: string | null | undefined,
   purpose: string,
   proceed: () => void,
+  cancel?: () => void,
 ): boolean {
   if (!repoId) {
     proceed();
@@ -80,5 +117,20 @@ export function guardConflictLeave(
   }
   return useConflictGuardStore
     .getState()
-    .requestLeave(repoId, purpose, proceed);
+    .requestLeave(repoId, purpose, proceed, cancel);
+}
+
+export function guardConflictLeaveMany(
+  repoIds: readonly string[],
+  purpose: string,
+  proceed: () => void,
+  cancel?: () => void,
+): boolean {
+  if (repoIds.length === 0) {
+    proceed();
+    return true;
+  }
+  return useConflictGuardStore
+    .getState()
+    .requestLeaveMany(repoIds, purpose, proceed, cancel);
 }

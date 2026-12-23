@@ -5,137 +5,373 @@ import type {
   GraphScope,
   GraphSortOrder,
   OpenedRepo,
+  RepoOperationState,
 } from "@/lib/types";
-
-const RECENT_REPOS_KEY = "tine:recent-repos:v1";
-const MAX_RECENT_REPOS = 10;
+import {
+  createRepoWorkspace,
+  nextActiveAfterClose,
+  reorderTabs,
+  type ChangesSelection,
+  type RepoWorkspaceState,
+} from "@/lib/workspaceModel";
 
 export type MainViewMode = "graph" | "changes";
 
-function loadRecentRepos(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENT_REPOS_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((v): v is string => typeof v === "string")
-      : [];
-  } catch {
-    return [];
-  }
+export interface RepoRuntimeState {
+  changesCount: number;
+  conflictCount: number;
+  operation: RepoOperationState | null;
+  taskLabel: string | null;
+  pendingRefresh: boolean;
+  backgroundNotice: string | null;
 }
 
-function persistRecentRepos(paths: string[]): void {
-  try {
-    localStorage.setItem(RECENT_REPOS_KEY, JSON.stringify(paths));
-  } catch {
-    // Ignore storage quota errors
-  }
+export function createRepoRuntime(): RepoRuntimeState {
+  return {
+    changesCount: 0,
+    conflictCount: 0,
+    operation: null,
+    taskLabel: null,
+    pendingRefresh: false,
+    backgroundNotice: null,
+  };
+}
+
+const EMPTY_WORKSPACE = createRepoWorkspace();
+const EMPTY_RUNTIME: RepoRuntimeState = createRepoRuntime();
+
+export function getWorkspaceOrDefault(
+  workspaces: Record<string, RepoWorkspaceState>,
+  repoId: string | null | undefined,
+): RepoWorkspaceState {
+  if (!repoId) return EMPTY_WORKSPACE;
+  return workspaces[repoId] ?? EMPTY_WORKSPACE;
+}
+
+export function useRepoWorkspace(repoId: string | null | undefined) {
+  return useUiStore((state) => getWorkspaceOrDefault(state.workspaces, repoId));
+}
+
+export function useRepoRuntime(repoId: string | null | undefined) {
+  return useUiStore((state) =>
+    repoId ? (state.repoRuntime[repoId] ?? EMPTY_RUNTIME) : EMPTY_RUNTIME,
+  );
 }
 
 interface UiState {
   openRepos: OpenedRepo[];
   activeRepoId: string | null;
-  recentRepoPaths: string[];
-  activeView: MainViewMode;
-  selectedCommitOid: string | null;
-  graphRevealOid: string | null;
-  pendingChangesPath: string | null;
-  pendingCommitFile: { oid: string; path: string } | null;
-  graphScope: GraphScope;
-  graphSort: GraphSortOrder;
-  graphSearch: string;
-  diffViewMode: DiffViewMode;
+  workspaces: Record<string, RepoWorkspaceState>;
+  repoRuntime: Record<string, RepoRuntimeState>;
+  repoErrors: Record<string, AppError>;
   commandLogOpen: boolean;
   lastError: AppError | null;
+  quickSwitcherOpen: boolean;
+  repoManagerOpen: boolean;
 
-  upsertOpenedRepo: (repo: OpenedRepo) => void;
+  upsertOpenedRepo: (
+    repo: OpenedRepo,
+    options?: { activate?: boolean; workspace?: RepoWorkspaceState },
+  ) => void;
   removeOpenedRepo: (repoId: string) => void;
   setActiveRepoId: (repoId: string | null) => void;
+  reorderOpenRepos: (sourceRepoId: string, targetRepoId: string) => void;
+  setOpenReposOrder: (repoIds: readonly string[]) => void;
+  updateWorkspace: (
+    repoId: string,
+    patch:
+      | Partial<RepoWorkspaceState>
+      | ((workspace: RepoWorkspaceState) => Partial<RepoWorkspaceState>),
+  ) => void;
+  updateRepoOverview: (repo: OpenedRepo) => void;
+
+  // Active-workspace convenience actions kept for existing call sites.
   setActiveView: (view: MainViewMode) => void;
   setSelectedCommitOid: (oid: string | null) => void;
   setGraphRevealOid: (oid: string | null) => void;
   setPendingChangesPath: (path: string | null) => void;
-  updateRepoOverview: (repo: OpenedRepo) => void;
+  setPendingCommitFile: (file: { oid: string; path: string } | null) => void;
   setGraphScope: (scope: GraphScope) => void;
   setGraphSort: (sort: GraphSortOrder) => void;
   setGraphSearch: (search: string) => void;
   setDiffViewMode: (mode: DiffViewMode) => void;
+  selectChangesFile: (selection: ChangesSelection | null) => void;
+
+  updateRepoRuntime: (
+    repoId: string,
+    patch:
+      | Partial<RepoRuntimeState>
+      | ((runtime: RepoRuntimeState) => Partial<RepoRuntimeState>),
+  ) => void;
+  clearRepoRuntime: (repoId: string) => void;
+  setRepoError: (repoId: string, error: AppError | null) => void;
+  setLastError: (error: AppError | null) => void;
   toggleCommandLog: () => void;
-  setLastError: (err: AppError | null) => void;
+  setCommandLogOpen: (open: boolean) => void;
+  setQuickSwitcherOpen: (open: boolean) => void;
+  setRepoManagerOpen: (open: boolean) => void;
 }
 
-export const useUiStore = create<UiState>((set) => ({
+function sameRuntime(a: RepoRuntimeState, b: RepoRuntimeState): boolean {
+  return (
+    a.changesCount === b.changesCount &&
+    a.conflictCount === b.conflictCount &&
+    a.taskLabel === b.taskLabel &&
+    a.pendingRefresh === b.pendingRefresh &&
+    a.backgroundNotice === b.backgroundNotice &&
+    JSON.stringify(a.operation) === JSON.stringify(b.operation)
+  );
+}
+
+export const useUiStore = create<UiState>((set, get) => ({
   openRepos: [],
   activeRepoId: null,
-  recentRepoPaths: loadRecentRepos(),
-  activeView: "graph",
-  selectedCommitOid: null,
-  graphRevealOid: null,
-  pendingChangesPath: null,
-  pendingCommitFile: null,
-  graphScope: "allRefs",
-  graphSort: "commitTime",
-  graphSearch: "",
-  diffViewMode: "unified",
+  workspaces: {},
+  repoRuntime: {},
+  repoErrors: {},
   commandLogOpen: false,
   lastError: null,
+  quickSwitcherOpen: false,
+  repoManagerOpen: false,
 
-  upsertOpenedRepo: (repo) =>
+  upsertOpenedRepo: (repo, options) => {
     set((state) => {
+      const activate = options?.activate !== false;
       const exists = state.openRepos.some((r) => r.repoId === repo.repoId);
       const openRepos = exists
         ? state.openRepos.map((r) => (r.repoId === repo.repoId ? repo : r))
         : [...state.openRepos, repo];
-
-      const recentRepoPaths = [
-        repo.info.rootPath,
-        ...state.recentRepoPaths.filter((p) => p !== repo.info.rootPath),
-      ].slice(0, MAX_RECENT_REPOS);
-      persistRecentRepos(recentRepoPaths);
-
+      const workspaces = exists
+        ? state.workspaces
+        : {
+            ...state.workspaces,
+            [repo.repoId]: options?.workspace ?? createRepoWorkspace(),
+          };
+      const repoRuntime = exists
+        ? state.repoRuntime
+        : { ...state.repoRuntime, [repo.repoId]: createRepoRuntime() };
+      const nextActive =
+        activate || state.activeRepoId === null ? repo.repoId : state.activeRepoId;
+      const activeError = nextActive
+        ? (state.repoErrors[nextActive] ?? null)
+        : null;
       return {
         openRepos,
-        activeRepoId: repo.repoId,
-        recentRepoPaths,
-        selectedCommitOid: null,
-        graphRevealOid: null,
-        pendingChangesPath: null,
-        pendingCommitFile: null,
-        lastError: null,
+        workspaces,
+        repoRuntime,
+        activeRepoId: nextActive,
+        lastError: activeError,
       };
-    }),
+    });
+  },
 
-  removeOpenedRepo: (repoId) =>
+  removeOpenedRepo: (repoId) => {
     set((state) => {
-      const openRepos = state.openRepos.filter((r) => r.repoId !== repoId);
-      const activeRepoId =
-        state.activeRepoId === repoId ? (openRepos[0]?.repoId ?? null) : state.activeRepoId;
+      const nextActive = nextActiveAfterClose(state.openRepos, state.activeRepoId, [
+        repoId,
+      ]);
+      const openRepos = state.openRepos.filter((repo) => repo.repoId !== repoId);
+      const workspaces = { ...state.workspaces };
+      delete workspaces[repoId];
+      const repoRuntime = { ...state.repoRuntime };
+      delete repoRuntime[repoId];
+      const repoErrors = { ...state.repoErrors };
+      delete repoErrors[repoId];
       return {
         openRepos,
-        activeRepoId,
-        selectedCommitOid: null,
-        graphRevealOid: null,
-        pendingChangesPath: null,
-        pendingCommitFile: null,
+        workspaces,
+        repoRuntime,
+        repoErrors,
+        activeRepoId: nextActive,
+        lastError: nextActive ? (repoErrors[nextActive] ?? null) : null,
       };
-    }),
+    });
+  },
 
-  setActiveRepoId: (repoId) => set({ activeRepoId: repoId, selectedCommitOid: null, graphRevealOid: null, pendingChangesPath: null, pendingCommitFile: null }),
-  setActiveView: (activeView) => set({ activeView }),
-  setSelectedCommitOid: (selectedCommitOid) => set({ selectedCommitOid }),
-  setGraphRevealOid: (graphRevealOid) => set({ graphRevealOid }),
-  setPendingChangesPath: (pendingChangesPath) => set({ pendingChangesPath }),
-  updateRepoOverview: (repo) =>
+  setActiveRepoId: (repoId) => {
+    set((state) => {
+      if (repoId !== null && !state.openRepos.some((repo) => repo.repoId === repoId)) {
+        return state;
+      }
+      if (state.activeRepoId === repoId) return state;
+      return {
+        activeRepoId: repoId,
+        lastError: repoId ? (state.repoErrors[repoId] ?? null) : null,
+      };
+    });
+  },
+
+  reorderOpenRepos: (sourceRepoId, targetRepoId) => {
     set((state) => ({
-      openRepos: state.openRepos.map((existing) =>
-        existing.repoId === repo.repoId ? repo : existing,
-      ),
-    })),
-  setGraphScope: (graphScope) => set({ graphScope, selectedCommitOid: null }),
-  setGraphSort: (graphSort) => set({ graphSort, selectedCommitOid: null }),
-  setGraphSearch: (graphSearch) => set({ graphSearch }),
-  setDiffViewMode: (diffViewMode) => set({ diffViewMode }),
+      openRepos: reorderTabs(state.openRepos, sourceRepoId, targetRepoId),
+    }));
+  },
+
+  setOpenReposOrder: (repoIds) => {
+    set((state) => {
+      if (repoIds.length !== state.openRepos.length) return state;
+      const byId = new Map(state.openRepos.map((repo) => [repo.repoId, repo]));
+      const next = repoIds
+        .map((repoId) => byId.get(repoId))
+        .filter((repo): repo is OpenedRepo => Boolean(repo));
+      if (next.length !== state.openRepos.length) return state;
+      if (next.every((repo, index) => repo.repoId === state.openRepos[index].repoId)) {
+        return state;
+      }
+      return { openRepos: next };
+    });
+  },
+
+  updateWorkspace: (repoId, patch) => {
+    set((state) => {
+      const current = state.workspaces[repoId];
+      if (!current) return state;
+      const nextPatch = typeof patch === "function" ? patch(current) : patch;
+      if (Object.keys(nextPatch).length === 0) return state;
+      return {
+        workspaces: {
+          ...state.workspaces,
+          [repoId]: { ...current, ...nextPatch },
+        },
+      };
+    });
+  },
+
+  updateRepoOverview: (repo) => {
+    set((state) => {
+      if (!state.openRepos.some((existing) => existing.repoId === repo.repoId)) {
+        return state;
+      }
+      return {
+        openRepos: state.openRepos.map((existing) =>
+          existing.repoId === repo.repoId
+            ? { ...existing, ...repo, repoId: existing.repoId }
+            : existing,
+        ),
+      };
+    });
+  },
+
+  setActiveView: (view) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { activeView: view });
+  },
+
+  setSelectedCommitOid: (oid) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { selectedCommitOid: oid });
+  },
+
+  setGraphRevealOid: (oid) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { graphRevealOid: oid });
+  },
+
+  setPendingChangesPath: (path) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { pendingChangesPath: path });
+  },
+
+  setPendingCommitFile: (file) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { pendingCommitFile: file });
+  },
+
+  setGraphScope: (scope) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, {
+      graphScope: scope,
+      selectedCommitOid: null,
+    });
+  },
+
+  setGraphSort: (sort) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, {
+      graphSort: sort,
+      selectedCommitOid: null,
+    });
+  },
+
+  setGraphSearch: (search) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { graphSearch: search });
+  },
+
+  setDiffViewMode: (mode) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, { diffViewMode: mode });
+  },
+
+  selectChangesFile: (selection) => {
+    const state = get();
+    if (!state.activeRepoId) return;
+    state.updateWorkspace(state.activeRepoId, {
+      changesSelection: selection,
+    });
+  },
+
+  updateRepoRuntime: (repoId, patch) => {
+    set((state) => {
+      if (!state.openRepos.some((repo) => repo.repoId === repoId)) {
+        return state;
+      }
+      const current = state.repoRuntime[repoId] ?? createRepoRuntime();
+      const nextPatch = typeof patch === "function" ? patch(current) : patch;
+      const next = { ...current, ...nextPatch };
+      if (sameRuntime(current, next) && state.repoRuntime[repoId]) return state;
+      return {
+        repoRuntime: { ...state.repoRuntime, [repoId]: next },
+      };
+    });
+  },
+
+  clearRepoRuntime: (repoId) => {
+    set((state) => {
+      if (!(repoId in state.repoRuntime)) return state;
+      const repoRuntime = { ...state.repoRuntime };
+      delete repoRuntime[repoId];
+      return { repoRuntime };
+    });
+  },
+
+  setRepoError: (repoId, error) => {
+    set((state) => {
+      if (!state.openRepos.some((repo) => repo.repoId === repoId)) {
+        return state;
+      }
+      const repoErrors = { ...state.repoErrors };
+      if (error) repoErrors[repoId] = error;
+      else delete repoErrors[repoId];
+      return {
+        repoErrors,
+        ...(state.activeRepoId === repoId ? { lastError: error } : {}),
+      };
+    });
+  },
+
+  setLastError: (error) => {
+    set((state) => {
+      const active = state.activeRepoId;
+      if (!active) return { lastError: error };
+      const repoErrors = { ...state.repoErrors };
+      if (error) repoErrors[active] = error;
+      else delete repoErrors[active];
+      return { repoErrors, lastError: error };
+    });
+  },
+
   toggleCommandLog: () => set((s) => ({ commandLogOpen: !s.commandLogOpen })),
-  setLastError: (lastError) => set({ lastError }),
+  setCommandLogOpen: (open) => set({ commandLogOpen: open }),
+  setQuickSwitcherOpen: (open) => set({ quickSwitcherOpen: open }),
+  setRepoManagerOpen: (open) => set({ repoManagerOpen: open }),
 }));

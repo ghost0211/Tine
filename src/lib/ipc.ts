@@ -42,6 +42,8 @@ import type {
   PreviousBlameRequest,
   PreviousBlameTarget,
   Progress,
+  RepoConfig,
+  RepoConfigLoadResult,
   StashEntry,
   StashAction,
 } from "./types";
@@ -130,6 +132,25 @@ export const ipc = {
 
   closeRepo: (repoId: string): Promise<void> =>
     call<void>("close_repo", { repoId }),
+
+  loadRepoConfig: (
+    legacyRecentPaths: string[] = [],
+  ): Promise<RepoConfigLoadResult> =>
+    call<RepoConfigLoadResult>("load_repo_config", {
+      legacyRecentPaths,
+    }),
+
+  saveRepoConfig: (config: RepoConfig): Promise<RepoConfig> =>
+    call<RepoConfig>("save_repo_config", { config }),
+
+  revealRepoPath: (options: {
+    repoId?: string | null;
+    path?: string | null;
+  }): Promise<void> =>
+    call<void>("reveal_repo_path", {
+      repoId: options.repoId ?? null,
+      path: options.path ?? null,
+    }),
 
   getRepoOverview: (repoId: string): Promise<OpenedRepo> =>
     call<OpenedRepo>("get_repo_overview", { repoId }),
@@ -252,7 +273,8 @@ export const ipc = {
   ): Promise<CommitResult> =>
     call<CommitResult>("create_commit", { repoId, message, amend }),
 
-  watchRepo: (repoId: string | null) => call<void>("watch_repo", { repoId }),
+  watchRepo: (repoId: string | null, seq?: number) =>
+    call<void>("watch_repo", { repoId, seq: seq ?? null }),
 
   syncRemote: (repoId: string, taskId: string, action: SyncAction, onProgress: (event: Progress) => void) => {
     const progress = new Channel<Progress>();

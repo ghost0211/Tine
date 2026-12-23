@@ -20,6 +20,7 @@ import type {
   GraphRow,
   RefInfo,
 } from "@/lib/types";
+import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { CommitOperationDialog } from "@/features/commit-operation/CommitOperationDialog";
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
@@ -77,18 +78,32 @@ function RefBadge({ item }: { item: RefInfo }) {
 }
 
 export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
-  const graphScope = useUiStore((s) => s.graphScope);
-  const graphSort = useUiStore((s) => s.graphSort);
-  const graphSearch = useUiStore((s) => s.graphSearch);
-  const selectedCommitOid = useUiStore((s) => s.selectedCommitOid);
-  const graphRevealOid = useUiStore((s) => s.graphRevealOid);
-  const suspendedHistory = useHistoryStore((s) => s.suspended);
-  const setGraphScope = useUiStore((s) => s.setGraphScope);
-  const setGraphSort = useUiStore((s) => s.setGraphSort);
-  const setGraphSearch = useUiStore((s) => s.setGraphSearch);
-  const setSelectedCommitOid = useUiStore((s) => s.setSelectedCommitOid);
-  const setGraphRevealOid = useUiStore((s) => s.setGraphRevealOid);
-  const setLastError = useUiStore((s) => s.setLastError);
+  const workspace = useUiStore(
+    (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
+  );
+  const updateWorkspace = useUiStore((s) => s.updateWorkspace);
+  const graphScope = workspace.graphScope;
+  const graphSort = workspace.graphSort;
+  const graphSearch = workspace.graphSearch;
+  const selectedCommitOid = workspace.selectedCommitOid;
+  const graphRevealOid = workspace.graphRevealOid;
+  const suspendedHistory = useHistoryStore((s) =>
+    s.activeRepoId === repoId
+      ? s.suspended
+      : (s.entries[repoId]?.suspended ?? null),
+  );
+  const setGraphScope = (scope: typeof graphScope) =>
+    updateWorkspace(repoId, { graphScope: scope, selectedCommitOid: null });
+  const setGraphSort = (sort: typeof graphSort) =>
+    updateWorkspace(repoId, { graphSort: sort, selectedCommitOid: null });
+  const setGraphSearch = (search: string) =>
+    updateWorkspace(repoId, { graphSearch: search });
+  const setSelectedCommitOid = (oid: string | null) =>
+    updateWorkspace(repoId, { selectedCommitOid: oid });
+  const setGraphRevealOid = (oid: string | null) =>
+    updateWorkspace(repoId, { graphRevealOid: oid });
+  const reportError = (err: unknown) =>
+    useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
   const queryClient = useQueryClient();
   const [startingRebase, setStartingRebase] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -127,10 +142,15 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
     if (!isCurrentRepo) return;
     onNotice?.(view.message, view.tone);
     if (view.openLocalChanges) {
-      useUiStore.getState().setActiveView("changes");
+      useUiStore.getState().updateWorkspace(dialogRepoId, {
+        activeView: "changes",
+      });
     }
     if (view.selectCommitOid) {
-      setSelectedCommitOid(view.selectCommitOid);
+      useUiStore.getState().updateWorkspace(dialogRepoId, {
+        selectedCommitOid: view.selectCommitOid,
+        graphRevealOid: view.selectCommitOid,
+      });
       setRevealOid(view.selectCommitOid);
     }
   };
@@ -151,12 +171,12 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   async function handleStartInteractiveRebase() {
     if (!selectedCommitOid || startingRebase || operationActive) return;
     setStartingRebase(true);
-    setLastError(null);
+    useUiStore.getState().setRepoError(repoId, null);
     try {
       const result = await ipc.startInteractiveRebase(repoId, selectedCommitOid);
       queryClient.setQueryData(["repo", repoId, "rebaseState"], result.state);
     } catch (err) {
-      setLastError(normalizeAppError(err));
+      reportError(err);
     } finally {
       setStartingRebase(false);
     }
@@ -214,6 +234,9 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   const graphColWidth = Math.max(60, graphWidthForColumns(maxColumns));
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef(false);
+  const scrollFrameRef = useRef<number | null>(null);
+  const scrollTopPendingRef = useRef(0);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -222,6 +245,39 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
   });
 
   const virtualItems = virtualizer.getVirtualItems();
+
+  useEffect(() => {
+    return () => {
+      if (scrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrollFrameRef.current);
+      }
+    };
+  }, []);
+
+  // Restore the saved commit anchor or scroll offset after the first page loads.
+  useEffect(() => {
+    if (restoredScrollRef.current || rows.length === 0) return;
+    restoredScrollRef.current = true;
+    const saved = getWorkspaceOrDefault(
+      useUiStore.getState().workspaces,
+      repoId,
+    );
+    if (saved.graphAnchorOid) {
+      const index = rows.findIndex(
+        (row) => row.commit.oid === saved.graphAnchorOid,
+      );
+      if (index >= 0) {
+        virtualizer.scrollToIndex(index, { align: "start" });
+        return;
+      }
+    }
+    if (saved.graphScrollTop > 0) {
+      const top = saved.graphScrollTop;
+      window.requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = top;
+      });
+    }
+  }, [repoId, rows, virtualizer]);
 
   useEffect(() => {
     if (!revealOid || rows.length === 0) return;
@@ -392,7 +448,26 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
       </div>
 
       {/* Virtualized commit list */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+      <div
+        ref={scrollRef}
+        onScroll={(event) => {
+          scrollTopPendingRef.current = event.currentTarget.scrollTop;
+          if (scrollFrameRef.current !== null) return;
+          scrollFrameRef.current = window.requestAnimationFrame(() => {
+            scrollFrameRef.current = null;
+            const top = scrollTopPendingRef.current;
+            const anchorIndex = Math.max(
+              0,
+              Math.floor(top / ROW_HEIGHT),
+            );
+            updateWorkspace(repoId, {
+              graphScrollTop: top,
+              graphAnchorOid: rows[anchorIndex]?.commit.oid ?? null,
+            });
+          });
+        }}
+        className="min-h-0 flex-1 overflow-auto"
+      >
         {isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
@@ -498,6 +573,10 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
           <CommitDetailPane
             repoId={repoId}
             oid={selectedCommitOid}
+            onUnavailable={(message) => {
+              setSelectedCommitOid(null);
+              onNotice?.(message, "warning");
+            }}
             onClose={() => setSelectedCommitOid(null)}
             onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
             onRevert={(oid) => openOperationDialog("revert", oid)}

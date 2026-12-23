@@ -12,7 +12,7 @@ import { useState } from "react";
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
-import type { RepoOperationState } from "@/lib/types";
+import type { AppError, RepoOperationState } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import {
   availableOperationActions,
@@ -43,7 +43,8 @@ export function RepoOperationBanner({
   onCompleted,
 }: RepoOperationBannerProps) {
   const queryClient = useQueryClient();
-  const setLastError = useUiStore((s) => s.setLastError);
+  const setLastError = (error: AppError | null) =>
+    useUiStore.getState().setRepoError(repoId, error);
   const [busy, setBusy] = useState<ActionKind | null>(null);
   const [confirmation, setConfirmation] = useState<"skip" | "abort" | null>(null);
 
@@ -90,7 +91,13 @@ export function RepoOperationBanner({
               : await ipc.abortRepoOperation(repoId, operation);
       }
       queryClient.setQueryData(["repo", repoId, "rebaseState"], response);
-      await refreshRepo(queryClient, repoId, true);
+      if (useUiStore.getState().activeRepoId === repoId) {
+        await refreshRepo(queryClient, repoId, true);
+      } else {
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          pendingRefresh: true,
+        });
+      }
       if (
         !response.operation &&
         (operation.kind === "cherryPick" || operation.kind === "revert") &&
@@ -101,11 +108,17 @@ export function RepoOperationBanner({
       }
     } catch (err) {
       const error = normalizeAppError(err);
-      if (useUiStore.getState().activeRepoId === repoId) setLastError(error);
+      setLastError(error);
       void queryClient.invalidateQueries({
         queryKey: ["repo", repoId, "rebaseState"],
       });
-      void refreshRepo(queryClient, repoId, true);
+      if (useUiStore.getState().activeRepoId === repoId) {
+        void refreshRepo(queryClient, repoId, true);
+      } else {
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          pendingRefresh: true,
+        });
+      }
     } finally {
       void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
       setBusy(null);

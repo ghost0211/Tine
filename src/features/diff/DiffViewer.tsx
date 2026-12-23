@@ -90,8 +90,11 @@ export function DiffViewer({
   historyDisabledReason,
   blameDisabledReason,
 }: DiffViewerProps) {
-  const diffViewMode = useUiStore((s) => s.diffViewMode);
-  const setDiffViewMode = useUiStore((s) => s.setDiffViewMode);
+  const diffViewMode = useUiStore(
+    (s) => s.workspaces[repoId]?.diffViewMode ?? "unified",
+  );
+  const setDiffViewMode = (mode: "unified" | "split") =>
+    useUiStore.getState().updateWorkspace(repoId, { diffViewMode: mode });
 
   const keyStr = history?.key ?? targetKey(target);
   const [forceLargeForKey, setForceLargeForKey] = useState<string | null>(null);

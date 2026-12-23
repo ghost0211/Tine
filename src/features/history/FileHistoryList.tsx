@@ -40,6 +40,7 @@ interface FileHistoryListProps {
   onShowCommit: (oid: string) => void;
   onCopySha: (oid: string) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
+  onScrollTop?: (scrollTop: number) => void;
   emptyMessage?: string;
 }
 
@@ -57,6 +58,7 @@ export function FileHistoryList({
   onShowCommit,
   onCopySha,
   scrollRef,
+  onScrollTop,
   emptyMessage = "No committed history found for this path at the selected start revision.",
 }: FileHistoryListProps) {
   const [menu, setMenu] = useState<{
@@ -169,6 +171,7 @@ export function FileHistoryList({
         }
         tabIndex={0}
         onKeyDown={handleKeyDown}
+        onScroll={(event) => onScrollTop?.(event.currentTarget.scrollTop)}
         className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/50 focus-visible:ring-inset"
       >
         {isLoading ? (

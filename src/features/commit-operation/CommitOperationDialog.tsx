@@ -67,7 +67,8 @@ export function CommitOperationDialog({
 }: CommitOperationDialogProps) {
   const queryClient = useQueryClient();
   const activeRepoId = useUiStore((s) => s.activeRepoId);
-  const setLastError = useUiStore((s) => s.setLastError);
+  const setLastError = (error: AppError | null) =>
+    useUiStore.getState().setRepoError(repoId, error);
   const target = useMemo(
     () => makeOperationTarget(repoId, kind, sourceOid),
     [repoId, kind, sourceOid],

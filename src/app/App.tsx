@@ -3,18 +3,24 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertCircle,
-  Clock,
   Copy,
-  FolderGit2,
-  FolderOpen,
   GitBranch,
   Loader2,
-  Plus,
   RefreshCw,
+  Settings2,
   Terminal,
   X,
 } from "lucide-react";
-import { lazy, Suspense, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ConflictDialog,
   dialogDangerButton,
@@ -22,22 +28,48 @@ import {
 } from "@/features/conflict/ConflictDialog";
 import {
   guardConflictLeave,
+  guardConflictLeaveMany,
   useConflictGuardStore,
 } from "@/features/conflict/conflictGuard";
-import { refreshRepo, useRepoWatch } from "@/lib/repoRefresh";
+import { refreshRepo, suspendRepoQueries, useRepoWatch } from "@/lib/repoRefresh";
 import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
 import { ChangesPanel, type ChangesPanelHandle } from "@/features/changes/ChangesPanel";
 import { CommandLogDrawer } from "@/features/command-log/CommandLogDrawer";
 import { CommitGraphView } from "@/features/graph/CommitGraphView";
 import { useHistoryStore } from "@/features/history/historyStore";
-import { closeAllHistoryForRepo, closeHistoryForRepoSwitch } from "@/features/history/openHistory";
+import { closeAllHistoryForRepo } from "@/features/history/openHistory";
 import { RebaseMessageDialog } from "@/features/rebase/RebaseMessageDialog";
 import { RebasePlanDialog } from "@/features/rebase/RebasePlanDialog";
 import { RepoOperationBanner } from "@/features/rebase/RepoOperationBanner";
+import { QuickSwitcher } from "@/features/repos/QuickSwitcher";
+import { RepoManagerDialog } from "@/features/repos/RepoManagerDialog";
+import { RepoTabBar } from "@/features/repos/RepoTabBar";
+import { WelcomeScreen } from "@/features/repos/WelcomeScreen";
+import type { QuickSwitcherItem } from "@/features/repos/quickSwitcherModel";
+import {
+  buildPersistedConfig,
+  defaultRepoConfig,
+  mergeLegacyRecent,
+  type HistorySnapshotPair,
+} from "@/lib/configModel";
+import {
+  hasOpenModal,
+  isEditableTarget,
+  matchAppShortcut,
+} from "@/app/shortcuts";
 import { repoStateLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import type { RebaseOutcome, RebaseSessionUpdate } from "@/lib/types";
+import type {
+  AppError,
+  RebaseOutcome,
+  RebaseSessionUpdate,
+} from "@/lib/types";
+import {
+  getWorkspaceOrDefault,
+  workspaceFromPersisted,
+} from "@/lib/workspaceModel";
+import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const FileHistoryView = lazy(() =>
@@ -46,24 +78,58 @@ const FileHistoryView = lazy(() =>
   })),
 );
 
+const LEGACY_RECENT_REPOS_KEY = "tine:recent-repos:v1";
+
+function readLegacyRecentPaths(): string[] {
+  try {
+    const raw = localStorage.getItem(LEGACY_RECENT_REPOS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function removeLegacyRecentPaths(): void {
+  try {
+    localStorage.removeItem(LEGACY_RECENT_REPOS_KEY);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+const REBASE_OUTCOME_LABELS: Record<RebaseOutcome, string> = {
+  completed: "Rebase completed",
+  cancelled: "Rebase cancelled",
+  aborted: "Rebase aborted",
+  failed: "Rebase failed",
+};
+
 export function App() {
   const queryClient = useQueryClient();
+  const isDesktop = ipc.isDesktop();
 
   const openRepos = useUiStore((s) => s.openRepos);
   const activeRepoId = useUiStore((s) => s.activeRepoId);
-  const recentRepoPaths = useUiStore((s) => s.recentRepoPaths);
-  const activeView = useUiStore((s) => s.activeView);
+  const activeWorkspace = useUiStore((s) =>
+    getWorkspaceOrDefault(s.workspaces, s.activeRepoId),
+  );
+  const activeView = activeWorkspace.activeView;
+  const workspaces = useUiStore((s) => s.workspaces);
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const lastError = useUiStore((s) => s.lastError);
-  const setActiveView = useUiStore((s) => s.setActiveView);
-  const updateRepoOverview = useUiStore((s) => s.updateRepoOverview);
-  const historyWorkspace = useHistoryStore((s) => s.workspace);
+  const quickSwitcherOpen = useUiStore((s) => s.quickSwitcherOpen);
+  const repoManagerOpen = useUiStore((s) => s.repoManagerOpen);
 
-  const upsertOpenedRepo = useUiStore((s) => s.upsertOpenedRepo);
-  const removeOpenedRepo = useUiStore((s) => s.removeOpenedRepo);
-  const setActiveRepoId = useUiStore((s) => s.setActiveRepoId);
-  const toggleCommandLog = useUiStore((s) => s.toggleCommandLog);
-  const setLastError = useUiStore((s) => s.setLastError);
+  const config = useRepoConfigStore((s) => s.config);
+  const configLoaded = useRepoConfigStore((s) => s.loaded);
+  const historyEntries = useHistoryStore((s) => s.entries);
+  const historyWorkspace = activeRepoId
+    ? (historyEntries[activeRepoId]?.workspace ?? null)
+    : null;
 
   const changesPanel = useRef<ChangesPanelHandle>(null);
   const [pathInput, setPathInput] = useState("");
@@ -76,26 +142,183 @@ export function App() {
   const confirmLeave = useConflictGuardStore((s) => s.confirmLeave);
   const cancelLeave = useConflictGuardStore((s) => s.cancelLeave);
 
-  const isDesktop = ipc.isDesktop();
+  const bootstrapStartedRef = useRef(false);
+  const legacyMigrationPendingRef = useRef(false);
+  const lastSavedConfigRef = useRef<string | null>(null);
+  const savingConfigRef = useRef(false);
+  const pendingConfigSaveRef = useRef(false);
+  const configSaveTimerRef = useRef<number | null>(null);
+  const flushConfigRef = useRef<() => Promise<void>>(async () => {});
+  const previousActiveRepoRef = useRef<string | null>(null);
 
-  // A native window close can bypass the browser's beforeunload event.
+  useRepoWatch(activeRepoId);
+
+  useLayoutEffect(() => {
+    useHistoryStore.getState().setActiveRepo(activeRepoId);
+  }, [activeRepoId]);
+
+  // Boot: load repos.json, migrate legacy localStorage recents and restore tabs.
+  useEffect(() => {
+    if (bootstrapStartedRef.current) return;
+    bootstrapStartedRef.current = true;
+    void (async () => {
+      const legacy = readLegacyRecentPaths();
+      if (!isDesktop) {
+        const merged = mergeLegacyRecent(
+          defaultRepoConfig(),
+          legacy,
+          Date.now(),
+        );
+        useRepoConfigStore.getState().hydrate(
+          { config: merged.config, notice: null, missingPaths: [] },
+          [],
+        );
+        useRepoConfigStore.getState().setLoaded(true);
+        return;
+      }
+      try {
+        const result = await ipc.loadRepoConfig(legacy);
+        useRepoConfigStore.getState().hydrate(result, legacy);
+        if (legacy.length > 0) legacyMigrationPendingRef.current = true;
+        if (result.notice) {
+          setNotice({ message: result.notice, tone: "warning" });
+        }
+        const restoredConfig = useRepoConfigStore.getState().config;
+        if (
+          restoredConfig.restoreWorkspace &&
+          restoredConfig.openTabs.length > 0
+        ) {
+          const activePath = restoredConfig.activeTabPath;
+          const ordered =
+            activePath && restoredConfig.openTabs.includes(activePath)
+              ? [
+                  activePath,
+                  ...restoredConfig.openTabs.filter(
+                    (path) => path !== activePath,
+                  ),
+                ]
+              : [...restoredConfig.openTabs];
+          const failures: string[] = [];
+          const openedByPath = new Map<string, (typeof openRepos)[number]>();
+          let activeRestored = false;
+          for (const path of ordered) {
+            try {
+              const opened = await ipc.openRepo(path);
+              openedByPath.set(path, opened);
+              const persisted = restoredConfig.workspaces[path];
+              const workspace = workspaceFromPersisted(persisted);
+              if (persisted?.history || persisted?.suspendedHistory) {
+                useHistoryStore
+                  .getState()
+                  .restoreForRepo(
+                    opened.repoId,
+                    persisted.history,
+                    persisted.suspendedHistory,
+                  );
+              }
+              const activate = !activeRestored;
+              useUiStore.getState().upsertOpenedRepo(opened, {
+                activate,
+                workspace,
+              });
+              if (activate) activeRestored = true;
+              useRepoConfigStore
+                .getState()
+                .clearMissing(opened.info.rootPath);
+            } catch {
+              failures.push(path);
+              useRepoConfigStore.getState().markMissing(path);
+            }
+          }
+          // Open the active repository first for responsiveness, then restore
+          // the user's original tab order without changing the active tab.
+          const restoredOrder = restoredConfig.openTabs
+            .map((path) => openedByPath.get(path)?.repoId)
+            .filter((repoId): repoId is string => Boolean(repoId));
+          if (restoredOrder.length > 0) {
+            useUiStore.getState().setOpenReposOrder(restoredOrder);
+          }
+          if (failures.length > 0) {
+            setNotice({
+              message:
+                failures.length === 1
+                  ? `Could not reopen saved repository: ${failures[0]}`
+                  : `Could not reopen ${failures.length} saved repositories. They remain in Recent repositories.`,
+              tone: "warning",
+            });
+          }
+        }
+        useRepoConfigStore.getState().setLoaded(true);
+      } catch (err) {
+        const error = normalizeAppError(err);
+        const merged = mergeLegacyRecent(
+          defaultRepoConfig(),
+          legacy,
+          Date.now(),
+        );
+        useRepoConfigStore.getState().hydrate(
+          { config: merged.config, notice: null, missingPaths: [] },
+          [],
+          `Failed to load repository configuration: ${error.message}`,
+        );
+        if (legacy.length > 0) legacyMigrationPendingRef.current = true;
+        useRepoConfigStore.getState().setLoaded(true);
+      }
+    })();
+  }, [isDesktop]);
+
+  // Suspended repositories release heavy query data and in-flight read tasks.
+  useEffect(() => {
+    const previous = previousActiveRepoRef.current;
+    previousActiveRepoRef.current = activeRepoId;
+    if (!previous || previous === activeRepoId) return;
+    const stillOpen = useUiStore
+      .getState()
+      .openRepos.some((repo) => repo.repoId === previous);
+    if (stillOpen) {
+      void suspendRepoQueries(queryClient, previous);
+      useHistoryStore.getState().detachSessionsForRepo(previous);
+    }
+  }, [activeRepoId, queryClient]);
+
+  const activeRepo =
+    openRepos.find((repo) => repo.repoId === activeRepoId) ?? null;
+
+  // Native window close can bypass beforeunload; guard all dirty conflict editors
+  // and flush the debounced repository configuration before destroying the window.
   useEffect(() => {
     if (!isDesktop) return;
     const appWindow = getCurrentWindow();
     const unlisten = appWindow.onCloseRequested((event) => {
-      const repoId = useUiStore.getState().activeRepoId;
-      const guard = useConflictGuardStore.getState();
-      if (!repoId || !guard.dirty[repoId]) return;
       event.preventDefault();
-      guard.requestLeave(repoId, "Quit Tine", () => {
-        void appWindow.destroy().catch((err) => setLastError(normalizeAppError(err)));
-      });
+      const finish = () => {
+        const flush = flushConfigRef.current().catch(() => {});
+        void Promise.race([
+          flush,
+          new Promise((resolve) => setTimeout(resolve, 1200)),
+        ]).finally(() => {
+          void appWindow
+            .destroy()
+            .catch((err) =>
+              useUiStore.getState().setLastError(normalizeAppError(err)),
+            );
+        });
+      };
+      const guard = useConflictGuardStore.getState();
+      const dirtyRepos = Object.keys(guard.dirty);
+      if (dirtyRepos.length > 0) {
+        guard.requestLeaveMany(dirtyRepos, "Quit Tine", finish);
+      } else {
+        finish();
+      }
     });
-    void unlisten.catch((err) => setLastError(normalizeAppError(err)));
+    void unlisten.catch((err) =>
+      useUiStore.getState().setLastError(normalizeAppError(err)),
+    );
     return () => {
       void unlisten.then((stop) => stop()).catch(() => {});
     };
-  }, [isDesktop, setLastError]);
+  }, [isDesktop]);
 
   const { data: gitEnv } = useQuery({
     queryKey: ["gitEnv"],
@@ -104,8 +327,6 @@ export function App() {
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
-
-  const activeRepo = openRepos.find((r) => r.repoId === activeRepoId) ?? null;
 
   const {
     data: overview,
@@ -138,12 +359,27 @@ export function App() {
   });
 
   useEffect(() => {
-    if (overview) updateRepoOverview(overview);
-  }, [overview, updateRepoOverview]);
+    if (!overview) return;
+    useUiStore.getState().updateRepoOverview(overview);
+  }, [overview]);
 
   useEffect(() => {
-    closeHistoryForRepoSwitch(activeRepoId);
-  }, [activeRepoId]);
+    if (!activeRepoId) return;
+    if (status) {
+      useUiStore.getState().updateRepoRuntime(activeRepoId, {
+        changesCount:
+          status.staged.length + status.unstaged.length + status.untracked.length,
+        conflictCount: status.conflicted.length,
+      });
+    }
+  }, [activeRepoId, status]);
+
+  useEffect(() => {
+    if (!activeRepoId || !rebaseState) return;
+    useUiStore.getState().updateRepoRuntime(activeRepoId, {
+      operation: rebaseState.operation,
+    });
+  }, [activeRepoId, rebaseState]);
 
   useEffect(() => {
     if (!notice) return;
@@ -151,6 +387,19 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  // Reset transient foreground notices when switching tabs and surface any
+  // background result attached to the newly activated repository.
+  useEffect(() => {
+    setNotice(null);
+    if (!activeRepoId) return;
+    const runtime =
+      useUiStore.getState().repoRuntime[activeRepoId] ?? null;
+    if (runtime?.backgroundNotice) {
+      setNotice({ message: runtime.backgroundNotice, tone: "success" });
+    }
+  }, [activeRepoId]);
+
+  // Subscribe once to repository-scoped rebase / commit-operation events.
   useEffect(() => {
     if (!isDesktop) return;
     let disposed = false;
@@ -159,26 +408,39 @@ export function App() {
       ({ payload }) => {
         if (disposed) return;
         const { repoId, update } = payload;
+        const open = useUiStore
+          .getState()
+          .openRepos.some((repo) => repo.repoId === repoId);
+        if (!open) return;
         queryClient.setQueryData(["repo", repoId, "rebaseState"], update.state);
+        const isActive = useUiStore.getState().activeRepoId === repoId;
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          operation: update.state.operation ?? null,
+          ...(update.kind !== "messageRequested" && !isActive
+            ? { pendingRefresh: true }
+            : {}),
+        });
         if (update.kind !== "messageRequested") {
-          void refreshRepo(queryClient, repoId, true);
+          if (isActive) {
+            void refreshRepo(queryClient, repoId, true);
+          }
           void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
         }
-        const isActiveRepo = useUiStore.getState().activeRepoId === repoId;
-        if (update.error && isActiveRepo) {
-          useUiStore.getState().setLastError(update.error);
+        if (update.error) {
+          useUiStore.getState().setRepoError(repoId, update.error);
         }
-        if (update.outcome && isActiveRepo) {
-          const labels: Record<RebaseOutcome, string> = {
-            completed: "Rebase completed",
-            cancelled: "Rebase cancelled",
-            aborted: "Rebase aborted",
-            failed: "Rebase failed",
-          };
-          setNotice({
-            message: labels[update.outcome],
-            tone: update.outcome === "completed" ? "success" : "warning",
-          });
+        if (update.outcome) {
+          const message = REBASE_OUTCOME_LABELS[update.outcome];
+          if (isActive) {
+            setNotice({
+              message,
+              tone: update.outcome === "completed" ? "success" : "warning",
+            });
+          } else {
+            useUiStore.getState().updateRepoRuntime(repoId, {
+              backgroundNotice: message,
+            });
+          }
         }
       },
     );
@@ -188,107 +450,400 @@ export function App() {
     };
   }, [isDesktop, queryClient]);
 
+  // Debounced, serialized repos.json persistence.
+  useEffect(() => {
+    if (!isDesktop || !configLoaded) {
+      flushConfigRef.current = async () => {};
+      return;
+    }
+    let disposed = false;
+    const buildPayload = () => {
+      const ui = useUiStore.getState();
+      const historyState = useHistoryStore.getState();
+      const historyByRepo: Record<string, HistorySnapshotPair> = {};
+      for (const repo of ui.openRepos) {
+        const snapshot = historyState.snapshotForRepo(repo.repoId);
+        historyByRepo[repo.repoId] = {
+          workspace: snapshot?.workspace ?? null,
+          suspended: snapshot?.suspended ?? null,
+        };
+      }
+      return buildPersistedConfig({
+        config: useRepoConfigStore.getState().config,
+        tabs: ui.openRepos.map((repo) => ({
+          repoId: repo.repoId,
+          path: repo.info.rootPath,
+        })),
+        activeRepoId: ui.activeRepoId,
+        workspaces: ui.workspaces,
+        historyByRepo,
+      });
+    };
+    const schedule = () => {
+      if (configSaveTimerRef.current !== null) {
+        window.clearTimeout(configSaveTimerRef.current);
+      }
+      configSaveTimerRef.current = window.setTimeout(() => {
+        configSaveTimerRef.current = null;
+        void flush();
+      }, 350);
+    };
+    const flush = async () => {
+      if (savingConfigRef.current) {
+        pendingConfigSaveRef.current = true;
+        return;
+      }
+      const payload = buildPayload();
+      const serialized = JSON.stringify(payload);
+      if (serialized === lastSavedConfigRef.current) return;
+      savingConfigRef.current = true;
+      try {
+        await ipc.saveRepoConfig(payload);
+        lastSavedConfigRef.current = serialized;
+        if (legacyMigrationPendingRef.current) {
+          removeLegacyRecentPaths();
+          legacyMigrationPendingRef.current = false;
+        }
+      } catch (err) {
+        useRepoConfigStore
+          .getState()
+          .setNotice(
+            `Failed to save repository configuration: ${normalizeAppError(err).message}`,
+          );
+      } finally {
+        savingConfigRef.current = false;
+        if (pendingConfigSaveRef.current && !disposed) {
+          pendingConfigSaveRef.current = false;
+          schedule();
+        }
+      }
+    };
+    flushConfigRef.current = async () => {
+      if (configSaveTimerRef.current !== null) {
+        window.clearTimeout(configSaveTimerRef.current);
+        configSaveTimerRef.current = null;
+      }
+      pendingConfigSaveRef.current = false;
+      await flush();
+    };
+    schedule();
+    return () => {
+      disposed = true;
+      if (configSaveTimerRef.current !== null) {
+        window.clearTimeout(configSaveTimerRef.current);
+        configSaveTimerRef.current = null;
+      }
+    };
+    // Workspaces and history entries drive the debounced payload builder.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRepoId, config, configLoaded, historyEntries, isDesktop, openRepos, workspaces]);
+
   const currentRepo = overview ?? activeRepo;
-  useRepoWatch(activeRepoId);
 
   const openPathDirect = useCallback(
-    async (targetPath: string) => {
+    async (targetPath: string): Promise<AppError | null> => {
       const trimmed = targetPath.trim();
-      if (!trimmed) return;
+      if (!trimmed) return null;
       setOpening(true);
-      setLastError(null);
       try {
         const opened = await ipc.openRepo(trimmed);
-        upsertOpenedRepo(opened);
+        useUiStore.getState().upsertOpenedRepo(opened, { activate: true });
+        useRepoConfigStore
+          .getState()
+          .recordRecent(opened.info.rootPath, opened.info.name);
+        useRepoConfigStore.getState().clearMissing(opened.info.rootPath);
         setPathInput("");
+        return null;
       } catch (err) {
-        setLastError(normalizeAppError(err));
+        const error = normalizeAppError(err);
+        const ui = useUiStore.getState();
+        if (ui.activeRepoId) ui.setRepoError(ui.activeRepoId, error);
+        else ui.setLastError(error);
+        if (
+          error.code === "notARepo" ||
+          error.code === "ioError" ||
+          error.code === "invalidInput"
+        ) {
+          useRepoConfigStore.getState().markMissing(trimmed);
+        }
+        return error;
       } finally {
         setOpening(false);
       }
     },
-    [setLastError, upsertOpenedRepo],
+    [],
+  );
+
+  const requestOpenPath = useCallback(
+    (targetPath: string): Promise<boolean> => {
+      const trimmed = targetPath.trim();
+      if (!trimmed) return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        let settled = false;
+        const done = (value: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        const run = () => {
+          void openPathDirect(trimmed).then(
+            (error) => done(error === null),
+            () => done(false),
+          );
+        };
+        guardConflictLeave(
+          useUiStore.getState().activeRepoId,
+          "Open another repository",
+          run,
+          () => done(false),
+        );
+      });
+    },
+    [openPathDirect],
   );
 
   const handleOpenPath = useCallback(
-    async (targetPath: string) => {
-      const trimmed = targetPath.trim();
-      if (!trimmed) return;
-      guardConflictLeave(activeRepoId, "Open another repository", () => {
-        void openPathDirect(trimmed);
-      });
+    (targetPath: string) => {
+      void requestOpenPath(targetPath);
     },
-    [activeRepoId, openPathDirect],
+    [requestOpenPath],
   );
 
   const handleBrowseAndOpen = useCallback(async () => {
     try {
       const selected = await ipc.pickDirectory();
       if (selected) {
-        await handleOpenPath(selected);
+        await requestOpenPath(selected);
       }
     } catch (err) {
-      setLastError(normalizeAppError(err));
+      const error = normalizeAppError(err);
+      const ui = useUiStore.getState();
+      if (ui.activeRepoId) ui.setRepoError(ui.activeRepoId, error);
+      else ui.setLastError(error);
     }
-  }, [handleOpenPath, setLastError]);
+  }, [requestOpenPath]);
 
   const closeTabDirect = useCallback(
-    async (repoId: string) => {
-      closeAllHistoryForRepo(repoId);
-      removeOpenedRepo(repoId);
-      queryClient.removeQueries({ queryKey: ["repo", repoId] });
+    async (repoId: string): Promise<boolean> => {
+      const exists = useUiStore
+        .getState()
+        .openRepos.some((repo) => repo.repoId === repoId);
+      if (!exists) return true;
       if (isDesktop) {
         try {
           await ipc.closeRepo(repoId);
-        } catch {
-          // Ignore backend close cleanup errors
+        } catch (err) {
+          const error = normalizeAppError(err);
+          useUiStore.getState().setRepoError(repoId, error);
+          setNotice({ message: error.message, tone: "warning" });
+          return false;
         }
       }
+      try {
+        await queryClient.cancelQueries({ queryKey: ["repo", repoId] });
+      } catch {
+        // Query cancellation is best effort.
+      }
+      closeAllHistoryForRepo(repoId);
+      useConflictGuardStore.getState().clearRepo(repoId);
+      useHistoryStore.getState().resetForRepo(repoId);
+      queryClient.removeQueries({ queryKey: ["repo", repoId] });
+      useUiStore.getState().clearRepoRuntime(repoId);
+      useUiStore.getState().removeOpenedRepo(repoId);
+      return true;
     },
-    [isDesktop, queryClient, removeOpenedRepo],
+    [isDesktop, queryClient],
   );
 
   const handleCloseTab = useCallback(
     (repoId: string) => {
-      const proceed = () => {
+      guardConflictLeave(repoId, "Close repository tab", () => {
         void closeTabDirect(repoId);
-      };
-      if (repoId === activeRepoId) {
-        guardConflictLeave(activeRepoId, "Close repository tab", proceed);
-      } else {
-        proceed();
-      }
+      });
     },
-    [activeRepoId, closeTabDirect],
+    [closeTabDirect],
   );
 
+  const handleCloseMany = useCallback(
+    (repoIds: string[], purpose: string) => {
+      const unique = [...new Set(repoIds)].filter((repoId) =>
+        useUiStore.getState().openRepos.some((repo) => repo.repoId === repoId),
+      );
+      if (unique.length === 0) return;
+      guardConflictLeaveMany(unique, purpose, () => {
+        void (async () => {
+          for (const repoId of unique) {
+            const stillOpen = useUiStore
+              .getState()
+              .openRepos.some((repo) => repo.repoId === repoId);
+            if (stillOpen) await closeTabDirect(repoId);
+          }
+        })();
+      });
+    },
+    [closeTabDirect],
+  );
+
+  const handleSwitchTab = useCallback((repoId: string) => {
+    const ui = useUiStore.getState();
+    if (ui.activeRepoId === repoId) return;
+    if (!ui.openRepos.some((repo) => repo.repoId === repoId)) return;
+    guardConflictLeave(ui.activeRepoId, "Switch repository", () => {
+      const current = useUiStore.getState();
+      if (current.openRepos.some((repo) => repo.repoId === repoId)) {
+        current.setActiveRepoId(repoId);
+      }
+    });
+  }, []);
+
   const handleRefresh = useCallback(() => {
-    if (!activeRepoId) return;
+    const repoId = useUiStore.getState().activeRepoId;
+    if (!repoId) return;
     void refetchOverview();
     void refetchStatus();
-    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "stashes"] });
-    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "remotes"] });
-    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "graph"] });
-    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "diff"] });
-    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "rebaseState"] });
-    void queryClient.invalidateQueries({ queryKey: ["repo", activeRepoId, "worktreeBlame"] });
+    for (const scope of [
+      "stashes",
+      "remotes",
+      "graph",
+      "diff",
+      "rebaseState",
+      "worktreeBlame",
+    ]) {
+      void queryClient.invalidateQueries({ queryKey: ["repo", repoId, scope] });
+    }
     void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
-  }, [activeRepoId, queryClient, refetchOverview, refetchStatus]);
+  }, [queryClient, refetchOverview, refetchStatus]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "F5") {
-        e.preventDefault();
-        handleRefresh();
-      }
+      if (e.key !== "F5") return;
+      e.preventDefault();
+      handleRefresh();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleRefresh]);
 
+  const shortcutActionsRef = useRef({
+    switchTab: handleSwitchTab,
+    closeActive: () => {
+      const id = useUiStore.getState().activeRepoId;
+      if (id) handleCloseTab(id);
+    },
+    nextTab: (direction: 1 | -1) => {
+      const ui = useUiStore.getState();
+      if (ui.openRepos.length === 0) return;
+      const index = ui.openRepos.findIndex(
+        (repo) => repo.repoId === ui.activeRepoId,
+      );
+      const nextIndex =
+        index < 0
+          ? 0
+          : (index + direction + ui.openRepos.length) %
+            ui.openRepos.length;
+      const next = ui.openRepos[nextIndex];
+      if (next) handleSwitchTab(next.repoId);
+    },
+    activateTab: (index: number) => {
+      const target = useUiStore.getState().openRepos[index];
+      if (target) handleSwitchTab(target.repoId);
+    },
+    openQuickSwitcher: () =>
+      useUiStore.getState().setQuickSwitcherOpen(true),
+    openRepo: () => void handleBrowseAndOpen(),
+  });
+  shortcutActionsRef.current = {
+    switchTab: handleSwitchTab,
+    closeActive: () => {
+      const id = useUiStore.getState().activeRepoId;
+      if (id) handleCloseTab(id);
+    },
+    nextTab: (direction: 1 | -1) => {
+      const ui = useUiStore.getState();
+      if (ui.openRepos.length === 0) return;
+      const index = ui.openRepos.findIndex(
+        (repo) => repo.repoId === ui.activeRepoId,
+      );
+      const nextIndex =
+        index < 0
+          ? 0
+          : (index + direction + ui.openRepos.length) %
+            ui.openRepos.length;
+      const next = ui.openRepos[nextIndex];
+      if (next) handleSwitchTab(next.repoId);
+    },
+    activateTab: (index: number) => {
+      const target = useUiStore.getState().openRepos[index];
+      if (target) handleSwitchTab(target.repoId);
+    },
+    openQuickSwitcher: () =>
+      useUiStore.getState().setQuickSwitcherOpen(true),
+    openRepo: () => void handleBrowseAndOpen(),
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const ui = useUiStore.getState();
+      const action = matchAppShortcut(
+        {
+          key: event.key,
+          code: event.code,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          isComposing: event.isComposing,
+          repeat: event.repeat,
+        },
+        {
+          editable: isEditableTarget(event.target),
+          modalOpen: hasOpenModal(),
+          quickSwitcherOpen: ui.quickSwitcherOpen,
+          repoCount: ui.openRepos.length,
+        },
+      );
+      if (!action) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const actions = shortcutActionsRef.current;
+      switch (action.type) {
+        case "next-tab":
+          actions.nextTab(1);
+          break;
+        case "prev-tab":
+          actions.nextTab(-1);
+          break;
+        case "close-tab":
+          actions.closeActive();
+          break;
+        case "activate-tab":
+          actions.activateTab(action.index);
+          break;
+        case "quick-switcher":
+          actions.openQuickSwitcher();
+          break;
+        case "open-repo":
+          actions.openRepo();
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
   const handlePathSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void handleOpenPath(pathInput);
+    handleOpenPath(pathInput);
+  };
+
+  const handleQuickChoose = (item: QuickSwitcherItem) => {
+    useUiStore.getState().setQuickSwitcherOpen(false);
+    if (item.isOpen && item.repoId) {
+      if (item.isCurrent) return;
+      handleSwitchTab(item.repoId);
+      return;
+    }
+    handleOpenPath(item.path);
   };
 
   const changesCount =
@@ -296,80 +851,50 @@ export function App() {
     (status?.unstaged.length ?? 0) +
     (status?.untracked.length ?? 0);
   const conflictCount = status?.conflicted.length ?? 0;
-  useEffect(() => {
-    setNotice(null);
-  }, [activeRepoId]);
-
   const stateTag = currentRepo ? repoStateLabel(currentRepo.info.state) : null;
   const isRefreshing = overviewFetching || statusFetching;
+  const configNotice = useRepoConfigStore((s) => s.notice);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--tine-bg)] text-slate-100">
       {/* Top tab & action bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950 px-2 select-none">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <div className="mr-2 flex shrink-0 items-center gap-2 px-1.5">
-            <img src="/tine-icon.svg" alt="Tine" className="h-5 w-5" />
-            <span className="text-sm font-semibold tracking-tight text-white">Tine</span>
-          </div>
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-2 select-none">
+        <RepoTabBar
+          onSwitch={handleSwitchTab}
+          onCloseTab={handleCloseTab}
+          onCloseMany={handleCloseMany}
+          onOpenAnother={() => void handleBrowseAndOpen()}
+          onOpenQuickSwitcher={() =>
+            useUiStore.getState().setQuickSwitcherOpen(true)
+          }
+        />
 
+        <div className="flex shrink-0 items-center gap-1.5 pl-1">
           {openRepos.map((repo) => {
             const active = repo.repoId === activeRepoId;
             return (
-              <div
+              <SyncControls
                 key={repo.repoId}
-                onClick={() => {
-                  if (repo.repoId === activeRepoId) return;
-                  guardConflictLeave(
-                    activeRepoId,
-                    "Switch repository",
-                    () => setActiveRepoId(repo.repoId),
-                  );
-                }}
-                className={`group flex max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition ${
-                  active
-                    ? "border-slate-700 bg-slate-800/90 font-medium text-white"
-                    : "border-transparent text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-                }`}
-              >
-                <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <span className="truncate">{repo.info.name}</span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCloseTab(repo.repoId);
-                  }}
-                  className="ml-0.5 rounded p-0.5 text-slate-500 opacity-70 hover:bg-slate-700 hover:text-white group-hover:opacity-100"
-                  aria-label={`Close ${repo.info.name}`}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
+                active={active}
+                repo={active ? (currentRepo ?? repo) : repo}
+                status={active ? status : undefined}
+              />
             );
           })}
-
           <button
             type="button"
-            onClick={() => void handleBrowseAndOpen()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-900 hover:text-slate-100"
-            title="Open Git Repository"
+            onClick={() => useUiStore.getState().setRepoManagerOpen(true)}
+            title="Repositories, favorites and groups"
+            aria-label="Open repository manager"
+            className="inline-flex items-center rounded-md border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-slate-700 hover:text-white"
           >
-            <Plus className="h-3.5 w-3.5" />
-            {openRepos.length === 0 && <span>Open Repository</span>}
+            <Settings2 className="h-3.5 w-3.5" />
           </button>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 pl-2">
-          {openRepos.map((repo) => (
-            <SyncControls key={repo.repoId} active={currentRepo?.repoId === repo.repoId}
-              repo={currentRepo?.repoId === repo.repoId ? currentRepo : repo} status={status} />
-          ))}
           {currentRepo && (
             <>
-              <div className="hidden items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 sm:inline-flex">
+              <div className="hidden items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 sm:inline-flex">
                 <GitBranch className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="max-w-[160px] truncate font-medium">
+                <span className="max-w-[130px] truncate font-medium xl:max-w-[180px]">
                   {currentRepo.info.headBranch ??
                     (currentRepo.info.isDetached
                       ? `HEAD @ ${currentRepo.info.headOid?.slice(0, 7) ?? "detached"}`
@@ -378,7 +903,7 @@ export function App() {
               </div>
 
               {stateTag && (
-                <span className="rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                <span className="hidden rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 md:inline">
                   {stateTag}
                 </span>
               )}
@@ -386,11 +911,14 @@ export function App() {
               <button
                 type="button"
                 onClick={handleRefresh}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:border-slate-700 hover:text-white"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:border-slate-700 hover:text-white"
                 title="Refresh (F5)"
+                aria-label="Refresh repository"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-emerald-400" : ""}`} />
-                <span>Refresh</span>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-emerald-400" : ""}`}
+                />
+                <span className="hidden xl:inline">Refresh</span>
               </button>
             </>
           )}
@@ -400,13 +928,19 @@ export function App() {
       {/* Repository operation status banner */}
       {currentRepo && rebaseState?.operation && !rebaseState.busy && (
         <RepoOperationBanner
-          key={JSON.stringify([currentRepo.repoId, rebaseState.operation, conflictCount])}
+          key={JSON.stringify([
+            currentRepo.repoId,
+            rebaseState.operation,
+            conflictCount,
+          ])}
           repoId={currentRepo.repoId}
           operation={rebaseState.operation}
           conflictCount={conflictCount}
           onOpenChanges={() => {
             closeAllHistoryForRepo(currentRepo.repoId);
-            setActiveView("changes");
+            useUiStore.getState().updateWorkspace(currentRepo.repoId, {
+              activeView: "changes",
+            });
           }}
           onCompleted={(message) => setNotice({ message, tone: "success" })}
           onLeaveConflict={() => {
@@ -416,47 +950,72 @@ export function App() {
         />
       )}
 
-      {/* Error banner with copyable command/stderr */}
-      {lastError && (
-        <div className="flex items-start justify-between gap-3 border-b border-rose-500/30 bg-rose-950/50 px-4 py-2 text-xs text-rose-100">
-          <div className="flex min-w-0 items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-            <div className="min-w-0">
-              <p className="font-medium">{lastError.message}</p>
-              {lastError.command && (
-                <p className="mt-0.5 truncate font-mono text-[11px] text-rose-300/80">
-                  $ {lastError.command}
-                </p>
-              )}
+      {(configNotice || lastError) && (
+        <div className="flex flex-col">
+          {configNotice && (
+            <div className="flex items-start justify-between gap-3 border-b border-amber-500/30 bg-amber-950/35 px-4 py-2 text-xs text-amber-100">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <p className="min-w-0 break-words">{configNotice}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => useRepoConfigStore.getState().setNotice(null)}
+                className="shrink-0 rounded px-1.5 py-0.5 text-amber-200 hover:bg-amber-900/50 hover:text-white"
+              >
+                Dismiss
+              </button>
             </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                const payload = [
-                  `[${lastError.code}] ${lastError.message}`,
-                  lastError.command ? `Command: ${lastError.command}` : null,
-                  lastError.stderr ? `Stderr:\n${lastError.stderr}` : null,
-                ]
-                  .filter(Boolean)
-                  .join("\n");
-                void ipc.copyText(payload).catch((err) => setLastError(normalizeAppError(err)));
-              }}
-              className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-900/50 px-2 py-0.5 text-[11px] text-rose-100 hover:bg-rose-800/60"
-            >
-              <Copy className="h-3 w-3" />
-              Copy Error
-            </button>
-            <button
-              type="button"
-              onClick={() => setLastError(null)}
-              className="rounded p-0.5 text-rose-300 hover:bg-rose-900/60 hover:text-white"
-              aria-label="Dismiss error"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          )}
+          {lastError && (
+            <div className="flex items-start justify-between gap-3 border-b border-rose-500/30 bg-rose-950/50 px-4 py-2 text-xs text-rose-100">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <div className="min-w-0">
+                  <p className="font-medium">{lastError.message}</p>
+                  {lastError.command && (
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-rose-300/80">
+                      $ {lastError.command}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const payload = [
+                      `[${lastError.code}] ${lastError.message}`,
+                      lastError.command
+                        ? `Command: ${lastError.command}`
+                        : null,
+                      lastError.stderr ? `Stderr:\n${lastError.stderr}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    void ipc.copyText(payload).catch((err) => {
+                      const ui = useUiStore.getState();
+                      if (ui.activeRepoId)
+                        ui.setRepoError(ui.activeRepoId, normalizeAppError(err));
+                      else ui.setLastError(normalizeAppError(err));
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-900/50 px-2 py-0.5 text-[11px] text-rose-100 hover:bg-rose-800/60"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copy Error
+                </button>
+                <button
+                  type="button"
+                  onClick={() => useUiStore.getState().setLastError(null)}
+                  className="rounded p-0.5 text-rose-300 hover:bg-rose-900/60 hover:text-white"
+                  aria-label="Dismiss error"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -511,82 +1070,16 @@ export function App() {
             </main>
           </>
         ) : (
-          <main className="flex flex-1 flex-col items-center justify-center p-8">
-            <div className="w-full max-w-lg rounded-xl border border-slate-800 bg-[var(--tine-panel)] p-6 shadow-2xl">
-              <div className="flex items-center gap-3">
-                <img src="/tine-icon.svg" alt="Tine" className="h-11 w-11" />
-                <div>
-                  <h1 className="text-xl font-semibold text-white">Welcome to Tine</h1>
-                  <p className="text-xs text-slate-400">
-                    Fast, lightweight Git desktop client
-                  </p>
-                </div>
-              </div>
-
-              {!isDesktop && (
-                <div className="mt-4 rounded-md border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
-                  Running in browser preview mode. Launch with{" "}
-                  <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono">
-                    pnpm tauri dev
-                  </code>{" "}
-                  to connect to the Rust Git engine.
-                </div>
-              )}
-
-              <div className="mt-5 flex flex-col gap-3">
-                <button
-                  type="button"
-                  disabled={opening || !isDesktop}
-                  onClick={() => void handleBrowseAndOpen()}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <FolderOpen className="h-4 w-4" />
-                  Open Local Repository...
-                </button>
-
-                <form onSubmit={handlePathSubmit} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={pathInput}
-                    onChange={(e) => setPathInput(e.target.value)}
-                    placeholder="/path/to/git/repository"
-                    className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={opening || !pathInput.trim() || !isDesktop}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Open
-                  </button>
-                </form>
-              </div>
-
-              {recentRepoPaths.length > 0 && (
-                <div className="mt-6 border-t border-slate-800 pt-4">
-                  <h2 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                    <Clock className="h-3.5 w-3.5" />
-                    Recent Repositories
-                  </h2>
-                  <ul className="space-y-1">
-                    {recentRepoPaths.map((repoPath) => (
-                      <li key={repoPath}>
-                        <button
-                          type="button"
-                          disabled={opening || !isDesktop}
-                          onClick={() => void handleOpenPath(repoPath)}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
-                        >
-                          <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          <span className="truncate font-mono">{repoPath}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </main>
+          <WelcomeScreen
+            isDesktop={isDesktop}
+            opening={opening}
+            pathInput={pathInput}
+            setPathInput={setPathInput}
+            onBrowse={() => void handleBrowseAndOpen()}
+            onPathSubmit={handlePathSubmit}
+            onOpenPath={handleOpenPath}
+            onOpenManager={() => useUiStore.getState().setRepoManagerOpen(true)}
+          />
         )}
       </div>
 
@@ -625,18 +1118,35 @@ export function App() {
                 onClick={confirmLeave}
                 className={dialogDangerButton}
               >
-                Discard & Continue
+                Discard &amp; Continue
               </button>
             </>
           }
         >
-          <p>
-            {pendingLeave.purpose} will close the conflict editor for{" "}
-            <span className="break-all font-mono text-slate-100">
-              {pendingLeave.path}
-            </span>
-            , and it has unsaved changes.
-          </p>
+          {pendingLeave.entries.length > 1 ? (
+            <>
+              <p>
+                {pendingLeave.purpose} will close unsaved conflict editors for{" "}
+                {pendingLeave.entries.length} repositories. None of them will be
+                closed unless you confirm:
+              </p>
+              <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-amber-500/25 bg-amber-950/20 p-2 font-mono text-[11px] text-amber-100">
+                {pendingLeave.entries.map((entry) => (
+                  <li key={entry.repoId} className="break-all">
+                    {entry.path}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>
+              {pendingLeave.purpose} will close the conflict editor for{" "}
+              <span className="break-all font-mono text-slate-100">
+                {pendingLeave.path}
+              </span>
+              , and it has unsaved changes.
+            </p>
+          )}
           <p className="text-[11px] text-slate-400">
             Save or copy your conflict resolution result before leaving this
             repository.
@@ -665,6 +1175,20 @@ export function App() {
         </div>
       )}
 
+      {quickSwitcherOpen && (
+        <QuickSwitcher
+          onClose={() => useUiStore.getState().setQuickSwitcherOpen(false)}
+          onChoose={handleQuickChoose}
+        />
+      )}
+
+      {repoManagerOpen && (
+        <RepoManagerDialog
+          onClose={() => useUiStore.getState().setRepoManagerOpen(false)}
+          onOpenPath={requestOpenPath}
+        />
+      )}
+
       {/* Collapsible Git Command Log drawer */}
       <CommandLogDrawer />
 
@@ -672,7 +1196,9 @@ export function App() {
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-slate-800 bg-slate-950 px-3 text-[11px] text-slate-400 select-none">
         <div className="flex min-w-0 items-center gap-3">
           {currentRepo ? (
-            <span className="truncate font-mono text-slate-500">{currentRepo.info.rootPath}</span>
+            <span className="truncate font-mono text-slate-500">
+              {currentRepo.info.rootPath}
+            </span>
           ) : (
             <span className="text-slate-500">No repository open</span>
           )}
@@ -681,7 +1207,9 @@ export function App() {
         <div className="flex shrink-0 items-center gap-3">
           {gitEnv && (
             <span
-              className={gitEnv.supported ? "text-slate-400" : "font-medium text-rose-400"}
+              className={
+                gitEnv.supported ? "text-slate-400" : "font-medium text-rose-400"
+              }
               title={gitEnv.versionRaw}
             >
               git {gitEnv.major}.{gitEnv.minor}.{gitEnv.patch}
@@ -690,7 +1218,7 @@ export function App() {
           )}
           <button
             type="button"
-            onClick={toggleCommandLog}
+            onClick={() => useUiStore.getState().toggleCommandLog()}
             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition ${
               commandLogOpen
                 ? "bg-emerald-500/20 text-emerald-300"

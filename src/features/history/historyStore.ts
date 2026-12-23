@@ -1,15 +1,31 @@
 import { create } from "zustand";
-import type { FileHistoryEntry } from "@/lib/types";
+import type { FileHistoryEntry, PersistedHistoryWorkspace } from "@/lib/types";
 import {
   createHistoryWorkspace,
+  restoreHistoryWorkspace,
   type HistoryTab,
   type HistoryWorkspace,
   type OpenHistoryInput,
 } from "./historyModel";
 
-interface HistoryStoreState {
+export interface RepoHistoryEntry {
   workspace: HistoryWorkspace | null;
   suspended: HistoryWorkspace | null;
+}
+
+interface HistoryStoreState {
+  activeRepoId: string | null;
+  workspace: HistoryWorkspace | null;
+  suspended: HistoryWorkspace | null;
+  entries: Record<string, RepoHistoryEntry>;
+  setActiveRepo: (repoId: string | null) => void;
+  restoreForRepo: (
+    repoId: string,
+    history: PersistedHistoryWorkspace | unknown | null | undefined,
+    suspended?: PersistedHistoryWorkspace | unknown | null | undefined,
+  ) => void;
+  detachSessionsForRepo: (repoId: string) => void;
+  snapshotForRepo: (repoId: string) => RepoHistoryEntry | undefined;
   open: (input: OpenHistoryInput) => HistoryWorkspace;
   close: () => void;
   patch: (
@@ -39,27 +55,208 @@ interface HistoryStoreState {
   clear: () => void;
 }
 
+function entriesWith(
+  entries: Record<string, RepoHistoryEntry>,
+  repoId: string,
+  workspace: HistoryWorkspace | null,
+  suspended: HistoryWorkspace | null,
+): Record<string, RepoHistoryEntry> {
+  if (!workspace && !suspended) {
+    if (!(repoId in entries)) return entries;
+    const next = { ...entries };
+    delete next[repoId];
+    return next;
+  }
+  return { ...entries, [repoId]: { workspace, suspended } };
+}
+
+function saveCurrent(state: HistoryStoreState): Record<string, RepoHistoryEntry> {
+  if (!state.activeRepoId) return state.entries;
+  return entriesWith(
+    state.entries,
+    state.activeRepoId,
+    state.workspace,
+    state.suspended,
+  );
+}
+
+function updateWorkspaceById(
+  workspace: HistoryWorkspace | null,
+  workspaceId: string,
+  patch:
+    | Partial<HistoryWorkspace>
+    | ((workspace: HistoryWorkspace) => Partial<HistoryWorkspace>),
+): HistoryWorkspace | null {
+  if (!workspace || workspace.id !== workspaceId) return workspace;
+  const nextPatch = typeof patch === "function" ? patch(workspace) : patch;
+  return { ...workspace, ...nextPatch };
+}
+
 export const useHistoryStore = create<HistoryStoreState>((set, get) => ({
+  activeRepoId: null,
   workspace: null,
   suspended: null,
+  entries: {},
+
+  setActiveRepo: (repoId) =>
+    set((state) => {
+      if (state.activeRepoId === repoId) return state;
+      const entries = saveCurrent(state);
+      const target = repoId ? entries[repoId] : undefined;
+      return {
+        activeRepoId: repoId,
+        workspace: target?.workspace ?? null,
+        suspended: target?.suspended ?? null,
+        entries,
+      };
+    }),
+
+  restoreForRepo: (repoId, history, suspended) =>
+    set((state) => {
+      const workspace = history
+        ? restoreHistoryWorkspace(history, repoId)
+        : null;
+      const suspendedWorkspace = suspended
+        ? restoreHistoryWorkspace(suspended, repoId)
+        : null;
+      const entries = entriesWith(
+        state.entries,
+        repoId,
+        workspace,
+        suspendedWorkspace,
+      );
+      if (state.activeRepoId === repoId) {
+        return { entries, workspace, suspended: suspendedWorkspace };
+      }
+      return { entries };
+    }),
+
+  detachSessionsForRepo: (repoId) =>
+    set((state) => {
+      const strip = (workspace: HistoryWorkspace | null) => {
+        if (!workspace) return workspace;
+        if (
+          workspace.sessionId === null &&
+          !workspace.changesForceLarge &&
+          !workspace.fileForceLarge &&
+          !workspace.blameForceLarge &&
+          workspace.blameLineScrollRequest === null
+        ) {
+          return workspace;
+        }
+        return {
+          ...workspace,
+          sessionId: null,
+          changesForceLarge: false,
+          fileForceLarge: false,
+          blameForceLarge: false,
+          blameLineScrollRequest: null,
+        };
+      };
+      let entries = state.entries;
+      const existing = entries[repoId];
+      if (existing) {
+        entries = entriesWith(
+          entries,
+          repoId,
+          strip(existing.workspace),
+          strip(existing.suspended),
+        );
+      }
+      if (state.activeRepoId === repoId) {
+        const workspace = strip(state.workspace);
+        const suspended = strip(state.suspended);
+        entries = entriesWith(entries, repoId, workspace, suspended);
+        return { entries, workspace, suspended };
+      }
+      return { entries };
+    }),
+
+  snapshotForRepo: (repoId) => {
+    const state = get();
+    if (state.activeRepoId === repoId) {
+      return {
+        workspace: state.workspace,
+        suspended: state.suspended,
+      };
+    }
+    return state.entries[repoId];
+  },
 
   open: (input) => {
     const workspace = createHistoryWorkspace(input);
-    set({ workspace, suspended: null });
+    set((state) => {
+      const entries = saveCurrent(state);
+      const nextEntries = entriesWith(
+        entries,
+        input.repoId,
+        workspace,
+        null,
+      );
+      return {
+        activeRepoId: input.repoId,
+        workspace,
+        suspended: null,
+        entries: nextEntries,
+      };
+    });
     return workspace;
   },
 
-  close: () => set({ workspace: null }),
+  close: () =>
+    set((state) => {
+      const entries = entriesWith(
+        saveCurrent(state),
+        state.activeRepoId ?? "",
+        null,
+        state.suspended,
+      );
+      return { workspace: null, entries };
+    }),
 
   patch: (repoId, workspaceId, patch) =>
     set((state) => {
-      const workspace = state.workspace;
-      if (!workspace || workspace.repoId !== repoId || workspace.id !== workspaceId) {
-        return state;
+      let changed = false;
+      let workspace = state.workspace;
+      let suspended = state.suspended;
+      if (state.activeRepoId === repoId) {
+        const nextWorkspace = updateWorkspaceById(workspace, workspaceId, patch);
+        const nextSuspended = updateWorkspaceById(suspended, workspaceId, patch);
+        if (nextWorkspace !== workspace || nextSuspended !== suspended) {
+          workspace = nextWorkspace;
+          suspended = nextSuspended;
+          changed = true;
+        }
       }
-      const nextPatch =
-        typeof patch === "function" ? patch(workspace) : patch;
-      return { workspace: { ...workspace, ...nextPatch } };
+      const existing = state.entries[repoId];
+      let entry = existing;
+      if (entry && !(state.activeRepoId === repoId)) {
+        const nextWorkspace = updateWorkspaceById(
+          entry.workspace,
+          workspaceId,
+          patch,
+        );
+        const nextSuspended = updateWorkspaceById(
+          entry.suspended,
+          workspaceId,
+          patch,
+        );
+        if (
+          nextWorkspace !== entry.workspace ||
+          nextSuspended !== entry.suspended
+        ) {
+          entry = { workspace: nextWorkspace, suspended: nextSuspended };
+          changed = true;
+        }
+      }
+      if (!changed) return state;
+      let entries = state.entries;
+      if (state.activeRepoId === repoId) {
+        entries = entriesWith(entries, repoId, workspace, suspended);
+      } else if (entry) {
+        entries = { ...entries, [repoId]: entry };
+      }
+      return { workspace, suspended, entries };
     }),
 
   setSessionId: (repoId, workspaceId, sessionId) => {
@@ -115,38 +312,87 @@ export const useHistoryStore = create<HistoryStoreState>((set, get) => ({
   },
 
   suspendForCommit: (repoId) => {
-    const workspace = get().workspace;
-    if (!workspace || workspace.repoId !== repoId) return false;
-    set({ suspended: workspace, workspace: null });
+    const state = get();
+    if (!state.workspace || state.workspace.repoId !== repoId) return false;
+    const workspace = state.workspace;
+    const suspended = workspace;
+    set({
+      workspace: null,
+      suspended,
+      entries: entriesWith(state.entries, repoId, null, suspended),
+    });
     return true;
   },
 
   resume: (repoId) => {
-    const suspended = get().suspended;
-    if (!suspended || suspended.repoId !== repoId) return false;
-    set({ workspace: suspended, suspended: null });
+    const state = get();
+    if (!state.suspended || state.suspended.repoId !== repoId) return false;
+    const workspace = state.suspended;
+    set({
+      workspace,
+      suspended: null,
+      entries: entriesWith(state.entries, repoId, workspace, null),
+    });
     return true;
   },
 
   resetForRepo: (repoId) =>
-    set((state) => ({
-      workspace:
-        state.workspace?.repoId === repoId ? null : state.workspace,
-      suspended:
-        state.suspended?.repoId === repoId ? null : state.suspended,
-    })),
+    set((state) => {
+      const entries = { ...state.entries };
+      delete entries[repoId];
+      if (state.activeRepoId === repoId) {
+        return {
+          entries,
+          workspace: null,
+          suspended: null,
+          activeRepoId: null,
+        };
+      }
+      return { entries };
+    }),
 
   clearExceptRepo: (repoId) =>
-    set((state) => ({
-      workspace:
-        state.workspace && state.workspace.repoId !== repoId
-          ? null
-          : state.workspace,
-      suspended:
-        state.suspended && state.suspended.repoId !== repoId
-          ? null
-          : state.suspended,
-    })),
+    set((state) => {
+      const existing =
+        repoId && state.entries[repoId]
+          ? state.entries[repoId]
+          : repoId && state.activeRepoId === repoId
+            ? { workspace: state.workspace, suspended: state.suspended }
+            : null;
+      if (!repoId || !existing) {
+        return {
+          entries: {},
+          activeRepoId:
+            state.activeRepoId && state.activeRepoId !== repoId
+              ? null
+              : state.activeRepoId,
+          workspace:
+            state.activeRepoId && state.activeRepoId !== repoId
+              ? null
+              : state.workspace,
+          suspended:
+            state.activeRepoId && state.activeRepoId !== repoId
+              ? null
+              : state.suspended,
+        };
+      }
+      const entries = { [repoId]: existing };
+      if (state.activeRepoId === repoId) {
+        return { entries };
+      }
+      return {
+        entries,
+        activeRepoId: null,
+        workspace: null,
+        suspended: null,
+      };
+    }),
 
-  clear: () => set({ workspace: null, suspended: null }),
+  clear: () =>
+    set({
+      activeRepoId: null,
+      workspace: null,
+      suspended: null,
+      entries: {},
+    }),
 }));

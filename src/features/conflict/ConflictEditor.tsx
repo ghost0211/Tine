@@ -66,7 +66,8 @@ export function ConflictEditor({
   onResolved,
 }: ConflictEditorProps) {
   const queryClient = useQueryClient();
-  const setLastError = useUiStore((s) => s.setLastError);
+  const setLastError = (error: AppError | null) =>
+    useUiStore.getState().setRepoError(repoId, error);
   const isDesktop = ipc.isDesktop();
 
   const [loadSeq, setLoadSeq] = useState(0);

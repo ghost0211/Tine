@@ -46,7 +46,8 @@ export function ConflictResolutionView({
   onReload,
 }: ConflictResolutionViewProps) {
   const queryClient = useQueryClient();
-  const setLastError = useUiStore((s) => s.setLastError);
+  const setLastError = (error: AppError | null) =>
+    useUiStore.getState().setRepoError(repoId, error);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [staleError, setStaleError] = useState<AppError | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);

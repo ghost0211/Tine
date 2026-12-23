@@ -1,4 +1,7 @@
+import { isOidLike } from "@/lib/workspaceModel";
 import type {
+  PersistedBlameTrailRecord,
+  PersistedHistoryWorkspace,
   BlameCommit,
   BlameLine,
   BlameOptions,
@@ -790,4 +793,270 @@ export function blameCommitColor(commitKey: string): number {
 export function blameRowPalette(commitKey: string): BlameRowPalette {
   const index = blameCommitColor(commitKey);
   return index < 0 ? UNCOMMITTED_PALETTE : BLAME_PALETTES[index];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cleanPath(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function cleanOid(value: unknown): string | null {
+  return isOidLike(value) ? value.trim().toLowerCase() : null;
+}
+
+function cleanNonNegative(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.min(1_000_000_000, value)
+    : null;
+}
+
+function sanitizeBlameTrail(raw: unknown): PersistedBlameTrailRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const trail: PersistedBlameTrailRecord[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const targetMode =
+      entry.targetMode === "commit" || entry.targetMode === "worktree"
+        ? entry.targetMode
+        : null;
+    const targetPath = cleanPath(entry.targetPath);
+    if (!targetMode || !targetPath) continue;
+    const targetOid = cleanOid(entry.targetOid);
+    if (targetMode === "commit" && !targetOid) continue;
+    const selectedLine =
+      typeof entry.selectedLine === "number" &&
+      Number.isFinite(entry.selectedLine) &&
+      entry.selectedLine >= 0
+        ? Math.floor(entry.selectedLine)
+        : null;
+    trail.push({
+      targetMode,
+      targetOid: targetMode === "commit" ? targetOid : null,
+      targetPath,
+      selectedLine,
+      scrollTop: cleanNonNegative(entry.scrollTop),
+      label:
+        typeof entry.label === "string" && entry.label.trim()
+          ? entry.label.trim().slice(0, 256)
+          : null,
+    });
+  }
+  return trail.slice(-20);
+}
+
+export function normalizePersistedHistory(
+  raw: unknown,
+): PersistedHistoryWorkspace | null {
+  if (!isRecord(raw)) return null;
+  const displayPath = cleanPath(raw.displayPath);
+  const historyPath = cleanPath(raw.historyPath);
+  const startKind =
+    raw.startKind === "head" || raw.startKind === "commit"
+      ? raw.startKind
+      : null;
+  const startOid = cleanOid(raw.startOid);
+  if (!displayPath || !historyPath || !startKind || !startOid) return null;
+  const sourceView =
+    raw.sourceView === "graph" || raw.sourceView === "changes"
+      ? raw.sourceView
+      : "graph";
+  const sourceDiffViewMode =
+    raw.sourceDiffViewMode === "split" ? "split" : "unified";
+  const activeTab =
+    raw.activeTab === "file" || raw.activeTab === "blame"
+      ? raw.activeTab
+      : "changes";
+  const blameTargetMode =
+    raw.blameTargetMode === "commit" || raw.blameTargetMode === "worktree"
+      ? raw.blameTargetMode
+      : null;
+  const blameTargetPath = cleanPath(raw.blameTargetPath);
+  const blameTargetOid = cleanOid(raw.blameTargetOid);
+  const blameTargetValid =
+    blameTargetMode === "worktree"
+      ? Boolean(blameTargetPath)
+      : blameTargetMode === "commit"
+        ? Boolean(blameTargetPath && blameTargetOid)
+        : false;
+  const diffParentIndex =
+    typeof raw.diffParentIndex === "number" &&
+    Number.isInteger(raw.diffParentIndex) &&
+    raw.diffParentIndex > 0 &&
+    raw.diffParentIndex <= 64
+      ? raw.diffParentIndex
+      : null;
+  const blameSelectedLine =
+    typeof raw.blameSelectedLine === "number" &&
+    Number.isFinite(raw.blameSelectedLine) &&
+    raw.blameSelectedLine >= 0
+      ? Math.floor(raw.blameSelectedLine)
+      : null;
+  return {
+    id:
+      typeof raw.id === "string" && raw.id.trim()
+        ? raw.id.trim().slice(0, 128)
+        : null,
+    sourceView,
+    sourceSelectedCommitOid: cleanOid(raw.sourceSelectedCommitOid),
+    sourceSelectedFile: cleanPath(raw.sourceSelectedFile),
+    sourceDiffViewMode,
+    displayPath,
+    historyPath,
+    startKind,
+    startOid,
+    fromHead: Boolean(raw.fromHead),
+    worktreeDirty: Boolean(raw.worktreeDirty),
+    renameNotice:
+      typeof raw.renameNotice === "string" && raw.renameNotice.trim()
+        ? raw.renameNotice.trim().slice(0, 512)
+        : null,
+    selectedEntryOid: cleanOid(raw.selectedEntryOid),
+    selectedEntryPath: cleanPath(raw.selectedEntryPath),
+    activeTab,
+    diffParentIndex,
+    historyScrollTop: cleanNonNegative(raw.historyScrollTop),
+    blameTargetMode: blameTargetValid ? blameTargetMode : null,
+    blameTargetOid: blameTargetValid ? blameTargetOid : null,
+    blameTargetPath: blameTargetValid ? blameTargetPath : null,
+    blameOptionsIgnoreWhitespace: Boolean(raw.blameOptionsIgnoreWhitespace),
+    blameOptionsDetectMoved: Boolean(raw.blameOptionsDetectMoved),
+    blameOptionsDetectCopied: Boolean(raw.blameOptionsDetectCopied),
+    blameSelectedLine,
+    blameScrollTop: cleanNonNegative(raw.blameScrollTop),
+    blameTrail: sanitizeBlameTrail(raw.blameTrail),
+  };
+}
+
+export function serializeHistoryWorkspace(
+  workspace: HistoryWorkspace,
+): PersistedHistoryWorkspace {
+  const trail: PersistedBlameTrailRecord[] = workspace.blameTrail
+    .slice(-20)
+    .map((entry) => ({
+      targetMode: entry.target.mode,
+      targetOid: entry.target.mode === "commit" ? entry.target.oid : null,
+      targetPath: entry.target.path,
+      selectedLine: entry.selectedLine,
+      scrollTop: entry.scrollTop,
+      label: entry.label,
+    }));
+  return {
+    sourceView: workspace.source.view,
+    sourceSelectedCommitOid: workspace.source.selectedCommitOid,
+    sourceSelectedFile: workspace.source.selectedFile,
+    sourceDiffViewMode: workspace.source.diffViewMode,
+    displayPath: workspace.displayPath,
+    historyPath: workspace.historyPath,
+    startKind: workspace.start.kind,
+    startOid: workspace.start.oid,
+    fromHead: workspace.fromHead,
+    worktreeDirty: workspace.worktreeDirty,
+    renameNotice: workspace.renameNotice,
+    selectedEntryOid: workspace.selectedEntryOid,
+    selectedEntryPath: workspace.selectedEntryPath,
+    activeTab: workspace.activeTab,
+    diffParentIndex: workspace.diffParentIndex,
+    historyScrollTop: workspace.historyScrollTop,
+    blameTargetMode: workspace.blameTarget?.mode ?? null,
+    blameTargetOid:
+      workspace.blameTarget?.mode === "commit"
+        ? workspace.blameTarget.oid
+        : null,
+    blameTargetPath: workspace.blameTarget?.path ?? null,
+    blameOptionsIgnoreWhitespace: workspace.blameOptions.ignoreWhitespace,
+    blameOptionsDetectMoved: workspace.blameOptions.detectMoved,
+    blameOptionsDetectCopied: workspace.blameOptions.detectCopied,
+    blameSelectedLine: workspace.blameSelectedLine,
+    blameScrollTop: workspace.blameScrollTop,
+    blameTrail: trail,
+  };
+}
+
+export function restoreHistoryWorkspace(
+  raw: unknown,
+  repoId: string,
+): HistoryWorkspace | null {
+  const persisted = normalizePersistedHistory(raw);
+  if (!persisted) return null;
+  const sourceView = persisted.sourceView ?? "graph";
+  const sourceDiffViewMode = persisted.sourceDiffViewMode ?? "unified";
+  const startKind = persisted.startKind ?? "commit";
+  const startOid = persisted.startOid!;
+  const blameTrail: BlameTrailEntry[] = (persisted.blameTrail ?? [])
+    .map((entry) => {
+      const target: BlameTarget | null =
+        entry.targetMode === "commit" && entry.targetOid && entry.targetPath
+          ? {
+              mode: "commit",
+              oid: entry.targetOid,
+              path: entry.targetPath,
+            }
+          : entry.targetMode === "worktree" && entry.targetPath
+            ? { mode: "worktree", path: entry.targetPath }
+            : null;
+      if (!target) return null;
+      return {
+        target,
+        selectedLine: entry.selectedLine ?? null,
+        scrollTop: entry.scrollTop ?? 0,
+        label: entry.label ?? "",
+      };
+    })
+    .filter((entry): entry is BlameTrailEntry => entry !== null);
+  const blameTarget: BlameTarget | null =
+    persisted.blameTargetMode === "commit" &&
+    persisted.blameTargetOid &&
+    persisted.blameTargetPath
+      ? {
+          mode: "commit",
+          oid: persisted.blameTargetOid,
+          path: persisted.blameTargetPath,
+        }
+      : persisted.blameTargetMode === "worktree" && persisted.blameTargetPath
+        ? { mode: "worktree", path: persisted.blameTargetPath }
+        : null;
+  return {
+    id: nextWorkspaceId(),
+    repoId,
+    source: {
+      repoId,
+      view: sourceView,
+      selectedCommitOid: persisted.sourceSelectedCommitOid ?? null,
+      selectedFile: persisted.sourceSelectedFile ?? null,
+      diffViewMode: sourceDiffViewMode,
+    },
+    displayPath: persisted.displayPath!,
+    historyPath: persisted.historyPath!,
+    start: { kind: startKind, oid: startOid },
+    fromHead: Boolean(persisted.fromHead),
+    worktreeDirty: Boolean(persisted.worktreeDirty),
+    renameNotice: persisted.renameNotice ?? null,
+    selectedEntryOid: persisted.selectedEntryOid ?? null,
+    selectedEntryPath: persisted.selectedEntryPath ?? null,
+    activeTab: persisted.activeTab ?? "changes",
+    sessionId: null,
+    historyScrollTop: persisted.historyScrollTop ?? 0,
+    diffParentIndex: persisted.diffParentIndex ?? null,
+    changesForceLarge: false,
+    changesOverride: null,
+    fileForceLarge: false,
+    fileOverride: null,
+    blameTarget,
+    blameTrail,
+    blameOptions: {
+      ignoreWhitespace: Boolean(persisted.blameOptionsIgnoreWhitespace),
+      detectMoved: Boolean(persisted.blameOptionsDetectMoved),
+      detectCopied: Boolean(persisted.blameOptionsDetectCopied),
+    },
+    blameForceLarge: false,
+    blameSelectedLine: persisted.blameSelectedLine ?? null,
+    blameNotice: null,
+    blameScrollTop: persisted.blameScrollTop ?? 0,
+    blameLineScrollRequest: null,
+  };
 }

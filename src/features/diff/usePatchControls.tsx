@@ -37,15 +37,22 @@ export function usePatchControls(
   async function apply(action: PatchAction, scope: PatchSelection) {
     if (!target || !patchId || !enabled || busy) return;
     setBusy(true);
-    const ui = useUiStore.getState();
-    ui.setLastError(null);
+    useUiStore.getState().setRepoError(repoId, null);
     try {
       await ipc.applySelection(repoId, { target, patchId, action, selection: scope });
     } catch (err) {
-      if (useUiStore.getState().activeRepoId === repoId) ui.setLastError(normalizeAppError(err));
+      useUiStore
+        .getState()
+        .setRepoError(repoId, normalizeAppError(err));
     } finally {
       setState((prev) => (prev.version === version ? initial : prev));
-      await refreshRepo(client, repoId, false);
+      if (useUiStore.getState().activeRepoId === repoId) {
+        await refreshRepo(client, repoId, false);
+      } else {
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          pendingRefresh: true,
+        });
+      }
       void client.invalidateQueries({ queryKey: ["commandLog"] });
       setBusy(false);
     }

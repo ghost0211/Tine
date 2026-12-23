@@ -1,0 +1,1118 @@
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const REPO_CONFIG_VERSION: u32 = 1;
+pub const CONFIG_FILE_NAME: &str = "repos.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRepo {
+    pub path: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub last_opened_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteRepo {
+    pub path: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub group_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteGroup {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedBlameTrailEntry {
+    pub target_mode: Option<String>,
+    pub target_oid: Option<String>,
+    pub target_path: Option<String>,
+    pub selected_line: Option<i64>,
+    pub scroll_top: Option<f64>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedHistoryWorkspace {
+    pub id: Option<String>,
+    pub source_view: Option<String>,
+    pub source_selected_commit_oid: Option<String>,
+    pub source_selected_file: Option<String>,
+    pub source_diff_view_mode: Option<String>,
+    pub display_path: Option<String>,
+    pub history_path: Option<String>,
+    pub start_kind: Option<String>,
+    pub start_oid: Option<String>,
+    pub from_head: Option<bool>,
+    pub worktree_dirty: Option<bool>,
+    pub rename_notice: Option<String>,
+    pub selected_entry_oid: Option<String>,
+    pub selected_entry_path: Option<String>,
+    pub active_tab: Option<String>,
+    pub diff_parent_index: Option<i64>,
+    pub history_scroll_top: Option<f64>,
+    pub blame_target_mode: Option<String>,
+    pub blame_target_oid: Option<String>,
+    pub blame_target_path: Option<String>,
+    pub blame_options_ignore_whitespace: Option<bool>,
+    pub blame_options_detect_moved: Option<bool>,
+    pub blame_options_detect_copied: Option<bool>,
+    pub blame_selected_line: Option<i64>,
+    pub blame_scroll_top: Option<f64>,
+    pub blame_trail: Option<Vec<PersistedBlameTrailEntry>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedChangesSelection {
+    pub section: String,
+    pub path: String,
+    #[serde(default)]
+    pub orig_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedWorkspace {
+    #[serde(default)]
+    pub active_view: Option<String>,
+    #[serde(default)]
+    pub selected_commit_oid: Option<String>,
+    #[serde(default)]
+    pub graph_scope: Option<String>,
+    #[serde(default)]
+    pub graph_sort: Option<String>,
+    #[serde(default)]
+    pub graph_search: Option<String>,
+    #[serde(default)]
+    pub diff_view_mode: Option<String>,
+    #[serde(default)]
+    pub changes_selection: Option<PersistedChangesSelection>,
+    #[serde(default)]
+    pub changes_scroll_top: Option<f64>,
+    #[serde(default)]
+    pub graph_scroll_top: Option<f64>,
+    #[serde(default)]
+    pub graph_anchor_oid: Option<String>,
+    #[serde(default)]
+    pub commit_detail_selected_path: Option<String>,
+    #[serde(default)]
+    pub sidebar_expanded: Option<BTreeMap<String, bool>>,
+    #[serde(default)]
+    pub sidebar_scroll_top: Option<f64>,
+    #[serde(default)]
+    pub history_panel_width: Option<f64>,
+    #[serde(default)]
+    pub history_panel_collapsed: Option<bool>,
+    #[serde(default)]
+    pub history: Option<PersistedHistoryWorkspace>,
+    #[serde(default)]
+    pub suspended_history: Option<PersistedHistoryWorkspace>,
+}
+
+/// Reserved for M3 Part 2 per-repository proxy and other future settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoConfig {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub recent: Vec<RecentRepo>,
+    #[serde(default)]
+    pub favorites: Vec<FavoriteRepo>,
+    #[serde(default)]
+    pub groups: Vec<FavoriteGroup>,
+    #[serde(default)]
+    pub open_tabs: Vec<String>,
+    #[serde(default)]
+    pub active_tab_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub restore_workspace: bool,
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, PersistedWorkspace>,
+    #[serde(default)]
+    pub repo_settings: BTreeMap<String, RepoSettings>,
+}
+
+fn default_version() -> u32 {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for RepoConfig {
+    fn default() -> Self {
+        Self {
+            version: REPO_CONFIG_VERSION,
+            recent: Vec::new(),
+            favorites: Vec::new(),
+            groups: Vec::new(),
+            open_tabs: Vec::new(),
+            active_tab_path: None,
+            restore_workspace: true,
+            workspaces: BTreeMap::new(),
+            repo_settings: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigLoadResult {
+    pub config: RepoConfig,
+    pub notice: Option<String>,
+    pub missing_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ConfigLoadError {
+    Io(String),
+}
+
+impl std::fmt::Display for ConfigLoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigLoadError {}
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn normalize_path_string(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let path = Path::new(trimmed);
+    let resolved = if path.exists() {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    simplify_canonical_path(&resolved)
+}
+
+fn simplify_canonical_path(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    {
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return rest.to_string();
+        }
+    }
+    text
+}
+
+fn finite_scroll(value: Option<f64>) -> Option<f64> {
+    value
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map(|value| value.min(1_000_000_000.0))
+}
+
+fn valid_choice(value: &Option<String>, allowed: &[&str]) -> Option<String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| allowed.contains(value))
+        .map(str::to_string)
+}
+
+fn sanitize_history(history: &mut PersistedHistoryWorkspace) {
+    history.source_view = valid_choice(&history.source_view, &["graph", "changes"]);
+    history.source_diff_view_mode =
+        valid_choice(&history.source_diff_view_mode, &["unified", "split"]);
+    history.start_kind = valid_choice(&history.start_kind, &["head", "commit"]);
+    history.active_tab = valid_choice(&history.active_tab, &["changes", "file", "blame"]);
+    history.blame_target_mode = valid_choice(&history.blame_target_mode, &["commit", "worktree"]);
+    history.source_selected_commit_oid = sanitize_oid(history.source_selected_commit_oid.take());
+    history.selected_entry_oid = sanitize_oid(history.selected_entry_oid.take());
+    history.start_oid = sanitize_oid(history.start_oid.take());
+    history.blame_target_oid = sanitize_oid(history.blame_target_oid.take());
+    history.rename_notice = history
+        .rename_notice
+        .take()
+        .map(|value| value.chars().take(512).collect());
+    history.display_path = history
+        .display_path
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    history.history_path = history
+        .history_path
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    history.selected_entry_path = history
+        .selected_entry_path
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    history.source_selected_file = history
+        .source_selected_file
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    history.blame_target_path = history
+        .blame_target_path
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    history.history_scroll_top = finite_scroll(history.history_scroll_top);
+    history.blame_scroll_top = finite_scroll(history.blame_scroll_top);
+    history.diff_parent_index = history
+        .diff_parent_index
+        .filter(|value| *value > 0 && *value <= 64);
+    history.blame_selected_line = history.blame_selected_line.filter(|value| *value >= 0);
+    if let Some(trail) = history.blame_trail.take() {
+        let mut sanitized = trail
+            .into_iter()
+            .filter_map(|mut entry| {
+                entry.target_mode = valid_choice(&entry.target_mode, &["commit", "worktree"]);
+                entry.target_oid = sanitize_oid(entry.target_oid.take());
+                entry.target_path = entry
+                    .target_path
+                    .take()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty());
+                entry.selected_line = entry.selected_line.filter(|value| *value >= 0);
+                entry.scroll_top = finite_scroll(entry.scroll_top);
+                if entry.target_mode.is_some() && entry.target_path.is_some() {
+                    Some(entry)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        if sanitized.len() > 20 {
+            sanitized = sanitized.split_off(sanitized.len() - 20);
+        }
+        history.blame_trail = Some(sanitized);
+    }
+}
+
+fn sanitize_oid(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| {
+            (4..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+}
+
+fn sanitize_workspace(workspace: &mut PersistedWorkspace) {
+    workspace.active_view = valid_choice(&workspace.active_view, &["graph", "changes"]);
+    workspace.graph_scope = valid_choice(&workspace.graph_scope, &["allRefs", "currentBranch"]);
+    workspace.graph_sort = valid_choice(&workspace.graph_sort, &["commitTime", "topo"]);
+    workspace.diff_view_mode = valid_choice(&workspace.diff_view_mode, &["unified", "split"]);
+    workspace.selected_commit_oid = sanitize_oid(workspace.selected_commit_oid.take());
+    workspace.graph_anchor_oid = sanitize_oid(workspace.graph_anchor_oid.take());
+    workspace.commit_detail_selected_path = workspace
+        .commit_detail_selected_path
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    workspace.graph_search = workspace
+        .graph_search
+        .take()
+        .map(|value| value.chars().take(256).collect())
+        .filter(|value: &String| !value.is_empty());
+    workspace.graph_scroll_top = finite_scroll(workspace.graph_scroll_top);
+    workspace.changes_scroll_top = finite_scroll(workspace.changes_scroll_top);
+    workspace.sidebar_scroll_top = finite_scroll(workspace.sidebar_scroll_top);
+    workspace.history_panel_width = workspace
+        .history_panel_width
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(200.0, 440.0));
+    if let Some(selection) = workspace.changes_selection.as_mut() {
+        let section = selection.section.trim();
+        if !["staged", "unstaged", "untracked"].contains(&section) {
+            workspace.changes_selection = None;
+        } else {
+            selection.section = section.to_string();
+            selection.path = selection.path.trim().to_string();
+            selection.orig_path = selection
+                .orig_path
+                .take()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            if selection.path.is_empty() {
+                workspace.changes_selection = None;
+            }
+        }
+    }
+    if let Some(history) = workspace.history.as_mut() {
+        sanitize_history(history);
+    }
+    if let Some(history) = workspace.suspended_history.as_mut() {
+        sanitize_history(history);
+    }
+    if let Some(expanded) = workspace.sidebar_expanded.as_mut() {
+        expanded.retain(|key, _| !key.trim().is_empty() && key.len() <= 64);
+    }
+}
+
+impl RepoConfig {
+    pub fn normalize(&mut self) {
+        self.version = REPO_CONFIG_VERSION;
+
+        let mut recent_seen = std::collections::HashSet::new();
+        self.recent = self
+            .recent
+            .drain(..)
+            .filter_map(|mut entry| {
+                entry.path = normalize_path_string(&entry.path);
+                if entry.path.is_empty() || !recent_seen.insert(entry.path.clone()) {
+                    return None;
+                }
+                entry.name = entry
+                    .name
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| {
+                        Path::new(&entry.path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    });
+                Some(entry)
+            })
+            .take(50)
+            .collect();
+
+        let mut group_seen = std::collections::HashSet::new();
+        self.groups = self
+            .groups
+            .drain(..)
+            .filter_map(|mut group| {
+                group.id = group.id.trim().to_string();
+                group.name = group.name.trim().to_string();
+                if group.id.is_empty()
+                    || group.name.is_empty()
+                    || group.id.len() > 128
+                    || group.name.chars().count() > 80
+                    || !group_seen.insert(group.id.clone())
+                {
+                    return None;
+                }
+                Some(group)
+            })
+            .collect();
+
+        let mut favorite_seen = std::collections::HashSet::new();
+        self.favorites = self
+            .favorites
+            .drain(..)
+            .filter_map(|mut favorite| {
+                favorite.path = normalize_path_string(&favorite.path);
+                favorite.name = favorite.name.trim().to_string();
+                if favorite.path.is_empty() || !favorite_seen.insert(favorite.path.clone()) {
+                    return None;
+                }
+                if favorite.name.is_empty() {
+                    favorite.name = Path::new(&favorite.path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| favorite.path.clone());
+                }
+                favorite.group_id = favorite
+                    .group_id
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| group_seen.contains(id));
+                Some(favorite)
+            })
+            .collect();
+
+        let mut open_seen = std::collections::HashSet::new();
+        self.open_tabs = self
+            .open_tabs
+            .drain(..)
+            .filter_map(|path| {
+                let normalized = normalize_path_string(&path);
+                if normalized.is_empty() || !open_seen.insert(normalized.clone()) {
+                    None
+                } else {
+                    Some(normalized)
+                }
+            })
+            .collect();
+        self.active_tab_path = self
+            .active_tab_path
+            .take()
+            .map(|path| normalize_path_string(&path))
+            .filter(|path| open_seen.contains(path));
+
+        let mut workspaces = BTreeMap::new();
+        for (path, mut workspace) in std::mem::take(&mut self.workspaces) {
+            let normalized = normalize_path_string(&path);
+            if normalized.is_empty() {
+                continue;
+            }
+            sanitize_workspace(&mut workspace);
+            workspaces.insert(normalized, workspace);
+        }
+        self.workspaces = workspaces;
+
+        let mut repo_settings = BTreeMap::new();
+        for (path, settings) in std::mem::take(&mut self.repo_settings) {
+            let normalized = normalize_path_string(&path);
+            if !normalized.is_empty() {
+                repo_settings.insert(normalized, settings);
+            }
+        }
+        self.repo_settings = repo_settings;
+    }
+
+    pub fn merge_legacy_recent(&mut self, legacy_paths: &[String], now_ms: u64) -> bool {
+        let mut changed = false;
+        for (index, raw) in legacy_paths.iter().enumerate() {
+            let path = normalize_path_string(raw);
+            if path.is_empty() {
+                continue;
+            }
+            if let Some(existing) = self.recent.iter_mut().find(|entry| entry.path == path) {
+                if existing.name.is_none() {
+                    existing.name = Path::new(&path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned());
+                    changed = true;
+                }
+                continue;
+            }
+            let name = Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            self.recent.push(RecentRepo {
+                path,
+                name,
+                last_opened_at: Some(now_ms.saturating_sub(index as u64)),
+            });
+            changed = true;
+        }
+        if changed {
+            // Preserve legacy order: legacy paths were already ordered newest first.
+            self.recent
+                .sort_by_key(|entry| std::cmp::Reverse(entry.last_opened_at.unwrap_or(0)));
+            self.recent.truncate(50);
+        }
+        changed
+    }
+
+    pub fn missing_paths(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut missing = Vec::new();
+        for path in self
+            .recent
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .chain(self.favorites.iter().map(|entry| entry.path.as_str()))
+        {
+            if seen.insert(path.to_string()) && !Path::new(path).is_dir() {
+                missing.push(path.to_string());
+            }
+        }
+        missing
+    }
+
+    pub fn from_json_str(raw: &str) -> Result<(Self, bool), String> {
+        let value: Value = serde_json::from_str(raw).map_err(|err| err.to_string())?;
+        Self::from_value(value)
+    }
+
+    pub fn from_value(mut value: Value) -> Result<(Self, bool), String> {
+        let Some(object) = value.as_object_mut() else {
+            return Err("configuration root must be a JSON object".to_string());
+        };
+        let version = object.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
+        if version > REPO_CONFIG_VERSION {
+            return Err(format!(
+                "configuration version {version} is newer than supported version {REPO_CONFIG_VERSION}"
+            ));
+        }
+        let mut migrated = false;
+        if version < REPO_CONFIG_VERSION {
+            migrated = true;
+            if let Some(Value::Array(items)) = object.get_mut("recent") {
+                let mut converted = Vec::new();
+                for item in items.drain(..) {
+                    match item {
+                        Value::String(path) => converted.push(serde_json::json!({ "path": path })),
+                        other => converted.push(other),
+                    }
+                }
+                *items = converted;
+            }
+            if let Some(Value::Array(items)) = object.get_mut("favorites") {
+                let mut converted = Vec::new();
+                for item in items.drain(..) {
+                    match item {
+                        Value::String(path) => converted.push(serde_json::json!({
+                            "path": path,
+                            "name": Path::new(&path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone())
+                        })),
+                        other => converted.push(other),
+                    }
+                }
+                *items = converted;
+            }
+            if let Some(Value::Array(items)) = object.get_mut("openTabs") {
+                let mut converted = Vec::new();
+                for item in items.drain(..) {
+                    match item {
+                        Value::String(path) => converted.push(Value::String(path)),
+                        Value::Object(mut map) => {
+                            if let Some(Value::String(path)) = map.remove("path") {
+                                converted.push(Value::String(path));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                *items = converted;
+            }
+            object.insert("version".to_string(), Value::from(REPO_CONFIG_VERSION));
+        }
+        let mut config: RepoConfig =
+            serde_json::from_value(value).map_err(|err| err.to_string())?;
+        config.normalize();
+        Ok((config, migrated))
+    }
+
+    pub fn to_json_string(&self) -> Result<String, String> {
+        let mut normalized = self.clone();
+        normalized.normalize();
+        let mut text = serde_json::to_string_pretty(&normalized).map_err(|err| err.to_string())?;
+        text.push('\n');
+        Ok(text)
+    }
+}
+
+struct StoreState {
+    config: RepoConfig,
+    loaded: bool,
+}
+
+pub struct ConfigStore {
+    dir: PathBuf,
+    state: Mutex<StoreState>,
+}
+
+impl ConfigStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            state: Mutex::new(StoreState {
+                config: RepoConfig::default(),
+                loaded: false,
+            }),
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(CONFIG_FILE_NAME)
+    }
+
+    fn backup_corrupt_file(&self, raw: &[u8], reason: &str) -> Option<PathBuf> {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let base = self.dir.join(format!(
+            "{CONFIG_FILE_NAME}.corrupt-{stamp}-{}",
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Some(parent) = base.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::write(&base, raw).is_ok() {
+            let _ = sync_file(&base);
+            tracing::warn!(path = %base.display(), reason, "Backed up unreadable repository configuration");
+            Some(base)
+        } else {
+            None
+        }
+    }
+
+    pub fn load(
+        &self,
+        legacy_recent_paths: &[String],
+        now_ms: u64,
+    ) -> Result<ConfigLoadResult, ConfigLoadError> {
+        let path = self.path();
+        let mut notice = None;
+        let mut config = match fs::read(&path) {
+            Ok(bytes) => match std::str::from_utf8(&bytes)
+                .map_err(|err| err.to_string())
+                .and_then(RepoConfig::from_json_str)
+            {
+                Ok((config, migrated)) => {
+                    if migrated {
+                        notice = Some(
+                            "Repository configuration was migrated to the current format."
+                                .to_string(),
+                        );
+                    }
+                    config
+                }
+                Err(reason) => {
+                    let backup = self.backup_corrupt_file(&bytes, &reason);
+                    notice = Some(match backup {
+                        Some(backup) => format!(
+                            "Repository configuration was unreadable ({reason}). The damaged file was preserved at {} and defaults were loaded.",
+                            backup.display()
+                        ),
+                        None => format!(
+                            "Repository configuration was unreadable ({reason}); defaults were loaded."
+                        ),
+                    });
+                    RepoConfig::default()
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => RepoConfig::default(),
+            Err(err) => {
+                return Err(ConfigLoadError::Io(format!(
+                    "failed to read {}: {err}",
+                    path.display()
+                )));
+            }
+        };
+
+        let merged_legacy = config.merge_legacy_recent(legacy_recent_paths, now_ms);
+        if merged_legacy {
+            config.normalize();
+            if notice.is_none() {
+                notice = Some("Imported recent repositories from legacy browser storage.".into());
+            }
+        }
+        let missing_paths = config.missing_paths();
+        if let Ok(mut state) = self.state.lock() {
+            state.config = config.clone();
+            state.loaded = true;
+        }
+        Ok(ConfigLoadResult {
+            config,
+            notice,
+            missing_paths,
+        })
+    }
+
+    pub fn save(&self, mut config: RepoConfig) -> Result<RepoConfig, ConfigLoadError> {
+        config.normalize();
+        let text = config.to_json_string().map_err(ConfigLoadError::Io)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        fs::create_dir_all(&self.dir)
+            .map_err(|err| ConfigLoadError::Io(format!("failed to create config dir: {err}")))?;
+        atomic_write(&self.dir, &self.path(), text.as_bytes()).map_err(|err| {
+            ConfigLoadError::Io(format!("failed to save repository config: {err}"))
+        })?;
+        state.config = config.clone();
+        state.loaded = true;
+        Ok(config)
+    }
+
+    pub fn current(&self) -> RepoConfig {
+        self.state
+            .lock()
+            .map(|state| state.config.clone())
+            .unwrap_or_default()
+    }
+}
+
+fn sync_file(path: &Path) -> std::io::Result<()> {
+    let file = File::open(path)?;
+    file.sync_all()
+}
+
+pub fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let temp_name = format!(
+        ".{CONFIG_FILE_NAME}.tmp-{}-{}",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let temp_path = dir.join(temp_name);
+    let write_result = (|| -> std::io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = options.open(&temp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if let Err(err) = fs::rename(&temp_path, target) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(err);
+        }
+        // Persist the directory entry on Unix. Windows does not allow opening
+        // directories for sync with std::fs::File.
+        #[cfg(unix)]
+        {
+            if let Ok(dir_handle) = File::open(dir) {
+                let _ = dir_handle.sync_all();
+            }
+        }
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    write_result
+}
+
+pub type SharedConfigStore = Arc<ConfigStore>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_config() -> RepoConfig {
+        RepoConfig {
+            version: REPO_CONFIG_VERSION,
+            recent: vec![RecentRepo {
+                path: "/tmp/repo-a".into(),
+                name: Some("repo-a".into()),
+                last_opened_at: Some(100),
+            }],
+            favorites: vec![FavoriteRepo {
+                path: "/tmp/repo-b".into(),
+                name: "repo-b".into(),
+                group_id: Some("group-1".into()),
+            }],
+            groups: vec![FavoriteGroup {
+                id: "group-1".into(),
+                name: "Work".into(),
+            }],
+            open_tabs: vec!["/tmp/repo-a".into(), "/tmp/repo-b".into()],
+            active_tab_path: Some("/tmp/repo-b".into()),
+            restore_workspace: true,
+            workspaces: BTreeMap::from([(
+                "/tmp/repo-a".into(),
+                PersistedWorkspace {
+                    active_view: Some("changes".into()),
+                    selected_commit_oid: Some("a".repeat(40)),
+                    graph_scope: Some("currentBranch".into()),
+                    graph_sort: Some("topo".into()),
+                    graph_search: Some("fix".into()),
+                    diff_view_mode: Some("split".into()),
+                    changes_selection: Some(PersistedChangesSelection {
+                        section: "unstaged".into(),
+                        path: "src/lib.rs".into(),
+                        orig_path: None,
+                    }),
+                    graph_scroll_top: Some(420.0),
+                    graph_anchor_oid: Some("b".repeat(40)),
+                    history: Some(PersistedHistoryWorkspace {
+                        display_path: Some("src/lib.rs".into()),
+                        history_path: Some("src/lib.rs".into()),
+                        start_kind: Some("head".into()),
+                        start_oid: Some("c".repeat(40)),
+                        active_tab: Some("blame".into()),
+                        blame_options_ignore_whitespace: Some(true),
+                        blame_trail: Some(vec![PersistedBlameTrailEntry {
+                            target_mode: Some("commit".into()),
+                            target_oid: Some("d".repeat(40)),
+                            target_path: Some("src/lib.rs".into()),
+                            selected_line: Some(7),
+                            scroll_top: Some(12.0),
+                            label: Some("Blame".into()),
+                        }]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )]),
+            repo_settings: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn config_round_trip_and_normalization() {
+        let mut config = sample_config();
+        config.recent.push(RecentRepo {
+            path: " /tmp/repo-a ".into(),
+            name: None,
+            last_opened_at: None,
+        });
+        config.open_tabs.push("/tmp/repo-a".into());
+        config.favorites.push(FavoriteRepo {
+            path: "/tmp/repo-c".into(),
+            name: " ".into(),
+            group_id: Some("missing-group".into()),
+        });
+        config.favorites[0].group_id = Some("missing-group".into());
+
+        let json = config.to_json_string().unwrap();
+        let (parsed, migrated) = RepoConfig::from_json_str(&json).unwrap();
+        assert!(!migrated);
+        assert_eq!(parsed.recent.len(), 1);
+        assert_eq!(parsed.open_tabs, vec!["/tmp/repo-a", "/tmp/repo-b"]);
+        let favorite_b = parsed
+            .favorites
+            .iter()
+            .find(|favorite| favorite.path == "/tmp/repo-b")
+            .unwrap();
+        assert_eq!(favorite_b.group_id, None);
+        assert!(parsed.groups.iter().any(|group| group.id == "group-1"));
+        let workspace = parsed.workspaces.get("/tmp/repo-a").unwrap();
+        assert_eq!(workspace.active_view.as_deref(), Some("changes"));
+        assert_eq!(
+            workspace
+                .history
+                .as_ref()
+                .unwrap()
+                .blame_trail
+                .as_ref()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(parsed.version, REPO_CONFIG_VERSION);
+    }
+
+    #[test]
+    fn legacy_config_and_legacy_recent_migrate() {
+        let legacy = r#"{
+            "recent": ["/tmp/repo-b", "/tmp/repo-a", "/tmp/repo-a"],
+            "favorites": ["/tmp/fav"],
+            "openTabs": [{"path": "/tmp/repo-b"}, {"path": "/tmp/repo-b"}],
+            "activeTabPath": "/tmp/repo-b",
+            "workspaces": {
+                "/tmp/repo-b": {
+                    "activeView": "invalid",
+                    "selectedCommitOid": "NOT-AN-OID",
+                    "changesSelection": {"section": "bad", "path": "x"},
+                    "diffViewMode": "split",
+                    "graphScrollTop": -5
+                }
+            }
+        }"#;
+        let (mut config, migrated) = RepoConfig::from_json_str(legacy).unwrap();
+        assert!(migrated);
+        assert_eq!(config.version, 1);
+        assert!(config.restore_workspace);
+        assert_eq!(config.recent.len(), 2);
+        assert_eq!(config.favorites[0].name, "fav");
+        assert_eq!(config.open_tabs, vec!["/tmp/repo-b"]);
+        let ws = config.workspaces.get("/tmp/repo-b").unwrap();
+        assert_eq!(ws.active_view, None);
+        assert_eq!(ws.selected_commit_oid, None);
+        assert_eq!(ws.changes_selection, None);
+        assert_eq!(ws.graph_scroll_top, None);
+        assert_eq!(ws.diff_view_mode.as_deref(), Some("split"));
+
+        let changed = config.merge_legacy_recent(
+            &[
+                "/tmp/repo-c".into(),
+                "/tmp/repo-a".into(),
+                "/tmp/repo-c".into(),
+            ],
+            500,
+        );
+        assert!(changed);
+        assert_eq!(config.recent[0].path, "/tmp/repo-c");
+        assert_eq!(config.recent[0].last_opened_at, Some(500));
+        assert!(
+            config
+                .recent
+                .iter()
+                .any(|entry| entry.path == "/tmp/repo-a")
+        );
+        let count = config.recent.len();
+        assert!(!config.merge_legacy_recent(&["/tmp/repo-a".into()], 600));
+        assert_eq!(config.recent.len(), count);
+    }
+
+    #[test]
+    fn future_version_is_rejected_and_preserved_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let future = r#"{"version": 99, "recent": [{"path": "/tmp/x"}]}"#;
+        fs::write(store.path(), future).unwrap();
+        let result = store.load(&[], 1).unwrap();
+        assert!(result.notice.unwrap().contains("unreadable"));
+        assert!(result.config.recent.is_empty());
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(backups[0].path()).unwrap(), future);
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_recovered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let corrupt = b"{ not valid json";
+        fs::write(store.path(), corrupt).unwrap();
+        let result = store.load(&["/tmp/legacy-repo".into()], 1234).unwrap();
+        let notice = result.notice.unwrap();
+        assert!(notice.contains("preserved"));
+        assert_eq!(result.config.recent[0].path, "/tmp/legacy-repo");
+        assert_eq!(result.missing_paths, vec!["/tmp/legacy-repo"]);
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(backups[0].path()).unwrap(), corrupt);
+
+        // Saving afterwards produces a new valid config without touching the backup.
+        store.save(result.config).unwrap();
+        let loaded = store.load(&[], 2).unwrap();
+        assert!(loaded.notice.is_none());
+        assert_eq!(loaded.config.recent[0].path, "/tmp/legacy-repo");
+        assert_eq!(fs::read(backups[0].path()).unwrap(), corrupt);
+    }
+
+    #[test]
+    fn atomic_save_replaces_complete_file_without_temp_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let first = sample_config();
+        store.save(first.clone()).unwrap();
+        let mut second = first;
+        second.recent = vec![RecentRepo {
+            path: "/tmp/repo-z".into(),
+            name: Some("repo-z".into()),
+            last_opened_at: Some(999),
+        }];
+        store.save(second.clone()).unwrap();
+        let raw = fs::read_to_string(store.path()).unwrap();
+        let (parsed, _) = RepoConfig::from_json_str(&raw).unwrap();
+        assert_eq!(parsed.recent[0].path, "/tmp/repo-z");
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        assert!(parsed.workspaces.contains_key("/tmp/repo-a"));
+    }
+
+    #[test]
+    fn path_normalization_handles_unicode_spaces_and_relative_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("仓库 空格 (特殊)");
+        fs::create_dir_all(&repo).unwrap();
+        let normalized = normalize_path_string(&repo.to_string_lossy());
+        assert!(normalized.ends_with("仓库 空格 (特殊)"));
+        let with_dot = repo.join(".");
+        let normalized_dot = normalize_path_string(&with_dot.to_string_lossy());
+        assert_eq!(
+            Path::new(&normalized_dot),
+            fs::canonicalize(&repo).unwrap().as_path()
+        );
+        assert_eq!(normalize_path_string("   "), "");
+        assert_eq!(
+            normalize_path_string("/tmp/missing/a/../b"),
+            "/tmp/missing/a/../b"
+        );
+    }
+
+    #[test]
+    fn camel_case_json_and_reserved_repo_settings_round_trip() {
+        let mut config = RepoConfig::default();
+        config.repo_settings.insert(
+            r"C:\Users\测试 用户\repo".to_string(),
+            RepoSettings {
+                proxy: Some(serde_json::json!({
+                    "mode": "future-http-proxy",
+                    "url": "http://127.0.0.1:8080"
+                })),
+            },
+        );
+        config.recent.push(RecentRepo {
+            path: r"C:\Users\测试 用户\repo".to_string(),
+            name: Some("repo".into()),
+            last_opened_at: Some(55),
+        });
+        let json = config.to_json_string().unwrap();
+        assert!(json.contains("\"lastOpenedAt\""));
+        assert!(json.contains("\"restoreWorkspace\""));
+        assert!(json.contains("\"repoSettings\""));
+        let (parsed, migrated) = RepoConfig::from_json_str(&json).unwrap();
+        assert!(!migrated);
+        assert_eq!(parsed.recent[0].path, r"C:\Users\测试 用户\repo");
+        assert_eq!(
+            parsed.repo_settings[r"C:\Users\测试 用户\repo"]
+                .proxy
+                .as_ref()
+                .unwrap()["mode"],
+            "future-http-proxy"
+        );
+    }
+
+    #[test]
+    fn missing_paths_deduplicates_recent_and_favorites() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("exists");
+        fs::create_dir_all(&existing).unwrap();
+        let missing = dir.path().join("missing");
+        let config = RepoConfig {
+            recent: vec![
+                RecentRepo {
+                    path: existing.to_string_lossy().into_owned(),
+                    name: None,
+                    last_opened_at: None,
+                },
+                RecentRepo {
+                    path: missing.to_string_lossy().into_owned(),
+                    name: None,
+                    last_opened_at: None,
+                },
+            ],
+            favorites: vec![FavoriteRepo {
+                path: missing.to_string_lossy().into_owned(),
+                name: "missing".into(),
+                group_id: None,
+            }],
+            ..Default::default()
+        };
+        let missing_paths = config.missing_paths();
+        assert_eq!(missing_paths.len(), 1);
+        assert!(missing_paths[0].ends_with("missing"));
+    }
+}

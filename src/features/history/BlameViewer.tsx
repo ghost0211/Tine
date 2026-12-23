@@ -98,6 +98,7 @@ export function BlameViewer({
   const previousSeqRef = useRef(0);
   const restoreKeyRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const latestBlameScrollRef = useRef(workspace.blameScrollTop);
 
   const patch = (updater: Partial<HistoryWorkspace>) => {
     useHistoryStore.getState().patch(repoId, workspace.id, updater);
@@ -146,6 +147,18 @@ export function BlameViewer({
   useEffect(() => () => {
     previousSeqRef.current += 1;
   }, [targetKey, workspace.blameOptions]);
+
+  useEffect(() => {
+    const workspaceId = workspace.id;
+    const repo = repoId;
+    return () => {
+      useHistoryStore
+        .getState()
+        .patch(repo, workspaceId, {
+          blameScrollTop: latestBlameScrollRef.current,
+        });
+    };
+  }, [repoId, workspace.id]);
 
   useEffect(() => {
     setPopover(null);
@@ -569,6 +582,9 @@ export function BlameViewer({
           {/* Virtualized single-list blame rows */}
           <div
             ref={scrollRef}
+            onScroll={(event) => {
+              latestBlameScrollRef.current = event.currentTarget.scrollTop;
+            }}
             className="min-h-0 flex-1 overflow-auto font-mono text-[12px]"
             onMouseLeave={() => setHoverCommitKey(null)}
           >

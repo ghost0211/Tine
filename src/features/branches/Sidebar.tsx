@@ -16,9 +16,10 @@ import {
   Tag,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ipc } from "@/lib/ipc";
 import type { OpenedRepo, RefAction } from "@/lib/types";
+import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { titles, trackingName } from "./actions";
 import { RefDialog } from "./RefDialog";
@@ -33,16 +34,25 @@ function Group({
   title,
   count,
   add,
+  expanded,
+  onToggle,
   onAction,
   children,
 }: {
   title: string;
   count: number;
   add: RefAction | null;
+  expanded?: boolean;
+  onToggle?: (open: boolean) => void;
   onAction: (action: RefAction) => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(count <= 50);
+  const [localOpen, setLocalOpen] = useState(count <= 50);
+  const open = expanded ?? localOpen;
+  const setOpen = (next: boolean) => {
+    setLocalOpen(next);
+    onToggle?.(next);
+  };
   return (
     <section className="mb-2">
       <div className="flex items-center px-2 text-slate-400">
@@ -163,10 +173,18 @@ function Row({
 
 export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
   const { repoId, info, refs } = repo;
-  const activeView = useUiStore((s) => s.activeView);
-  const setActiveView = useUiStore((s) => s.setActiveView);
-  const selected = useUiStore((s) => s.selectedCommitOid);
-  const setSelected = useUiStore((s) => s.setSelectedCommitOid);
+  const workspace = useUiStore(
+    (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
+  );
+  const updateWorkspace = useUiStore((s) => s.updateWorkspace);
+  const activeView = workspace.activeView;
+  const setActiveView = (view: "graph" | "changes") =>
+    updateWorkspace(repoId, { activeView: view });
+  const selected = workspace.selectedCommitOid;
+  const setSelected = (oid: string | null) =>
+    updateWorkspace(repoId, { selectedCommitOid: oid });
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollFrameRef = useRef<number | null>(null);
   const [action, setAction] = useState<RefAction | null>(null);
   const { data: remotes = [], error } = useQuery({
     queryKey: ["repo", repoId, "remotes"],
@@ -174,6 +192,29 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
     enabled: ipc.isDesktop(),
     staleTime: 15_000,
   });
+  useEffect(() => {
+    if (workspace.sidebarScrollTop > 0 && scrollRef.current) {
+      const top = workspace.sidebarScrollTop;
+      window.requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = top;
+      });
+    }
+    return () => {
+      if (scrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrollFrameRef.current);
+      }
+    };
+    // Restore once when this repository sidebar mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoId]);
+
+  const groupExpanded = (key: string, fallback: boolean) =>
+    workspace.sidebarExpanded[key] ?? fallback;
+  const setGroupExpanded = (key: string, value: boolean) =>
+    updateWorkspace(repoId, {
+      sidebarExpanded: { ...workspace.sidebarExpanded, [key]: value },
+    });
+
   const { local, remote, tags } = useMemo(
     () => ({
       local: refs.filter((r) => r.kind === "localBranch"),
@@ -241,10 +282,23 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto py-2">
+      <div
+        ref={scrollRef}
+        onScroll={(event) => {
+          const top = event.currentTarget.scrollTop;
+          if (scrollFrameRef.current !== null) return;
+          scrollFrameRef.current = window.requestAnimationFrame(() => {
+            scrollFrameRef.current = null;
+            updateWorkspace(repoId, { sidebarScrollTop: top });
+          });
+        }}
+        className="min-h-0 flex-1 overflow-y-auto py-2"
+      >
         <Group
           title="Branches"
           count={local.length}
+          expanded={groupExpanded("branches", local.length <= 50)}
+          onToggle={(open) => setGroupExpanded("branches", open)}
           onAction={setAction}
           add={target ? { kind: "createBranch", name: "", target, switch: !info.isBare } : null}
         >
@@ -270,6 +324,8 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
         <Group
           title="Remotes"
           count={remotes.length}
+          expanded={groupExpanded("remotes", remotes.length <= 50)}
+          onToggle={(open) => setGroupExpanded("remotes", open)}
           onAction={setAction}
           add={{ kind: "addRemote", name: "", url: "" }}
         >
@@ -299,7 +355,14 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
           ))}
         </Group>
         {remote.length > 0 && (
-          <Group title="Remote branches" count={remote.length} onAction={setAction} add={null}>
+          <Group
+            title="Remote branches"
+            count={remote.length}
+            expanded={groupExpanded("remoteBranches", remote.length <= 50)}
+            onToggle={(open) => setGroupExpanded("remoteBranches", open)}
+            onAction={setAction}
+            add={null}
+          >
             {remote.map(({ fullName, name, targetOid }) => (
               <Row
                 key={fullName}
@@ -321,6 +384,8 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
         <Group
           title="Tags"
           count={tags.length}
+          expanded={groupExpanded("tags", tags.length <= 50)}
+          onToggle={(open) => setGroupExpanded("tags", open)}
           onAction={setAction}
           add={target ? { kind: "createTag", name: "", target, message: "" } : null}
         >

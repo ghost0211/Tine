@@ -65,10 +65,24 @@ export interface RefInfo {
   isHead: boolean;
 }
 
+export type RepoLifecycle = "active" | "suspended" | "closed";
+
 export interface OpenedRepo {
   repoId: string;
   info: RepoInfo;
   refs: RefInfo[];
+  lifecycle?: RepoLifecycle;
+}
+
+export interface RepoChangedEvent {
+  repoId: string;
+  scopes: string[];
+  watchSeq: number;
+}
+
+export interface RepoWatchErrorEvent {
+  repoId: string;
+  watchSeq: number;
 }
 
 export interface BranchAheadBehind {
@@ -853,3 +867,111 @@ export interface HistoricalFileDiffResult {
   parents: string[];
   diff: FileDiff;
 }
+
+// Persisted repository configuration (`repos.json`). Keep in sync with
+// `src-tauri/src/config.rs` (all fields use camelCase JSON).
+export interface RecentRepoRecord {
+  path: string;
+  name?: string | null;
+  lastOpenedAt?: number | null;
+}
+
+export interface FavoriteRepoRecord {
+  path: string;
+  name?: string;
+  groupId?: string | null;
+}
+
+export interface FavoriteGroupRecord {
+  id: string;
+  name: string;
+}
+
+export interface PersistedBlameTrailRecord {
+  targetMode?: "commit" | "worktree" | null;
+  targetOid?: string | null;
+  targetPath?: string | null;
+  selectedLine?: number | null;
+  scrollTop?: number | null;
+  label?: string | null;
+}
+
+export interface PersistedHistoryWorkspace {
+  id?: string | null;
+  sourceView?: "graph" | "changes" | null;
+  sourceSelectedCommitOid?: string | null;
+  sourceSelectedFile?: string | null;
+  sourceDiffViewMode?: DiffViewMode | null;
+  displayPath?: string | null;
+  historyPath?: string | null;
+  startKind?: "head" | "commit" | null;
+  startOid?: string | null;
+  fromHead?: boolean | null;
+  worktreeDirty?: boolean | null;
+  renameNotice?: string | null;
+  selectedEntryOid?: string | null;
+  selectedEntryPath?: string | null;
+  activeTab?: HistoryTabName | null;
+  diffParentIndex?: number | null;
+  historyScrollTop?: number | null;
+  blameTargetMode?: "commit" | "worktree" | null;
+  blameTargetOid?: string | null;
+  blameTargetPath?: string | null;
+  blameOptionsIgnoreWhitespace?: boolean | null;
+  blameOptionsDetectMoved?: boolean | null;
+  blameOptionsDetectCopied?: boolean | null;
+  blameSelectedLine?: number | null;
+  blameScrollTop?: number | null;
+  blameTrail?: PersistedBlameTrailRecord[] | null;
+}
+
+export interface PersistedChangesSelection {
+  section: "staged" | "unstaged" | "untracked";
+  path: string;
+  origPath?: string | null;
+}
+
+export interface PersistedWorkspace {
+  activeView?: MainViewName | null;
+  selectedCommitOid?: string | null;
+  graphScope?: GraphScope | null;
+  graphSort?: GraphSortOrder | null;
+  graphSearch?: string | null;
+  diffViewMode?: DiffViewMode | null;
+  changesSelection?: PersistedChangesSelection | null;
+  changesScrollTop?: number | null;
+  graphScrollTop?: number | null;
+  graphAnchorOid?: string | null;
+  commitDetailSelectedPath?: string | null;
+  sidebarExpanded?: Record<string, boolean> | null;
+  sidebarScrollTop?: number | null;
+  historyPanelWidth?: number | null;
+  historyPanelCollapsed?: boolean | null;
+  history?: PersistedHistoryWorkspace | null;
+  suspendedHistory?: PersistedHistoryWorkspace | null;
+}
+
+export interface RepoSettingsRecord {
+  proxy?: unknown;
+}
+
+export interface RepoConfig {
+  version: number;
+  recent: RecentRepoRecord[];
+  favorites: FavoriteRepoRecord[];
+  groups: FavoriteGroupRecord[];
+  openTabs: string[];
+  activeTabPath: string | null;
+  restoreWorkspace: boolean;
+  workspaces: Record<string, PersistedWorkspace>;
+  repoSettings: Record<string, RepoSettingsRecord>;
+}
+
+export interface RepoConfigLoadResult {
+  config: RepoConfig;
+  notice: string | null;
+  missingPaths: string[];
+}
+
+export type MainViewName = "graph" | "changes";
+export type HistoryTabName = "changes" | "file" | "blame";

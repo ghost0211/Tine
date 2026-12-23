@@ -1,4 +1,5 @@
 pub mod commit_operation;
+pub mod config;
 pub mod conflict;
 pub mod history;
 pub mod rebase;
@@ -18,7 +19,7 @@ use tine_git::cli::write::{
     stage_all as cli_stage_all, stage_files as cli_stage_files, unstage_all as cli_unstage_all,
     unstage_files as cli_unstage_files,
 };
-use tine_git::error::SerializableError;
+use tine_git::error::{GitError, SerializableError};
 use tine_git::types::{
     CommandLogEntry, CommitDetail, CommitResult, DiffTarget, FileDiff, GitEnvironment, GraphPage,
     GraphQuery, StatusSummary,
@@ -65,8 +66,95 @@ pub async fn close_repo(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
 ) -> Result<(), SerializableError> {
-    state.close_repo(&repo_id);
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || state.close_repo(&repo_id))
+        .await
+        .map_err(|e| GitError::Internal(e.to_string()).to_serializable())?
+}
+
+#[cfg(target_os = "linux")]
+fn reveal_command(path: &std::path::Path) -> (String, Vec<std::ffi::OsString>) {
+    (
+        "xdg-open".to_string(),
+        vec![path.as_os_str().to_os_string()],
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_command(path: &std::path::Path) -> (String, Vec<std::ffi::OsString>) {
+    let mut args = vec![std::ffi::OsString::from("-R")];
+    args.push(path.as_os_str().to_os_string());
+    ("open".to_string(), args)
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_command(path: &std::path::Path) -> (String, Vec<std::ffi::OsString>) {
+    let mut args = vec![std::ffi::OsString::from("/select,")];
+    args.push(path.as_os_str().to_os_string());
+    ("explorer.exe".to_string(), args)
+}
+
+#[tauri::command]
+pub async fn reveal_repo_path(
+    state: State<'_, Arc<AppState>>,
+    repo_id: Option<String>,
+    path: Option<String>,
+) -> Result<(), SerializableError> {
+    let resolved = if let Some(repo_id) = repo_id {
+        state
+            .get_repo(&repo_id)
+            .map_err(|e| e.to_serializable())?
+            .repo_path()
+    } else if let Some(path) = path {
+        PathBuf::from(path)
+    } else {
+        return Err(GitError::InvalidInput {
+            message: "No repository path was provided.".into(),
+        }
+        .to_serializable());
+    };
+    if !resolved.exists() {
+        return Err(GitError::InvalidInput {
+            message: format!("Repository path does not exist: {}", resolved.display()),
+        }
+        .to_serializable());
+    }
+    let (program, args) = reveal_command(&resolved);
+    std::process::Command::new(&program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|err| {
+            GitError::Io(std::io::Error::new(
+                err.kind(),
+                format!("failed to open file manager with {program}: {err}"),
+            ))
+            .to_serializable()
+        })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+
+    #[test]
+    fn reveal_command_uses_expected_executable() {
+        let path = std::path::Path::new("/tmp/repo");
+        let (program, args) = reveal_command(path);
+        #[cfg(target_os = "linux")]
+        assert_eq!(program, "xdg-open");
+        #[cfg(target_os = "macos")]
+        assert_eq!(program, "open");
+        #[cfg(target_os = "windows")]
+        assert_eq!(program, "explorer.exe");
+        assert!(
+            args.iter()
+                .any(|arg| arg.to_string_lossy().contains("repo"))
+        );
+    }
 }
 
 #[tauri::command]
@@ -82,6 +170,7 @@ pub async fn get_repo_overview(
             repo_id: ctx.repo_id.clone(),
             info,
             refs,
+            lifecycle: ctx.lifecycle(),
         })
     })
     .await
@@ -318,8 +407,6 @@ use tine_git::cli::{
     network::{self, Progress, SyncAction},
     stash::{self, StashAction, StashEntry},
 };
-use tine_git::error::GitError;
-
 #[tauri::command]
 pub async fn sync_remote(
     state: State<'_, Arc<AppState>>,

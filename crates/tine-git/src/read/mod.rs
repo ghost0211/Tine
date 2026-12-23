@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gix::bstr::ByteSlice;
@@ -67,8 +67,8 @@ impl GixRepoHandle {
 
     pub fn repo_info(&self) -> Result<RepoInfo> {
         let repo = self.open_local();
-        let git_dir = repo.git_dir().to_path_buf();
-        let workdir = repo.workdir().map(Path::to_path_buf);
+        let git_dir = stable_repo_path(repo.git_dir());
+        let workdir = repo.workdir().map(stable_repo_path);
         let root_path = workdir.clone().unwrap_or_else(|| git_dir.clone());
         let name = root_path
             .file_name()
@@ -208,6 +208,21 @@ impl GixRepoHandle {
     pub fn start_graph_session(&self, session_id: String, query: GraphQuery) -> GraphWalkSession {
         GraphWalkSession::spawn(self.inner.clone(), session_id, query)
     }
+}
+
+fn stable_repo_path(path: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    {
+        let text = resolved.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    resolved
 }
 
 fn map_repo_state(state: Option<InProgress>) -> RepoState {

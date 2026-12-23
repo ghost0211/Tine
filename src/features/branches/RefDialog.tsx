@@ -58,13 +58,18 @@ export function RefDialog({
       await ipc.applyRefAction(repoId, operation);
       const ui = useUiStore.getState();
       if (ui.activeRepoId === repoId) {
-        ui.setLastError(null);
+        ui.setRepoError(repoId, null);
         if (
           kind === "switchBranch" ||
           kind === "trackBranch" ||
           (operation.kind === "createBranch" && operation.switch)
         ) {
-          ui.setSelectedCommitOid(null);
+          ui.updateWorkspace(repoId, {
+            selectedCommitOid: null,
+            amend: false,
+            amendHeadOid: null,
+            amendBranch: null,
+          });
         }
       }
       await Promise.all(

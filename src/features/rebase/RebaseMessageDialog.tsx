@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Loader2, Pencil, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
-import type { RebaseMessageRequest } from "@/lib/types";
+import type { AppError, RebaseMessageRequest } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 
 interface RebaseMessageDialogProps {
@@ -24,7 +24,8 @@ function titleFor(request: RebaseMessageRequest): string {
 
 export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProps) {
   const queryClient = useQueryClient();
-  const setLastError = useUiStore((s) => s.setLastError);
+  const setLastError = (error: AppError | null) =>
+    useUiStore.getState().setRepoError(repoId, error);
   const [content, setContent] = useState(request.content);
   const [submitting, setSubmitting] = useState(false);
   const [confirmAbort, setConfirmAbort] = useState(false);

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, CloudDownload, Loader2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
 import { useUiStore } from "@/stores/uiStore";
@@ -33,6 +33,12 @@ export function SyncControls({
     enabled: active,
     staleTime: 15000,
   });
+  useEffect(() => {
+    useUiStore.getState().updateRepoRuntime(repoId, {
+      taskLabel: task ? labels[task.kind] : null,
+    });
+  }, [repoId, task]);
+
   if (!active) return null;
   const local = info.headBranch ?? "";
   const defaults = defaultTarget(remotes, status?.upstream ?? null, local);
@@ -43,7 +49,7 @@ export function SyncControls({
     const id = crypto.randomUUID();
     setDraft(null);
     setNotice(null);
-    useUiStore.getState().setLastError(null);
+    useUiStore.getState().setRepoError(repoId, null);
     setTask({
       id,
       kind: action.kind,
@@ -54,16 +60,38 @@ export function SyncControls({
       await ipc.syncRemote(repoId, id, action, (progress) =>
         setTask((prev) => (prev?.id === id ? { ...prev, progress } : prev)),
       );
-      setNotice(labels[action.kind] + " complete");
+      const doneLabel = labels[action.kind] + " complete";
+      setNotice(doneLabel);
+      if (useUiStore.getState().activeRepoId !== repoId) {
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          pendingRefresh: true,
+          backgroundNotice: doneLabel,
+        });
+      }
     } catch (err) {
       const error = normalizeAppError(err);
       const cancelled = error.code === "cancelled";
-      setNotice(labels[action.kind] + (cancelled ? " cancelled" : " failed"));
-      const ui = useUiStore.getState();
-      if (!cancelled && ui.activeRepoId === repoId) ui.setLastError(error);
+      const label = labels[action.kind] + (cancelled ? " cancelled" : " failed");
+      setNotice(label);
+      if (!cancelled) {
+        useUiStore.getState().setRepoError(repoId, error);
+      }
+      if (useUiStore.getState().activeRepoId !== repoId) {
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          pendingRefresh: true,
+          backgroundNotice: label,
+        });
+      }
     } finally {
       setTask(null);
-      await refreshRepo(client, repoId);
+      const stillActive = useUiStore.getState().activeRepoId === repoId;
+      if (stillActive) {
+        await refreshRepo(client, repoId);
+      } else {
+        useUiStore.getState().updateRepoRuntime(repoId, {
+          pendingRefresh: true,
+        });
+      }
       void client.invalidateQueries({ queryKey: ["commandLog"] });
     }
   }

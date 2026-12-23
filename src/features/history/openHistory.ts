@@ -1,10 +1,10 @@
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { ipc } from "@/lib/ipc";
-import type {
-  AppError,
-  CommitFileChange,
-  StatusEntry,
-} from "@/lib/types";
+import type { AppError, CommitFileChange, StatusEntry } from "@/lib/types";
+import {
+  getWorkspaceOrDefault,
+  type RepoWorkspaceState,
+} from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import {
   resolveChangesBlameAccess,
@@ -44,6 +44,7 @@ export function currentSourceContext(
   selectedCommitOid?: string | null,
 ): HistorySourceContext {
   const ui = useUiStore.getState();
+  const workspace = getWorkspaceOrDefault(ui.workspaces, repoId);
   return {
     repoId,
     view,
@@ -51,10 +52,10 @@ export function currentSourceContext(
       selectedCommitOid !== undefined
         ? selectedCommitOid
         : view === "graph"
-          ? ui.selectedCommitOid
+          ? workspace.selectedCommitOid
           : null,
     selectedFile,
-    diffViewMode: ui.diffViewMode,
+    diffViewMode: workspace.diffViewMode,
   };
 }
 
@@ -176,16 +177,22 @@ export function startHistoryAtCommit(
 export function restoreHistorySourceView(workspace: HistoryWorkspace): void {
   const ui = useUiStore.getState();
   if (ui.activeRepoId !== workspace.repoId) return;
-  ui.setActiveView(workspace.source.view);
+  const current = getWorkspaceOrDefault(ui.workspaces, workspace.repoId);
+  const patch: Partial<RepoWorkspaceState> = {
+    activeView: workspace.source.view,
+    diffViewMode: workspace.source.diffViewMode,
+  };
   if (workspace.source.view === "graph") {
     const { selectedCommitOid, selectedFile } = workspace.source;
-    if (ui.selectedCommitOid !== selectedCommitOid) ui.setGraphRevealOid(selectedCommitOid);
-    ui.setSelectedCommitOid(selectedCommitOid);
+    patch.selectedCommitOid = selectedCommitOid;
+    if (current.selectedCommitOid !== selectedCommitOid) {
+      patch.graphRevealOid = selectedCommitOid;
+    }
     if (selectedCommitOid && selectedFile) {
-      useUiStore.setState({ pendingCommitFile: { oid: selectedCommitOid, path: selectedFile } });
+      patch.pendingCommitFile = { oid: selectedCommitOid, path: selectedFile };
     }
   }
-  ui.setDiffViewMode(workspace.source.diffViewMode);
+  ui.updateWorkspace(workspace.repoId, patch);
 }
 
 export function closeHistoryWorkspace(): void {
@@ -194,7 +201,10 @@ export function closeHistoryWorkspace(): void {
   useHistoryStore.getState().close();
   restoreHistorySourceView(workspace);
   if (workspace.source.view === "changes" && workspace.source.selectedFile) {
-    useUiStore.getState().setPendingChangesPath(workspace.source.selectedFile);
+    const ui = useUiStore.getState();
+    ui.updateWorkspace(workspace.repoId, {
+      pendingChangesPath: workspace.source.selectedFile,
+    });
   }
 }
 
@@ -226,42 +236,43 @@ export function suspendHistoryForCommit(repoId: string, oid: string): void {
   const workspace = store.workspace;
   if (!workspace || workspace.repoId !== repoId) return;
   store.suspendForCommit(repoId);
-  const ui = useUiStore.getState();
-  ui.setActiveView("graph");
-  ui.setSelectedCommitOid(oid);
-  ui.setGraphRevealOid(oid);
+  useUiStore.getState().updateWorkspace(repoId, {
+    activeView: "graph",
+    selectedCommitOid: oid,
+    graphRevealOid: oid,
+  });
 }
 
 export function returnToSuspendedHistory(repoId: string): boolean {
   const store = useHistoryStore.getState();
   if (!store.suspended || store.suspended.repoId !== repoId) return false;
-  const ui = useUiStore.getState();
-  if (ui.activeRepoId !== repoId) return false;
+  if (useUiStore.getState().activeRepoId !== repoId) return false;
   return store.resume(repoId);
 }
 
 export function closeWorkspaceSession(workspace: HistoryWorkspace | null): void {
   if (!workspace?.sessionId || !ipc.isDesktop()) return;
-  void ipc
-    .closeFileHistory(workspace.repoId, workspace.sessionId)
-    .catch(() => {});
+  void ipc.closeFileHistory(workspace.repoId, workspace.sessionId).catch(() => {});
 }
 
 export function closeAllHistoryForRepo(repoId: string): void {
   const store = useHistoryStore.getState();
-  if (store.workspace?.repoId === repoId) closeWorkspaceSession(store.workspace);
-  if (store.suspended?.repoId === repoId) closeWorkspaceSession(store.suspended);
-  store.resetForRepo(repoId);
-}
-
-export function closeHistoryForRepoSwitch(nextRepoId: string | null): void {
-  const store = useHistoryStore.getState();
-  const candidates = [store.workspace, store.suspended].filter(
+  const candidates = [
+    store.workspace,
+    store.suspended,
+    store.entries[repoId]?.workspace ?? null,
+    store.entries[repoId]?.suspended ?? null,
+  ].filter(
     (workspace): workspace is HistoryWorkspace =>
-      Boolean(workspace) && workspace!.repoId !== nextRepoId,
+      Boolean(workspace) && workspace!.repoId === repoId,
   );
-  for (const workspace of candidates) closeWorkspaceSession(workspace);
-  store.clearExceptRepo(nextRepoId);
+  const seen = new Set<string>();
+  for (const workspace of candidates) {
+    if (seen.has(workspace.id)) continue;
+    seen.add(workspace.id);
+    closeWorkspaceSession(workspace);
+  }
+  store.resetForRepo(repoId);
 }
 
 export function guardAndOpenHistory(

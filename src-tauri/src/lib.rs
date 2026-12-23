@@ -1,10 +1,12 @@
 pub mod commands;
+pub mod config;
 pub mod state;
 mod watcher;
 
 use std::sync::Arc;
 
 use state::AppState;
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -20,8 +22,22 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(app_state)
         .manage(watcher::ActiveWatch::default())
+        .setup(|app| {
+            match app.path().app_config_dir() {
+                Ok(dir) => {
+                    app.state::<Arc<AppState>>().init_config_store(dir);
+                }
+                Err(err) => {
+                    tracing::warn!("Unable to resolve application config directory: {err}");
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            commands::config::load_repo_config,
+            commands::config::save_repo_config,
             commands::detect_git_env,
+            commands::reveal_repo_path,
             commands::open_repo,
             commands::close_repo,
             commands::get_repo_overview,

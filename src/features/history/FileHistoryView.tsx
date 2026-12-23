@@ -5,9 +5,10 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { normalizeAppError } from "@/lib/ipc";
 import { ipc } from "@/lib/ipc";
+import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { BlameViewer } from "./BlameViewer";
 import { FileHistoryList } from "./FileHistoryList";
@@ -38,9 +39,20 @@ interface FileHistoryViewProps {
 }
 
 export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
-  const [leftWidth, setLeftWidth] = useState(252);
-  const [collapsed, setCollapsed] = useState(false);
+  const repoWorkspace = useUiStore(
+    (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
+  );
+  const updateRepoWorkspace = useUiStore((s) => s.updateWorkspace);
+  const leftWidth = repoWorkspace.historyPanelWidth;
+  const collapsed = repoWorkspace.historyPanelCollapsed;
+  const setLeftWidth = (width: number) =>
+    updateRepoWorkspace(repoId, { historyPanelWidth: width });
+  const setCollapsed = (updater: (value: boolean) => boolean) =>
+    updateRepoWorkspace(repoId, {
+      historyPanelCollapsed: updater(repoWorkspace.historyPanelCollapsed),
+    });
   const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const latestHistoryScrollRef = useRef(workspace.historyScrollTop);
   const restoredScrollRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const headOid = useUiStore((s) => {
@@ -113,6 +125,9 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
     const workspaceId = workspace.id;
     const repo = repoId;
     return () => {
+      useHistoryStore
+        .getState()
+        .setHistoryScrollTop(repo, workspaceId, latestHistoryScrollRef.current);
       const store = useHistoryStore.getState();
       const stillActive =
         store.workspace?.id === workspaceId ||
@@ -400,6 +415,9 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
                   onShowCommit={handleShowCommit}
                   onCopySha={copyText}
                   scrollRef={listScrollRef}
+                  onScrollTop={(top) => {
+                    latestHistoryScrollRef.current = top;
+                  }}
                   emptyMessage={
                     workspace.fromHead
                       ? `No history found for ${workspace.historyPath} at HEAD. The file may have been renamed or deleted, or has not been committed yet.`

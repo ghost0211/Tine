@@ -4,18 +4,60 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, State};
 use tine_git::error::{GitError, SerializableError};
 
+struct WatchHandle {
+    stop: mpsc::Sender<()>,
+    thread: JoinHandle<()>,
+}
+
 #[derive(Default)]
-pub struct ActiveWatch(Mutex<Option<mpsc::Sender<()>>>);
+struct WatchState {
+    last_seq: u64,
+    handle: Option<WatchHandle>,
+}
+
+#[derive(Default)]
+pub struct ActiveWatch(Mutex<WatchState>);
+
+impl ActiveWatch {
+    /// Cancel the active watcher and wait for its monitor thread to exit.
+    pub fn stop(&self) {
+        let handle = self.0.lock().ok().and_then(|mut guard| guard.handle.take());
+        if let Some(handle) = handle {
+            drop(handle.stop);
+            let _ = handle.thread.join();
+        }
+    }
+}
+
+impl Drop for ActiveWatch {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Changed {
     repo_id: String,
     scopes: Vec<&'static str>,
+    watch_seq: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchError {
+    repo_id: String,
+    watch_seq: u64,
+}
+
+/// A watch registration is stale if a newer sequence has already been accepted.
+pub fn should_accept_watch_seq(last_seq: u64, candidate: u64) -> bool {
+    candidate > last_seq
 }
 
 #[tauri::command]
@@ -24,15 +66,44 @@ pub fn watch_repo(
     state: State<'_, Arc<AppState>>,
     active: State<'_, ActiveWatch>,
     repo_id: Option<String>,
+    seq: Option<u64>,
 ) -> Result<(), SerializableError> {
-    let mut slot = active.0.lock().unwrap();
-    slot.take();
-    let Some(id) = repo_id else { return Ok(()) };
-    let ctx = state.get_repo(&id).map_err(|e| e.to_serializable())?;
+    let mut guard = active
+        .0
+        .lock()
+        .map_err(|_| GitError::Internal("watcher state lock poisoned".into()).to_serializable())?;
+    let next_seq = seq.unwrap_or_else(|| guard.last_seq.saturating_add(1));
+    if !should_accept_watch_seq(guard.last_seq, next_seq) {
+        return Ok(());
+    }
+    if let Some(id) = repo_id.as_deref() {
+        state
+            .get_repo(id)
+            .map_err(|error| error.to_serializable())?;
+    }
+
+    if let Some(previous) = guard.handle.take() {
+        drop(previous.stop);
+        let _ = previous.thread.join();
+    }
+    guard.last_seq = next_seq;
+
+    state
+        .set_active_repo(repo_id.as_deref())
+        .map_err(|error| error.to_serializable())?;
+
+    let Some(id) = repo_id else {
+        return Ok(());
+    };
+    let ctx = state
+        .get_repo(&id)
+        .map_err(|error| error.to_serializable())?;
     let git = ctx.handle.git_dir().to_owned();
     let work = ctx.handle.workdir().map(Path::to_owned);
     let (tx, stop) = mpsc::channel();
-    std::thread::Builder::new()
+    let watch_seq = next_seq;
+    let emit_id = id.clone();
+    let thread = std::thread::Builder::new()
         .name("tine-watch".into())
         .spawn(move || {
             if let Err(err) = monitor(&git, work.as_deref(), stop, |full| {
@@ -44,17 +115,24 @@ pub fn watch_repo(
                 let _ = app.emit(
                     "repo://changed",
                     Changed {
-                        repo_id: id.clone(),
+                        repo_id: emit_id.clone(),
                         scopes,
+                        watch_seq,
                     },
                 );
             }) {
                 tracing::warn!("File watcher unavailable: {err}");
-                let _ = app.emit("repo://watch-error", id);
+                let _ = app.emit(
+                    "repo://watch-error",
+                    WatchError {
+                        repo_id: emit_id.clone(),
+                        watch_seq,
+                    },
+                );
             }
         })
         .map_err(|e| GitError::Io(e).to_serializable())?;
-    *slot = Some(tx);
+    guard.handle = Some(WatchHandle { stop: tx, thread });
     Ok(())
 }
 
@@ -213,6 +291,16 @@ fn monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_sequence_rejects_stale_registrations() {
+        assert!(should_accept_watch_seq(0, 1));
+        assert!(should_accept_watch_seq(1, 2));
+        assert!(!should_accept_watch_seq(2, 2));
+        assert!(!should_accept_watch_seq(2, 1));
+        assert!(!should_accept_watch_seq(5, 0));
+    }
+
     #[test]
     fn scopes_exclude_git_noise() {
         for name in ["objects/pack/x", "logs/HEAD", "index.lock", "FETCH_HEAD"] {
@@ -263,5 +351,33 @@ mod tests {
         }
         drop(keep);
         worker.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn stopping_a_watcher_prevents_old_repo_events() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let git = root.join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let worker_root = root.clone();
+        let worker = std::thread::spawn(move || {
+            monitor(
+                &worker_root.join(".git"),
+                Some(&worker_root),
+                stop_rx,
+                |_| {
+                    let _ = tx.send(());
+                },
+            )
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        std::fs::write(root.join("file"), "one").unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
+        drop(stop_tx);
+        worker.join().unwrap().unwrap();
+        std::fs::write(root.join("file"), "two").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }
 }

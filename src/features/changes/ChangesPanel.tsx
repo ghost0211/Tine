@@ -36,6 +36,12 @@ import { startChangesFileHistory } from "@/features/history/openHistory";
 import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
+import {
+  getWorkspaceOrDefault,
+  reconcileAmendState,
+  reconcileChangesSelection,
+  type ChangesSelection,
+} from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 
 const ConflictEditor = lazy(() =>
@@ -68,9 +74,19 @@ export interface ChangesPanelHandle {
 
 export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: ChangesPanelProps) {
   const queryClient = useQueryClient();
-  const setLastError = useUiStore((s) => s.setLastError);
+  const workspace = useUiStore(
+    (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
+  );
+  const updateWorkspace = useUiStore((s) => s.updateWorkspace);
+  const reportError = useCallback(
+    (err: unknown) => {
+      useUiStore
+        .getState()
+        .setRepoError(repoId, normalizeAppError(err));
+    },
+    [repoId],
+  );
 
-  const [selected, setSelected] = useState<SelectedChange | null>(null);
   const [fileMenu, setFileMenu] = useState<{
     item: SelectedChange;
     x: number;
@@ -81,6 +97,8 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   );
   const [openConflictPath, setOpenConflictPath] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
+  const [amendNotice, setAmendNotice] = useState<string | null>(null);
   useImperativeHandle(ref, () => ({
     closeConflict() {
       setOpenConflictPath(null);
@@ -88,15 +106,13 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
     },
   }), []);
 
-  const pendingChangesPath = useUiStore((s) => s.pendingChangesPath);
-  const setPendingChangesPath = useUiStore((s) => s.setPendingChangesPath);
-
   const changesListRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef(false);
+  const scrollFrameRef = useRef<number | null>(null);
+  const latestChangesScrollRef = useRef(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
 
-  const [commitMessage, setCommitMessage] = useState("");
-  const [amend, setAmend] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [commitNotice, setCommitNotice] = useState<string | null>(null);
 
@@ -112,35 +128,84 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
     ],
     [unstaged, untracked],
   );
-
-  // Keep selected file valid across status updates (e.g. after staging/committing)
-  useEffect(() => {
-    const allItems: SelectedChange[] = [
+  const allItems: SelectedChange[] = useMemo(
+    () => [
       ...staged.map((entry): SelectedChange => ({ section: "staged", entry })),
       ...unstagedCombined,
-    ];
-    if (allItems.length === 0) {
-      setSelected(null);
-      return;
-    }
-    const curKey = selectionKey(selected);
-    const stillPresent = allItems.find((item) => selectionKey(item) === curKey);
-    if (!stillPresent) {
-      // Partially staged new files move from Untracked to Unstaged.
-      const samePath = (item: SelectedChange) => item.entry.path === selected?.entry.path;
-      setSelected(unstagedCombined.find(samePath) ?? allItems.find(samePath) ?? allItems[0]);
-    }
-  }, [staged, unstagedCombined, selected]);
+    ],
+    [staged, unstagedCombined],
+  );
+  const selected: SelectedChange | null = useMemo(() => {
+    const selection = workspace.changesSelection;
+    if (!selection) return null;
+    return (
+      allItems.find(
+        (item) =>
+          item.section === selection.section &&
+          item.entry.path === selection.path,
+      ) ??
+      allItems.find((item) => item.entry.path === selection.path) ??
+      null
+    );
+  }, [allItems, workspace.changesSelection]);
 
+  const selectItem = useCallback(
+    (item: SelectedChange | null) => {
+      const next: ChangesSelection | null = item
+        ? {
+            section: item.section,
+            path: item.entry.path,
+            origPath: item.entry.origPath ?? null,
+          }
+        : null;
+      updateWorkspace(repoId, { changesSelection: next });
+    },
+    [repoId, updateWorkspace],
+  );
+
+  // Reconcile the saved selection whenever Local Changes refreshes. Never
+  // reconcile against an undefined status while the repo is still opening.
   useEffect(() => {
-    if (!pendingChangesPath) return;
-    const items: SelectedChange[] = [
-      ...staged.map((entry): SelectedChange => ({ section: "staged", entry })),
-      ...unstagedCombined,
-    ];
-    const found = items.find((item) => item.entry.path === pendingChangesPath);
+    if (!status) return;
+    const items = allItems.map((item) => ({
+      section: item.section,
+      path: item.entry.path,
+      origPath: item.entry.origPath ?? null,
+    }));
+    const result = reconcileChangesSelection(
+      getWorkspaceOrDefault(useUiStore.getState().workspaces, repoId)
+        .changesSelection,
+      items,
+    );
+    const previous = workspace.changesSelection;
+    if (
+      (previous?.section ?? null) !== (result.selection?.section ?? null) ||
+      (previous?.path ?? null) !== (result.selection?.path ?? null) ||
+      (previous?.origPath ?? null) !== (result.selection?.origPath ?? null)
+    ) {
+      updateWorkspace(repoId, { changesSelection: result.selection });
+    }
+    if (result.missingSavedPath && allItems.length > 0) {
+      setSelectionNotice(
+        `${result.missingSavedPath} is no longer in Local Changes. Selected the nearest available file instead.`,
+      );
+    }
+  }, [
+    allItems,
+    repoId,
+    status,
+    updateWorkspace,
+    workspace.changesSelection,
+  ]);
+
+  const pendingChangesPath = workspace.pendingChangesPath;
+  useEffect(() => {
+    if (!pendingChangesPath || !status) return;
+    const found = allItems.find(
+      (item) => item.entry.path === pendingChangesPath,
+    );
     if (found) {
-      setSelected(found);
+      selectItem(found);
       window.requestAnimationFrame(() => {
         const node = Array.from(
           changesListRef.current?.querySelectorAll<HTMLElement>(
@@ -149,27 +214,64 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
         ).find((element) => element.dataset.filePath === pendingChangesPath);
         node?.scrollIntoView({ block: "nearest" });
       });
+    } else if (pendingChangesPath) {
+      setSelectionNotice(
+        `${pendingChangesPath} is no longer in Local Changes. It could not be selected.`,
+      );
     }
-    setPendingChangesPath(null);
-  }, [pendingChangesPath, staged, unstagedCombined, setPendingChangesPath]);
+    updateWorkspace(repoId, { pendingChangesPath: null });
+  }, [pendingChangesPath, status, allItems, repoId, selectItem, updateWorkspace]);
 
-  // Reset form state when switching repositories
+  // Restore the file list scroll once the current status has rendered.
   useEffect(() => {
-    setSelected(null);
-    setFileMenu(null);
-    setOpenConflictPath(null);
-    setConflictNotice(null);
-    setConfirmDiscardKey(null);
-    setCommitMessage("");
-    setAmend(false);
-    setCommitNotice(null);
-  }, [repoId]);
+    if (restoredScrollRef.current || !status || isLoading) return;
+    restoredScrollRef.current = true;
+    const top = workspace.changesScrollTop;
+    if (top > 0 && changesListRef.current) {
+      window.requestAnimationFrame(() => {
+        if (changesListRef.current) changesListRef.current.scrollTop = top;
+      });
+    }
+  }, [status, isLoading, workspace.changesScrollTop]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrollFrameRef.current);
+      }
+    };
+  }, []);
 
   // A checkout changes the commit that Amend and any pending discard would affect.
   useEffect(() => {
-    setAmend(false);
     setConfirmDiscardKey(null);
   }, [status?.branchHead, status?.branchOid]);
+
+  const amendState = reconcileAmendState(
+    workspace,
+    status?.branchOid ?? null,
+    status?.branchHead ?? null,
+    Boolean(status),
+  );
+  const amend = amendState.amend;
+  const commitMessage = workspace.commitMessage;
+  useEffect(() => {
+    if (!status || !workspace.amend) return;
+    const result = reconcileAmendState(
+      workspace,
+      status.branchOid ?? null,
+      status.branchHead ?? null,
+      true,
+    );
+    if (!result.amend) {
+      updateWorkspace(repoId, {
+        amend: false,
+        amendHeadOid: null,
+        amendBranch: null,
+      });
+      setAmendNotice(result.notice);
+    }
+  }, [repoId, status, updateWorkspace, workspace]);
 
   const invalidateAfterMutation = useCallback(
     async (refreshGraph: boolean) => {
@@ -191,18 +293,18 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   const runAction = useCallback(
     async (key: string, fn: () => Promise<void>, refreshGraph = false) => {
       setBusyKey(key);
-      setLastError(null);
+      useUiStore.getState().setRepoError(repoId, null);
       setConfirmDiscardKey(null);
       try {
         await fn();
         await invalidateAfterMutation(refreshGraph);
       } catch (err) {
-        setLastError(normalizeAppError(err));
+        reportError(err);
       } finally {
         setBusyKey(null);
       }
     },
-    [invalidateAfterMutation, setLastError],
+    [invalidateAfterMutation, repoId, reportError],
   );
 
   const handleStageEntry = (entry: StatusEntry) => {
@@ -229,15 +331,32 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   };
 
   const handleToggleAmend = async (checked: boolean) => {
-    setAmend(checked);
-    if (checked && !commitMessage.trim()) {
+    if (!checked) {
+      updateWorkspace(repoId, {
+        amend: false,
+        amendHeadOid: null,
+        amendBranch: null,
+      });
+      setAmendNotice(null);
+      return;
+    }
+    const currentOid = status?.branchOid ?? headOid;
+    const currentBranch = status?.branchHead ?? null;
+    updateWorkspace(repoId, {
+      amend: true,
+      amendHeadOid: currentOid,
+      amendBranch: currentBranch,
+    });
+    setAmendNotice(null);
+    if (!commitMessage.trim()) {
       try {
         const lastMsg = await ipc.getLastCommitMessage(repoId);
-        if (lastMsg) {
-          setCommitMessage(lastMsg);
+        const current = useUiStore.getState().workspaces[repoId];
+        if (lastMsg && current && !current.commitMessage.trim()) {
+          updateWorkspace(repoId, { commitMessage: lastMsg });
         }
       } catch (err) {
-        setLastError(normalizeAppError(err));
+        reportError(err);
       }
     }
   };
@@ -251,22 +370,38 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   const handleCommit = useCallback(async () => {
     if (!canCommit) return;
     setCommitting(true);
-    setLastError(null);
+    useUiStore.getState().setRepoError(repoId, null);
     setCommitNotice(null);
+    const messageAtSubmit = commitMessage;
+    const amendAtSubmit = amend;
     try {
-      const res = await ipc.createCommit(repoId, commitMessage, amend);
-      setCommitMessage("");
-      setAmend(false);
+      const res = await ipc.createCommit(repoId, messageAtSubmit, amendAtSubmit);
+      updateWorkspace(repoId, {
+        commitMessage: "",
+        amend: false,
+        amendHeadOid: null,
+        amendBranch: null,
+      });
       setCommitNotice(
-        res.oid ? `${amend ? "Amended" : "Committed"} ${res.oid.slice(0, 7)}` : res.summary,
+        res.oid
+          ? `${amendAtSubmit ? "Amended" : "Committed"} ${res.oid.slice(0, 7)}`
+          : res.summary,
       );
       await invalidateAfterMutation(true);
     } catch (err) {
-      setLastError(normalizeAppError(err));
+      reportError(err);
     } finally {
       setCommitting(false);
     }
-  }, [amend, canCommit, commitMessage, invalidateAfterMutation, repoId, setLastError]);
+  }, [
+    amend,
+    canCommit,
+    commitMessage,
+    invalidateAfterMutation,
+    repoId,
+    reportError,
+    updateWorkspace,
+  ]);
 
   const handleCommitKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -429,12 +564,53 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
           </button>
         </div>
       )}
+      {(selectionNotice || amendNotice) && (
+        <div className="flex shrink-0 flex-col gap-1 border-b border-amber-500/30 bg-amber-950/25 px-4 py-1.5 text-[11px] text-amber-200">
+          {selectionNotice && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1">{selectionNotice}</span>
+              <button
+                type="button"
+                onClick={() => setSelectionNotice(null)}
+                className="shrink-0 rounded px-1.5 py-0.5 text-amber-300 hover:bg-amber-900/50 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          {amendNotice && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1">{amendNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAmendNotice(null)}
+                className="shrink-0 rounded px-1.5 py-0.5 text-amber-300 hover:bg-amber-900/50 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main split: file lists + commit box on left, DiffViewer on right */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left column */}
         <div className="flex w-84 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
-          <div ref={changesListRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            ref={changesListRef}
+            onScroll={(event) => {
+              latestChangesScrollRef.current = event.currentTarget.scrollTop;
+              if (scrollFrameRef.current !== null) return;
+              scrollFrameRef.current = window.requestAnimationFrame(() => {
+                scrollFrameRef.current = null;
+                updateWorkspace(repoId, {
+                  changesScrollTop: latestChangesScrollRef.current,
+                });
+              });
+            }}
+            className="min-h-0 flex-1 overflow-y-auto"
+          >
             {/* Conflicted files */}
             {conflicted.length > 0 && (
               <section className="border-b border-rose-500/30 bg-rose-950/20">
@@ -521,7 +697,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                       <li
                         key={`staged-${entry.path}-${entry.origPath ?? ""}`}
                         data-file-path={entry.path}
-                        onClick={() => setSelected(item)}
+                        onClick={() => selectItem(item)}
                         onContextMenu={(event) =>
                           handleOpenFileMenu(item, event)
                         }
@@ -601,7 +777,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
                         key={key}
                         data-file-path={item.entry.path}
                         onClick={() => {
-                          setSelected(item);
+                          selectItem(item);
                           if (confirmDiscardKey && confirmDiscardKey !== key) {
                             setConfirmDiscardKey(null);
                           }
@@ -703,7 +879,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
             <textarea
               value={commitMessage}
               onChange={(e) => {
-                setCommitMessage(e.target.value);
+                updateWorkspace(repoId, { commitMessage: e.target.value });
                 if (commitNotice) setCommitNotice(null);
               }}
               onKeyDown={handleCommitKeyDown}

@@ -21,7 +21,11 @@ struct TaskCancel {
 }
 
 impl TaskCancel {
-    fn new(state: Arc<AppState>, id: Option<String>) -> Result<Self, SerializableError> {
+    fn new(
+        state: Arc<AppState>,
+        id: Option<String>,
+        repo_id: Option<&str>,
+    ) -> Result<Self, SerializableError> {
         let id = id.filter(|value| !value.is_empty());
         if id.as_deref().is_some_and(|value| value.len() > 128) {
             return Err(GitError::InvalidInput {
@@ -29,7 +33,9 @@ impl TaskCancel {
             }
             .to_serializable());
         }
-        let rx = id.as_deref().map(|value| state.register_task(value));
+        let rx = id
+            .as_deref()
+            .map(|value| state.register_task_for_repo(value, repo_id));
         Ok(Self { state, id, rx })
     }
 
@@ -69,7 +75,7 @@ pub async fn start_file_history(
     task_id: Option<String>,
 ) -> Result<FileHistoryPage, SerializableError> {
     let state_arc = Arc::clone(&state);
-    let mut task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
+    let mut task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
     let session = Arc::new(
@@ -99,7 +105,7 @@ pub async fn get_file_history_next_page(
     task_id: Option<String>,
 ) -> Result<FileHistoryPage, SerializableError> {
     let state_arc = Arc::clone(&state);
-    let mut task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
+    let mut task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let session = state
         .get_history_session(&repo_id, &session_id)
         .map_err(|e| e.to_serializable())?;
@@ -137,7 +143,7 @@ pub async fn get_file_blame(
     task_id: Option<String>,
 ) -> Result<BlameResult, SerializableError> {
     let state_arc = Arc::clone(&state);
-    let task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
+    let task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
     let workdir = ctx.handle.workdir().map(|p| p.to_path_buf());
@@ -175,7 +181,7 @@ pub async fn get_historical_file(
     task_id: Option<String>,
 ) -> Result<HistoricalFileContent, SerializableError> {
     let state_arc = Arc::clone(&state);
-    let _task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
+    let _task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let handle = ctx.handle.clone();
     tokio::task::spawn_blocking(move || history_get_historical_file(&handle, &request))
@@ -192,7 +198,7 @@ pub async fn get_historical_file_diff(
     task_id: Option<String>,
 ) -> Result<HistoricalFileDiffResult, SerializableError> {
     let state_arc = Arc::clone(&state);
-    let task = TaskCancel::new(Arc::clone(&state_arc), task_id)?;
+    let task = TaskCancel::new(Arc::clone(&state_arc), task_id, Some(&repo_id))?;
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
     history_get_historical_file_diff(

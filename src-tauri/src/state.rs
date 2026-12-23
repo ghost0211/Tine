@@ -1,18 +1,29 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tine_git::cli::{CommandLogStore, GitCommandRunner};
-use tine_git::error::{GitError, Result};
+use tine_git::error::{ErrorCode, GitError, Result, SerializableError};
 use tine_git::history::FileHistorySession;
 use tine_git::read::{GixRepoHandle, GraphWalkSession};
 use tine_git::rebase::RebaseSession;
 use tine_git::types::{GraphQuery, RefInfo, RepoInfo};
 use uuid::Uuid;
 
+use crate::config::{ConfigStore, SharedConfigStore};
+
 const MAX_ACTIVE_GRAPH_SESSIONS: usize = 8;
 const MAX_ACTIVE_HISTORY_SESSIONS: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RepoLifecycle {
+    Active,
+    Suspended,
+    Closed,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +31,7 @@ pub struct OpenedRepo {
     pub repo_id: String,
     pub info: RepoInfo,
     pub refs: Vec<RefInfo>,
+    pub lifecycle: RepoLifecycle,
 }
 
 pub struct RebaseRuntime {
@@ -62,6 +74,8 @@ pub struct RepoContext {
     pub canonical_git_dir: PathBuf,
     pub handle: GixRepoHandle,
     pub sync_task: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    lifecycle: Mutex<RepoLifecycle>,
+    closed: AtomicBool,
     rebase: Mutex<Option<Arc<RebaseRuntime>>>,
     /// Reject overlapping writes instead of replaying a stale action after a long pull.
     write_lock: Arc<tokio::sync::Mutex<()>>,
@@ -70,8 +84,7 @@ pub struct RepoContext {
 impl RepoContext {
     pub fn try_write(
         &self,
-    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, tine_git::error::SerializableError>
-    {
+    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, SerializableError> {
         self.write_lock.try_lock().map_err(|_| {
             GitError::InvalidInput {
                 message: "A Git operation is running. Wait for it to finish or cancel it first."
@@ -83,8 +96,7 @@ impl RepoContext {
 
     pub fn try_write_owned(
         &self,
-    ) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, tine_git::error::SerializableError>
-    {
+    ) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, SerializableError> {
         self.write_lock.clone().try_lock_owned().map_err(|_| {
             GitError::InvalidInput {
                 message: "A Git operation is running. Wait for it to finish or cancel it first."
@@ -94,14 +106,49 @@ impl RepoContext {
         })
     }
 
+    pub fn lifecycle(&self) -> RepoLifecycle {
+        self.lifecycle
+            .lock()
+            .map(|state| *state)
+            .unwrap_or(RepoLifecycle::Closed)
+    }
+
+    fn set_lifecycle(&self, next: RepoLifecycle) {
+        if let Ok(mut state) = self.lifecycle.lock()
+            && *state != RepoLifecycle::Closed
+        {
+            *state = next;
+        }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    fn mark_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.set_lifecycle(RepoLifecycle::Closed);
+    }
+
     pub fn rebase_runtime(&self) -> Option<Arc<RebaseRuntime>> {
         self.rebase.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Reports whether a Git write task or a pending interactive editor holds this repository's write lock.
+    pub fn has_active_git_task(&self) -> bool {
+        if self.write_lock.try_lock().is_err() {
+            return true;
+        }
+        self.sync_task
+            .lock()
+            .map(|task| task.is_some())
+            .unwrap_or(false)
     }
 
     pub fn install_rebase_runtime(
         &self,
         runtime: Arc<RebaseRuntime>,
-    ) -> std::result::Result<(), tine_git::error::SerializableError> {
+    ) -> std::result::Result<(), SerializableError> {
         let mut slot = self.rebase.lock().map_err(|_| {
             GitError::Internal("rebase session lock poisoned".into()).to_serializable()
         })?;
@@ -168,21 +215,29 @@ struct HistorySessionEntry {
     session: Arc<FileHistorySession>,
 }
 
+struct CancelTaskEntry {
+    tx: tokio::sync::watch::Sender<bool>,
+    repo_id: Option<String>,
+}
+
 pub struct AppState {
     repos: RwLock<HashMap<String, Arc<RepoContext>>>,
+    open_lock: Mutex<()>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     session_order: Mutex<VecDeque<String>>,
     history_sessions: Mutex<HashMap<String, HistorySessionEntry>>,
     history_order: Mutex<VecDeque<String>>,
-    cancel_tasks: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    cancel_tasks: Mutex<HashMap<String, CancelTaskEntry>>,
     log_store: Arc<CommandLogStore>,
     git_executable: RwLock<PathBuf>,
+    config_store: RwLock<Option<SharedConfigStore>>,
 }
 
 impl AppState {
     pub fn new() -> Self {
         Self {
             repos: RwLock::new(HashMap::new()),
+            open_lock: Mutex::new(()),
             sessions: Mutex::new(HashMap::new()),
             session_order: Mutex::new(VecDeque::new()),
             history_sessions: Mutex::new(HashMap::new()),
@@ -190,7 +245,32 @@ impl AppState {
             cancel_tasks: Mutex::new(HashMap::new()),
             log_store: Arc::new(CommandLogStore::new()),
             git_executable: RwLock::new(PathBuf::from("git")),
+            config_store: RwLock::new(None),
         }
+    }
+
+    pub fn with_config_dir(dir: PathBuf) -> Self {
+        let state = Self::new();
+        state.set_config_store(Arc::new(ConfigStore::new(dir)));
+        state
+    }
+
+    pub fn set_config_store(&self, store: SharedConfigStore) {
+        if let Ok(mut slot) = self.config_store.write() {
+            *slot = Some(store);
+        }
+    }
+
+    pub fn init_config_store(&self, dir: PathBuf) {
+        self.set_config_store(Arc::new(ConfigStore::new(dir)));
+    }
+
+    pub fn config_store(&self) -> Result<SharedConfigStore> {
+        self.config_store
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or_else(|| GitError::Internal("repository configuration is not initialized".into()))
     }
 
     pub fn set_git_executable(&self, path: PathBuf) {
@@ -212,12 +292,13 @@ impl AppState {
         &self.log_store
     }
 
-    pub fn open_repo(&self, path: &Path) -> Result<OpenedRepo> {
+    fn open_repo_locked(&self, path: &Path) -> Result<OpenedRepo> {
         let handle = GixRepoHandle::discover(path)?;
         let canonical_git_dir = std::fs::canonicalize(handle.git_dir())
             .unwrap_or_else(|_| handle.git_dir().to_path_buf());
 
-        // Reuse existing repo_id if this git_dir is already open
+        // Reuse existing repo_id if this exact Git directory is already open.
+        // Linked worktrees have distinct git directories and stay separate.
         if let Ok(guard) = self.repos.read()
             && let Some(existing) = guard
                 .values()
@@ -229,6 +310,7 @@ impl AppState {
                 repo_id: existing.repo_id.clone(),
                 info,
                 refs,
+                lifecycle: existing.lifecycle(),
             });
         }
 
@@ -241,6 +323,8 @@ impl AppState {
             canonical_git_dir,
             handle,
             sync_task: Mutex::new(None),
+            lifecycle: Mutex::new(RepoLifecycle::Suspended),
+            closed: AtomicBool::new(false),
             rebase: Mutex::new(None),
             write_lock: Arc::new(tokio::sync::Mutex::new(())),
         });
@@ -253,7 +337,67 @@ impl AppState {
             repo_id,
             info,
             refs,
+            lifecycle: RepoLifecycle::Suspended,
         })
+    }
+
+    pub fn open_repo(&self, path: &Path) -> Result<OpenedRepo> {
+        let _serial = self
+            .open_lock
+            .lock()
+            .map_err(|_| GitError::Internal("repository registry lock poisoned".into()))?;
+        self.open_repo_locked(path)
+    }
+
+    pub fn lifecycle_of(&self, repo_id: &str) -> Option<RepoLifecycle> {
+        self.repos
+            .read()
+            .ok()
+            .and_then(|guard| guard.get(repo_id).map(|ctx| ctx.lifecycle()))
+    }
+
+    /// Mark the requested repository Active and suspend all other open repositories.
+    /// Suspension stops only read resources: active Git writes and pending editor flows
+    /// keep their per-repository write lock and continue in the background.
+    pub fn set_active_repo(&self, active_repo_id: Option<&str>) -> Result<()> {
+        let repos: Vec<Arc<RepoContext>> = self
+            .repos
+            .read()
+            .map_err(|_| GitError::Internal("repository registry lock poisoned".into()))?
+            .values()
+            .cloned()
+            .collect();
+        if let Some(active_id) = active_repo_id
+            && !repos.iter().any(|ctx| ctx.repo_id == active_id)
+        {
+            return Err(GitError::InvalidInput {
+                message: format!("repository session not found: {active_id}"),
+            });
+        }
+        let mut newly_suspended = Vec::new();
+        for ctx in repos {
+            if Some(ctx.repo_id.as_str()) == active_repo_id {
+                ctx.set_lifecycle(RepoLifecycle::Active);
+            } else {
+                let was_active = ctx.lifecycle() != RepoLifecycle::Suspended;
+                ctx.set_lifecycle(RepoLifecycle::Suspended);
+                if was_active {
+                    newly_suspended.push(ctx.repo_id.clone());
+                }
+            }
+        }
+        for repo_id in newly_suspended {
+            self.release_suspended_resources(&repo_id);
+        }
+        Ok(())
+    }
+
+    /// Release read-only background resources for a suspended repository.
+    /// Never aborts a running Git write or a pending rebase editor session.
+    pub fn release_suspended_resources(&self, repo_id: &str) {
+        self.cancel_repo_tasks(repo_id);
+        self.drop_graph_sessions_for_repo(repo_id);
+        self.shutdown_history_sessions_for_repo(repo_id);
     }
 
     pub fn shutdown_rebases(&self) {
@@ -294,32 +438,28 @@ impl AppState {
             .read()
             .ok()
             .and_then(|g| g.get(repo_id).cloned())
+            .filter(|ctx| !ctx.is_closed())
             .ok_or_else(|| GitError::InvalidInput {
                 message: format!("repository session not found: {repo_id}"),
             })
     }
 
-    pub fn close_repo(&self, repo_id: &str) {
-        let removed = self
-            .repos
-            .write()
-            .ok()
-            .and_then(|mut guard| guard.remove(repo_id));
-        if let Some(ctx) = removed {
-            if let Ok(mut task) = ctx.sync_task.lock() {
-                task.take();
-            }
-            if let Some(runtime) = ctx.rebase_runtime() {
-                runtime.session.request_shutdown();
-                runtime.release_guard();
-                ctx.clear_rebase_runtime(&runtime.session_id);
-            }
-        }
+    fn drop_graph_sessions_for_repo(&self, repo_id: &str) {
         if let (Ok(mut sessions), Ok(mut order)) = (self.sessions.lock(), self.session_order.lock())
         {
-            sessions.retain(|_, entry| entry.repo_id != repo_id);
+            let removed: Vec<String> = sessions
+                .iter()
+                .filter(|(_, entry)| entry.repo_id == repo_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in removed {
+                sessions.remove(&id);
+            }
             order.retain(|id| sessions.contains_key(id));
         }
+    }
+
+    fn shutdown_history_sessions_for_repo(&self, repo_id: &str) {
         if let (Ok(mut sessions), Ok(mut order)) =
             (self.history_sessions.lock(), self.history_order.lock())
         {
@@ -337,17 +477,86 @@ impl AppState {
         }
     }
 
+    /// Close and unregister a repository. Refuses to close while a Git write task is
+    /// in progress so the UI can keep the tab and let the operation finish or be cancelled.
+    pub fn close_repo(&self, repo_id: &str) -> std::result::Result<(), SerializableError> {
+        let ctx = match self.repos.read().ok().and_then(|g| g.get(repo_id).cloned()) {
+            Some(ctx) => ctx,
+            None => return Ok(()),
+        };
+        let _write_guard = ctx.write_lock.clone().try_lock_owned().map_err(|_| {
+            GitError::CommandFailed {
+                code: ErrorCode::LockBusy,
+                message: "Cannot close this repository while a Git operation is in progress. Wait for it to finish or cancel it first.".into(),
+                command: String::new(),
+                exit_code: None,
+                stderr: String::new(),
+                retryable: true,
+            }
+            .to_serializable()
+        })?;
+
+        let removed = {
+            let mut guard = self.repos.write().map_err(|_| {
+                GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+            })?;
+            if guard
+                .get(repo_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &ctx))
+            {
+                guard.remove(repo_id)
+            } else {
+                None
+            }
+        };
+
+        ctx.mark_closed();
+        if let Ok(mut task) = ctx.sync_task.lock() {
+            task.take();
+        }
+        if let Some(runtime) = ctx.rebase_runtime() {
+            runtime.session.request_shutdown();
+            runtime.release_guard();
+            ctx.clear_rebase_runtime(&runtime.session_id);
+        }
+        self.cancel_repo_tasks(repo_id);
+        self.drop_graph_sessions_for_repo(repo_id);
+        self.shutdown_history_sessions_for_repo(repo_id);
+        drop(removed);
+        Ok(())
+    }
+
     pub fn create_graph_session(
         &self,
         repo_id: &str,
         query: GraphQuery,
     ) -> Result<Arc<GraphWalkSession>> {
-        let ctx = self.get_repo(repo_id)?;
+        let repos = self
+            .repos
+            .read()
+            .map_err(|_| GitError::Internal("repository registry lock poisoned".into()))?;
+        let Some(ctx) = repos.get(repo_id).cloned().filter(|ctx| !ctx.is_closed()) else {
+            return Err(GitError::InvalidInput {
+                message: format!("repository session not found: {repo_id}"),
+            });
+        };
         let session_id = Uuid::new_v4().to_string();
         let session = Arc::new(ctx.handle.start_graph_session(session_id.clone(), query));
 
         if let (Ok(mut sessions), Ok(mut order)) = (self.sessions.lock(), self.session_order.lock())
         {
+            // A repository has only one visible graph query at a time. Replace
+            // older sessions from the same repo (filter/search/StrictMode remount)
+            // instead of letting idle walker threads accumulate.
+            let previous: Vec<String> = sessions
+                .iter()
+                .filter(|(_, entry)| entry.repo_id == repo_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in previous {
+                sessions.remove(&id);
+            }
+            order.retain(|id| sessions.contains_key(id));
             while order.len() >= MAX_ACTIVE_GRAPH_SESSIONS {
                 if let Some(evicted) = order.pop_front() {
                     sessions.remove(&evicted);
@@ -362,19 +571,28 @@ impl AppState {
             );
             order.push_back(session_id);
         }
-
+        // Keep the read lock until registration finishes so close_repo cannot miss the session.
+        drop(repos);
         Ok(session)
     }
 
     pub fn register_history_session(&self, repo_id: &str, session: Arc<FileHistorySession>) {
         let session_id = session.session_id().to_string();
-        if let (Ok(mut sessions), Ok(mut order)) =
-            (self.history_sessions.lock(), self.history_order.lock())
-        {
-            if self.get_repo(repo_id).is_err() {
+        let repos = match self.repos.read() {
+            Ok(guard) => guard,
+            Err(_) => {
                 session.shutdown();
                 return;
             }
+        };
+        if !repos.get(repo_id).is_some_and(|ctx| !ctx.is_closed()) {
+            drop(repos);
+            session.shutdown();
+            return;
+        }
+        if let (Ok(mut sessions), Ok(mut order)) =
+            (self.history_sessions.lock(), self.history_order.lock())
+        {
             while order.len() >= MAX_ACTIVE_HISTORY_SESSIONS {
                 if let Some(evicted) = order.pop_front()
                     && let Some(entry) = sessions.remove(&evicted)
@@ -391,6 +609,7 @@ impl AppState {
             );
             order.push_back(session_id);
         }
+        drop(repos);
     }
 
     pub fn get_history_session(
@@ -444,19 +663,31 @@ impl AppState {
     }
 
     pub fn register_task(&self, task_id: &str) -> tokio::sync::watch::Receiver<bool> {
+        self.register_task_for_repo(task_id, None)
+    }
+
+    pub fn register_task_for_repo(
+        &self,
+        task_id: &str,
+        repo_id: Option<&str>,
+    ) -> tokio::sync::watch::Receiver<bool> {
         let (tx, rx) = tokio::sync::watch::channel(false);
         if let Ok(mut tasks) = self.cancel_tasks.lock() {
             if tasks.len() >= 128 {
-                // Drop already-finished senders first; active tasks are re-registered
-                // by their own cleanup path and cannot be relied on after eviction.
-                tasks.retain(|_, tx| !tx.is_closed());
+                tasks.retain(|_, entry| !entry.tx.is_closed());
             }
             if tasks.len() >= 128
                 && let Some(key) = tasks.keys().next().cloned()
             {
                 tasks.remove(&key);
             }
-            tasks.insert(task_id.to_string(), tx);
+            tasks.insert(
+                task_id.to_string(),
+                CancelTaskEntry {
+                    tx,
+                    repo_id: repo_id.map(str::to_string),
+                },
+            );
         }
         rx
     }
@@ -469,11 +700,57 @@ impl AppState {
 
     pub fn cancel_task(&self, task_id: &str) -> bool {
         if let Ok(tasks) = self.cancel_tasks.lock()
-            && let Some(tx) = tasks.get(task_id)
+            && let Some(entry) = tasks.get(task_id)
         {
-            return tx.send(true).is_ok();
+            return entry.tx.send(true).is_ok();
         }
         false
+    }
+
+    pub fn cancel_repo_tasks(&self, repo_id: &str) {
+        if let Ok(tasks) = self.cancel_tasks.lock() {
+            for entry in tasks.values() {
+                if entry.repo_id.as_deref() == Some(repo_id) {
+                    let _ = entry.tx.send(true);
+                }
+            }
+        }
+    }
+
+    pub fn registered_task_count_for_repo(&self, repo_id: &str) -> usize {
+        self.cancel_tasks
+            .lock()
+            .map(|tasks| {
+                tasks
+                    .values()
+                    .filter(|entry| entry.repo_id.as_deref() == Some(repo_id))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn graph_session_count_for_repo(&self, repo_id: &str) -> usize {
+        self.sessions
+            .lock()
+            .map(|sessions| {
+                sessions
+                    .values()
+                    .filter(|entry| entry.repo_id == repo_id)
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn history_session_count_for_repo(&self, repo_id: &str) -> usize {
+        self.history_sessions
+            .lock()
+            .map(|sessions| {
+                sessions
+                    .values()
+                    .filter(|entry| entry.repo_id == repo_id)
+                    .count()
+            })
+            .unwrap_or(0)
     }
 
     pub fn get_graph_session(&self, session_id: &str) -> Result<Arc<GraphWalkSession>> {
@@ -498,8 +775,9 @@ mod tests {
     use super::*;
     use std::process::Command;
     use tine_git::history::FileHistoryRequest;
+    use tine_git::types::GraphQuery;
 
-    fn git(dir: &Path, args: &[&str]) {
+    fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .current_dir(dir)
             .args(args)
@@ -517,6 +795,24 @@ mod tests {
             args,
             String::from_utf8_lossy(&out.stderr)
         );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn init_repo(root: &Path, file: &str, content: &str) -> String {
+        fs_create(root);
+        git(root, &["init", "-b", "main"]);
+        git(root, &["config", "user.name", "Tester"]);
+        git(root, &["config", "user.email", "tester@example.com"]);
+        std::fs::write(root.join(file), content).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "first"]);
+        std::fs::write(root.join(file), format!("{content}two\n")).unwrap();
+        git(root, &["commit", "-qam", "second"]);
+        git(root, &["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    fn fs_create(root: &Path) {
+        std::fs::create_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -534,6 +830,7 @@ mod tests {
 
         let state = AppState::new();
         let opened = state.open_repo(root).unwrap();
+        assert_eq!(opened.lifecycle, RepoLifecycle::Suspended);
         let ctx = state.get_repo(&opened.repo_id).unwrap();
         let session = Arc::new(
             FileHistorySession::start(
@@ -563,7 +860,6 @@ mod tests {
                 .is_err()
         );
 
-        // Cancellation registry: sends a cancellation signal and removes on finish.
         let rx = state.register_task("task-1");
         assert!(!*rx.borrow());
         assert!(state.cancel_task("task-1"));
@@ -571,7 +867,10 @@ mod tests {
         state.finish_task("task-1");
         assert!(!state.cancel_task("task-1"));
 
-        state.close_repo(&opened.repo_id);
+        let rx_repo = state.register_task_for_repo("task-repo", Some(&opened.repo_id));
+        assert_eq!(state.registered_task_count_for_repo(&opened.repo_id), 1);
+        state.close_repo(&opened.repo_id).unwrap();
+        assert!(*rx_repo.borrow());
         assert!(
             state
                 .get_history_session(&opened.repo_id, &session_id)
@@ -579,6 +878,7 @@ mod tests {
         );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(session.next_page(1, None).await.is_err());
+        state.finish_task("task-repo");
 
         // Session belongs-to-repo check on close.
         let opened2 = state.open_repo(root).unwrap();
@@ -602,5 +902,311 @@ mod tests {
         assert!(state.get_history_session(&opened2.repo_id, &id2).is_ok());
         state.close_history_session(&opened2.repo_id, &id2).unwrap();
         assert!(state.get_history_session(&opened2.repo_id, &id2).is_err());
+    }
+
+    #[test]
+    fn duplicate_and_alias_paths_resolve_to_one_repo_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        init_repo(&root, "f.txt", "one\n");
+        let state = AppState::new();
+        let first = state.open_repo(&root).unwrap();
+        let subdir = root.join("nested");
+        std::fs::create_dir_all(&subdir).unwrap();
+        let dot_alias = root.join(".");
+        let absolute_alias = std::fs::canonicalize(&dot_alias).unwrap();
+        let second = state.open_repo(&subdir).unwrap();
+        let third = state.open_repo(&absolute_alias).unwrap();
+        assert_eq!(first.repo_id, second.repo_id);
+        assert_eq!(first.repo_id, third.repo_id);
+        assert_eq!(state.repos.read().unwrap().len(), 1);
+
+        let relative_dir = dir.path();
+        let original = std::env::current_dir().unwrap();
+        // Avoid changing process cwd while other tests run; use an explicit ./ path through gix when possible.
+        let _ = (relative_dir, original);
+    }
+
+    #[test]
+    fn same_name_repos_and_linked_worktrees_keep_distinct_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("one").join("same");
+        let b = dir.path().join("two").join("same");
+        init_repo(&a, "file.txt", "a\n");
+        init_repo(&b, "file.txt", "b\n");
+        let worktree = dir.path().join("worktree-same");
+        git(
+            &a,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "wt-branch",
+                worktree.to_str().unwrap(),
+            ],
+        );
+
+        let state = AppState::new();
+        let open_a = state.open_repo(&a).unwrap();
+        let open_b = state.open_repo(&b).unwrap();
+        let open_wt = state.open_repo(&worktree).unwrap();
+        assert_ne!(open_a.repo_id, open_b.repo_id);
+        assert_ne!(open_a.repo_id, open_wt.repo_id);
+        assert_ne!(open_b.repo_id, open_wt.repo_id);
+        assert_eq!(open_a.info.name, "same");
+        assert_eq!(open_b.info.name, "same");
+        assert_ne!(open_a.info.git_dir, open_wt.info.git_dir);
+
+        // Closing one repo must not affect the others or allow cross-repo ids.
+        state.close_repo(&open_a.repo_id).unwrap();
+        assert!(state.get_repo(&open_a.repo_id).is_err());
+        assert!(state.get_repo(&open_b.repo_id).is_ok());
+        assert!(state.get_repo(&open_wt.repo_id).is_ok());
+        // Reopening a closed repo gets a new runtime id but same stable path identity.
+        let reopen_a = state.open_repo(&a).unwrap();
+        assert_ne!(reopen_a.repo_id, open_a.repo_id);
+        assert_eq!(reopen_a.info.root_path, open_a.info.root_path);
+    }
+
+    #[test]
+    fn paths_with_unicode_spaces_and_special_chars_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("项目 空格 [特殊] & 'quote'");
+        init_repo(&root, "文件 名.txt", "hello\n");
+        let state = AppState::new();
+        let opened = state.open_repo(&root).unwrap();
+        assert_eq!(opened.info.name, "项目 空格 [特殊] & 'quote'");
+        assert!(opened.info.root_path.contains("项目 空格"));
+        assert!(state.get_repo(&opened.repo_id).is_ok());
+    }
+
+    #[test]
+    fn nonexistent_and_non_repo_paths_fail_without_registering() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("does-not-exist");
+        let not_repo = dir.path().join("plain-dir");
+        std::fs::create_dir_all(&not_repo).unwrap();
+        let state = AppState::new();
+        assert!(state.open_repo(&missing).is_err());
+        assert!(state.open_repo(&not_repo).is_err());
+        assert_eq!(state.repos.read().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn per_repo_write_locks_are_independent_and_close_rejects_active_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        init_repo(&a, "f.txt", "a\n");
+        init_repo(&b, "f.txt", "b\n");
+        let state = AppState::new();
+        let open_a = state.open_repo(&a).unwrap();
+        let open_b = state.open_repo(&b).unwrap();
+        let ctx_a = state.get_repo(&open_a.repo_id).unwrap();
+        let ctx_b = state.get_repo(&open_b.repo_id).unwrap();
+        let guard_a = ctx_a.try_write_owned().unwrap();
+        assert!(ctx_a.try_write().is_err());
+        // B's lock is independent even while A is writing.
+        let guard_b = ctx_b.try_write().unwrap();
+        drop(guard_b);
+
+        let close_err = state.close_repo(&open_a.repo_id).unwrap_err();
+        assert_eq!(close_err.code, ErrorCode::LockBusy);
+        assert!(state.get_repo(&open_a.repo_id).is_ok());
+        assert!(state.close_repo(&open_b.repo_id).is_ok());
+
+        drop(guard_a);
+        assert!(state.close_repo(&open_a.repo_id).is_ok());
+        assert!(state.get_repo(&open_a.repo_id).is_err());
+    }
+
+    #[tokio::test]
+    async fn suspend_cleans_only_read_sessions_and_keeps_active_work_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        init_repo(&a, "f.txt", "a\n");
+        init_repo(&b, "f.txt", "b\n");
+        let state = AppState::new();
+        let open_a = state.open_repo(&a).unwrap();
+        let open_b = state.open_repo(&b).unwrap();
+        state.set_active_repo(Some(&open_a.repo_id)).unwrap();
+        assert_eq!(
+            state.lifecycle_of(&open_a.repo_id),
+            Some(RepoLifecycle::Active)
+        );
+        assert_eq!(
+            state.lifecycle_of(&open_b.repo_id),
+            Some(RepoLifecycle::Suspended)
+        );
+
+        let graph_a = state
+            .create_graph_session(&open_a.repo_id, GraphQuery::default())
+            .unwrap();
+        let ctx_a = state.get_repo(&open_a.repo_id).unwrap();
+        let history_a = Arc::new(
+            FileHistorySession::start(
+                state.runner(),
+                &ctx_a.handle,
+                &ctx_a.repo_path(),
+                &FileHistoryRequest {
+                    start_oid: None,
+                    path: "f.txt".into(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        state.register_history_session(&open_a.repo_id, Arc::clone(&history_a));
+        let task_a = state.register_task_for_repo("read-a", Some(&open_a.repo_id));
+        assert_eq!(state.graph_session_count_for_repo(&open_a.repo_id), 1);
+        assert_eq!(state.history_session_count_for_repo(&open_a.repo_id), 1);
+
+        // A background write lock held by A must survive suspension.
+        let write_a = ctx_a.try_write_owned().unwrap();
+        state.set_active_repo(Some(&open_b.repo_id)).unwrap();
+        assert_eq!(
+            state.lifecycle_of(&open_a.repo_id),
+            Some(RepoLifecycle::Suspended)
+        );
+        assert_eq!(
+            state.lifecycle_of(&open_b.repo_id),
+            Some(RepoLifecycle::Active)
+        );
+        assert_eq!(state.graph_session_count_for_repo(&open_a.repo_id), 0);
+        assert_eq!(state.history_session_count_for_repo(&open_a.repo_id), 0);
+        assert!(*task_a.borrow());
+        assert!(state.get_graph_session(graph_a.session_id()).is_err());
+
+        // B remains independently writable while A is suspended with its write lock held.
+        let ctx_b = state.get_repo(&open_b.repo_id).unwrap();
+        let write_b = ctx_b.try_write_owned().unwrap();
+        drop(write_b);
+
+        // Closing suspended A is rejected while its write lock is held.
+        assert!(state.close_repo(&open_a.repo_id).is_err());
+        drop(write_a);
+        assert!(state.close_repo(&open_a.repo_id).is_ok());
+        assert!(state.close_repo(&open_b.repo_id).is_ok());
+        assert!(state.repos.read().unwrap().is_empty());
+    }
+
+    #[test]
+    fn closing_repo_keeps_paused_on_disk_git_operation_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs_create(&root);
+        git(&root, &["init", "-b", "main"]);
+        git(&root, &["config", "user.name", "Tester"]);
+        git(&root, &["config", "user.email", "tester@example.com"]);
+        std::fs::write(root.join("conflict.txt"), "base\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "base"]);
+        git(&root, &["checkout", "-q", "-b", "side"]);
+        std::fs::write(root.join("conflict.txt"), "side\n").unwrap();
+        git(&root, &["commit", "-qam", "side"]);
+        git(&root, &["checkout", "-q", "main"]);
+        std::fs::write(root.join("conflict.txt"), "main\n").unwrap();
+        git(&root, &["commit", "-qam", "main"]);
+        let output = Command::new("git")
+            .current_dir(&root)
+            .args(["merge", "side"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let status_before = git(&root, &["status", "--porcelain=v2"]);
+        let index_before = std::fs::read(root.join(".git/index")).unwrap();
+
+        let state = AppState::new();
+        let opened = state.open_repo(&root).unwrap();
+        assert_eq!(opened.info.state, tine_git::types::RepoState::Merging);
+        // Paused on-disk Git operations do not hold the Tine write lock and may be closed.
+        state.close_repo(&opened.repo_id).unwrap();
+        assert!(state.get_repo(&opened.repo_id).is_err());
+        assert_eq!(git(&root, &["status", "--porcelain=v2"]), status_before);
+        assert_eq!(
+            std::fs::read(root.join(".git/index")).unwrap(),
+            index_before
+        );
+        assert!(root.join(".git/MERGE_HEAD").exists());
+        let reopened = state.open_repo(&root).unwrap();
+        assert_eq!(reopened.info.state, tine_git::types::RepoState::Merging);
+        assert_eq!(git(&root, &["status", "--porcelain=v2"]), status_before);
+    }
+
+    #[tokio::test]
+    async fn closing_repo_drops_graph_sessions_and_blocks_stale_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        init_repo(&root, "f.txt", "a\n");
+        let state = AppState::new();
+        let opened = state.open_repo(&root).unwrap();
+        let session = state
+            .create_graph_session(&opened.repo_id, GraphQuery::default())
+            .unwrap();
+        assert_eq!(state.graph_session_count_for_repo(&opened.repo_id), 1);
+        let page = session.next_page(10).await.unwrap();
+        assert_eq!(page.rows.len(), 2);
+        // Replacing the query for the same repository drops the old session.
+        let replacement = state
+            .create_graph_session(
+                &opened.repo_id,
+                GraphQuery {
+                    search: Some("seed".into()),
+                    ..GraphQuery::default()
+                },
+            )
+            .unwrap();
+        assert_ne!(replacement.session_id(), session.session_id());
+        assert!(state.get_graph_session(session.session_id()).is_err());
+        assert_eq!(state.graph_session_count_for_repo(&opened.repo_id), 1);
+        state.close_repo(&opened.repo_id).unwrap();
+        assert_eq!(state.graph_session_count_for_repo(&opened.repo_id), 0);
+        assert!(state.get_graph_session(replacement.session_id()).is_err());
+        assert!(state.get_repo(&opened.repo_id).is_err());
+        assert!(
+            state
+                .create_graph_session(&opened.repo_id, GraphQuery::default())
+                .is_err()
+        );
+        // Reopening creates a fresh runtime id and can be closed again cleanly.
+        let reopened = state.open_repo(&root).unwrap();
+        assert_ne!(reopened.repo_id, opened.repo_id);
+        assert!(
+            state
+                .create_graph_session(&reopened.repo_id, GraphQuery::default())
+                .is_ok()
+        );
+        state.close_repo(&reopened.repo_id).unwrap();
+        assert_eq!(state.graph_session_count_for_repo(&reopened.repo_id), 0);
+    }
+
+    #[tokio::test]
+    async fn closing_repo_during_slow_history_registration_leaves_no_orphan_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        init_repo(&root, "f.txt", "a\n");
+        let state = Arc::new(AppState::new());
+        let opened = state.open_repo(&root).unwrap();
+        let ctx = state.get_repo(&opened.repo_id).unwrap();
+        let session = Arc::new(
+            FileHistorySession::start(
+                state.runner(),
+                &ctx.handle,
+                &ctx.repo_path(),
+                &FileHistoryRequest {
+                    start_oid: None,
+                    path: "f.txt".into(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let state_clone = Arc::clone(&state);
+        let repo_id = opened.repo_id.clone();
+        state_clone.close_repo(&repo_id).unwrap();
+        state.register_history_session(&repo_id, session);
+        assert_eq!(state.history_session_count_for_repo(&repo_id), 0);
+        assert!(state.repos.read().unwrap().get(&repo_id).is_none());
     }
 }

@@ -362,6 +362,34 @@ sequenceDiagram
    - `git log --follow` 遵循 Git 原生重命名启发式（默认 -M 50%），复制记录不默认跨复制追踪，且 Git `--follow` 的默认历史简化可能省略部分合并提交；Previous Revision 对重写/新增行只提供带提示的近似版本定位，不声称精确行号；Shallow Clone boundary 行无 previous；工作区 Blame 仅支持已跟踪普通文本文件，Bare 仓库仅支持已提交版本只读浏览；`-C` 检测成本高需用户主动启用；大文件超过硬上限只能拒绝加载。
    - 本阶段不包含目录级/多文件历史聚合、任意提交间高级比较工作台、在线 PR/代码托管链接、编辑器功能或 M3 其他能力。
 
+### 4.9 多仓库工作区、每仓库状态与后台挂起（M3 Part 1 实现）
+
+M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数据见 [M3 Part 1 实现记录](m3-part1-workspaces.md)。
+
+1. **前端状态分层**：
+   - `uiStore` 保存 `openRepos`、`activeRepoId`、`RepoWorkspaceState`（按 `repoId` 索引）、标签运行指标和每仓库错误；每个仓库独立维护主视图、Graph scope/sort/search、选中提交、Graph 滚动/锚点、Changes 选择/滚动、提交草稿、Amend HEAD+分支快照、Diff 模式、Commit Detail 文件、Sidebar 展开/滚动和面板尺寸。
+   - `historyStore` 按仓库保存当前/挂起的 File History/Blame 轻量导航快照；Session ID、分页 cursor、大对象和 `forceLarge` 标记在挂起时释放，切回时重新建立会话。
+   - TanStack Query 的所有仓库数据包含 `repoId`；挂起时取消该仓库只读 Query 并移除 Graph/Diff/FileHistory/Blame/Historical/Conflict 等重查询缓存，不清空其他仓库或全局 Query Cache。
+   - 只渲染激活仓库的 React 工作区；不通过隐藏挂载所有仓库组件来保留状态。
+2. **后端生命周期**：
+   - `RepoContext` 增加 Active/Suspended/Closed 状态、`closed` 标记、独立写锁、Rebase 运行时和同步任务元数据；`AppState` 统一管理 Graph/History Session、任务取消表和配置存储。
+   - `set_active_repo` 在切换时只释放被挂起仓库的只读资源：Graph Session、File History Session 和只读任务；绝不在挂起或关闭时中止正在执行的 Git 写操作。
+   - 关闭仓库先尝试取得该仓库写锁；若有正在执行的写任务或等待中的 Rebase 编辑器，返回 `lockBusy` 并保留标签；暂停的可恢复 Git 操作只关闭 Tine Session，不修改磁盘上的 Git 操作。
+   - 已关闭仓库的延迟结果通过 `closed` 标记、`repoId` 归属检查、前端 Query 移除和“仓库仍打开”事件校验被丢弃。
+3. **单活文件监听与竞态**：
+   - 全应用仍只保留一个递归工作区 watcher；前端激活时递增 `watchSeq`，后端只接受更大序列；替换时停止并 join 旧 watcher 后才启动新 watcher。
+   - `repo://changed` 事件携带 `watchSeq`，前端同时校验激活仓库和序列，解决快速 A→B→A 时异步注册顺序导致的错误监听/旧事件串仓。
+   - 切回仓库后主动补刷 status/overview/refs/graph/diff/rebaseState 等一次，不自动 Fetch 或执行写操作。
+4. **配置持久化**：
+   - 使用 Tauri `app_config_dir()/repos.json`（版本 1）：最近仓库、收藏与分组、`openTabs`/`activeTabPath`、`restoreWorkspace`、轻量 `workspaces` 快照和预留 `repoSettings.proxy`。
+   - 使用临时文件 + `sync_all` + 原子 `rename`（Unix 额外目录 fsync）；后端互斥串行写入，前端 350ms 防抖与 single-flight 合并高频更新。
+   - 损坏/未来版本配置保留 `repos.json.corrupt-*` 备份并安全回退；支持旧版本字段与 localStorage `tine:recent-repos:v1` 迁移；失效路径保留在最近/收藏中并在 UI 标记为不可用。
+   - 不持久化运行时 repoId、Session ID、分页 cursor、完整 Diff/Blame/文件内容、提交草稿、冲突编辑内容或危险确认状态。
+5. **快捷键、快速切换与保护**：
+   - `Ctrl+K` 快速切换器合并已打开、收藏、最近仓库，支持关键词/路径搜索、方向键、Enter、Esc 和同名路径区分。
+   - `Ctrl+Tab` / `Ctrl+Shift+Tab`、`Ctrl+W`、`Ctrl+1..9`、`Ctrl+K`、`Ctrl+O`；编辑框、CodeMirror、模态、右键菜单和 IME 组合状态下禁用全局快捷键；Linux WebKit 的 `ISO_Left_Tab` 兼容。
+   - `conflictGuard` 扩展为批量检查：Close Others/Close Tabs to the Right/关闭应用先检查所有受影响仓库，取消时不关闭任何标签；关闭失败时冲突编辑器不卸载、编辑内容保留。
+
 ## 5. 前端架构设计
 
 ### 5.1 技术栈

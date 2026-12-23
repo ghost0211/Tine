@@ -5,6 +5,7 @@ import { ipc, normalizeAppError } from "@/lib/ipc";
 import { formatCommitTime } from "@/lib/format";
 import { refreshRepo } from "@/lib/repoRefresh";
 import type { StashAction, StashEntry } from "@/lib/types";
+import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { ActionDialog, field } from "./ActionDialog";
 
@@ -18,7 +19,14 @@ const hints = {
 
 export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boolean }) {
   const client = useQueryClient();
-  const [open, setOpen] = useState(true);
+  const workspace = useUiStore(
+    (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
+  );
+  const open = workspace.sidebarExpanded.stashes ?? true;
+  const setOpen = (next: boolean) =>
+    useUiStore.getState().updateWorkspace(repoId, {
+      sidebarExpanded: { ...workspace.sidebarExpanded, stashes: next },
+    });
   const [choice, setChoice] = useState<Choice | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: entries = [], error } = useQuery({
@@ -26,7 +34,7 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
     queryFn: () => ipc.listStashes(repoId),
     staleTime: 15000,
   });
-  const setError = useUiStore((s) => s.setLastError);
+
   async function submit(form: FormData) {
     if (!choice) return;
     const action: StashAction =
@@ -39,13 +47,13 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
           }
         : { kind: choice.kind, index: choice.entry.index, oid: choice.entry.oid };
     setBusy(true);
-    setError(null);
+    useUiStore.getState().setRepoError(repoId, null);
     try {
       await ipc.applyStashAction(repoId, action);
       if (choice.kind === "apply" || choice.kind === "pop")
-        useUiStore.getState().setActiveView("changes");
+        useUiStore.getState().updateWorkspace(repoId, { activeView: "changes" });
     } catch (err) {
-      setError(normalizeAppError(err));
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
     } finally {
       // A failed pop can still leave conflicts in the worktree.
       await refreshRepo(client, repoId);

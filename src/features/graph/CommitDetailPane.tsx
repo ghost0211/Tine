@@ -11,7 +11,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
 import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
 import {
@@ -20,6 +20,7 @@ import {
 } from "@/features/history/historyModel";
 import { startCommitFileHistory } from "@/features/history/openHistory";
 import { formatExactDate, statusBadgeMeta } from "@/lib/format";
+import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { CommitFileChange, DiffTarget } from "@/lib/types";
@@ -30,6 +31,7 @@ interface CommitDetailPaneProps {
   onClose: () => void;
   onCherryPick: (oid: string) => void;
   onRevert: (oid: string) => void;
+  onUnavailable?: (message: string) => void;
 }
 
 export function CommitDetailPane({
@@ -38,13 +40,21 @@ export function CommitDetailPane({
   onClose,
   onCherryPick,
   onRevert,
+  onUnavailable,
 }: CommitDetailPaneProps) {
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const workspace = useUiStore(
+    (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
+  );
+  const updateWorkspace = useUiStore((s) => s.updateWorkspace);
+  const selectedPath = workspace.commitDetailSelectedPath;
+  const setSelectedPath = (path: string | null) =>
+    updateWorkspace(repoId, { commitDetailSelectedPath: path });
   const [fileMenu, setFileMenu] = useState<{
     file: CommitFileChange;
     x: number;
     y: number;
   } | null>(null);
+  const unavailableNotifiedRef = useRef<string | null>(null);
   const headOid = useUiStore(
     (s) => s.openRepos.find((r) => r.repoId === repoId)?.info.headOid ?? null,
   );
@@ -56,20 +66,44 @@ export function CommitDetailPane({
     staleTime: 60_000,
   });
 
-  const pendingFile = useUiStore((s) => s.pendingCommitFile);
+  const pendingFile = workspace.pendingCommitFile;
   useEffect(() => {
     setFileMenu(null);
-    if (!detail || detail.files.length === 0) {
-      setSelectedPath(null);
+    if (!detail) return;
+    if (detail.files.length === 0) {
+      if (selectedPath !== null) setSelectedPath(null);
       return;
     }
     const restored = pendingFile?.oid === oid ? pendingFile.path : null;
-    if (pendingFile) useUiStore.setState({ pendingCommitFile: null });
-    setSelectedPath((prev) => {
-      const path = restored ?? prev;
-      return path && detail.files.some((f) => f.path === path) ? path : detail.files[0].path;
-    });
-  }, [detail, oid, pendingFile]);
+    if (pendingFile) {
+      updateWorkspace(repoId, { pendingCommitFile: null });
+    }
+    const candidate = restored ?? selectedPath;
+    const next =
+      candidate && detail.files.some((file) => file.path === candidate)
+        ? candidate
+        : detail.files[0].path;
+    if (next !== selectedPath) setSelectedPath(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail, oid, pendingFile, selectedPath, repoId]);
+
+  useEffect(() => {
+    if (!error) {
+      unavailableNotifiedRef.current = null;
+      return;
+    }
+    const appError = normalizeAppError(error);
+    if (
+      appError.code === "invalidInput" &&
+      /commit/i.test(appError.message) &&
+      unavailableNotifiedRef.current !== oid
+    ) {
+      unavailableNotifiedRef.current = oid;
+      onUnavailable?.(
+        `The selected commit ${oid.slice(0, 7)} is no longer available. Selection was cleared.`,
+      );
+    }
+  }, [error, oid, onUnavailable]);
 
   const selectedFile = useMemo(
     () => detail?.files.find((file) => file.path === selectedPath) ?? null,
@@ -194,7 +228,13 @@ export function CommitDetailPane({
           </button>
           <button
             type="button"
-            onClick={() => void ipc.copyText(oid).catch((err) => useUiStore.getState().setLastError(normalizeAppError(err)))}
+            onClick={() =>
+              void ipc.copyText(oid).catch((err) =>
+                useUiStore
+                  .getState()
+                  .setRepoError(repoId, normalizeAppError(err)),
+              )
+            }
             className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
             title="Copy full commit SHA"
           >

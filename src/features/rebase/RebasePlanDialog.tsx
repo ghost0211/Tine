@@ -12,7 +12,7 @@ import {
 import { type DragEvent, type KeyboardEvent, useMemo, useState } from "react";
 import { refreshRepo } from "@/lib/repoRefresh";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import type { RebasePlan, RebasePlanEntry, RebaseTodoAction } from "@/lib/types";
+import type { AppError, RebasePlan, RebasePlanEntry, RebaseTodoAction } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import {
   REBASE_ACTIONS,
@@ -30,7 +30,8 @@ interface RebasePlanDialogProps {
 
 export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
   const queryClient = useQueryClient();
-  const setLastError = useUiStore((s) => s.setLastError);
+  const setLastError = (error: AppError | null) =>
+    useUiStore.getState().setRepoError(repoId, error);
   const [entries, setEntries] = useState<RebasePlanEntry[]>(() =>
     plan.entries.map((entry) => ({ ...entry })),
   );
