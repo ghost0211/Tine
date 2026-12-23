@@ -262,7 +262,7 @@ fn parse_progress(message: &str) -> Progress {
 }
 
 // Git overwrites progress lines with CR. Keep diagnostics while bounding IPC traffic and memory.
-async fn read_progress(
+pub(crate) async fn read_progress(
     mut stream: impl AsyncRead + Unpin,
     mut report: impl FnMut(Progress),
 ) -> std::io::Result<String> {
@@ -535,7 +535,7 @@ pub fn classify_network_error(
     (NetworkErrorKind::Unknown, code, redact_text(&first_line))
 }
 
-fn spawn_network_command(
+pub(crate) fn spawn_network_command(
     runner: &GitCommandRunner,
     repo: &Path,
     proxy_spec: &ProxyCommandSpec,

@@ -3,6 +3,7 @@ pub mod config;
 pub mod conflict;
 pub mod history;
 pub mod rebase;
+pub mod submodule;
 
 use std::path::PathBuf;
 use std::sync::Arc;

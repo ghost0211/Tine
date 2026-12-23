@@ -8,4 +8,5 @@ pub mod parse;
 pub mod patch;
 pub mod read;
 pub mod rebase;
+pub mod submodule;
 pub mod types;

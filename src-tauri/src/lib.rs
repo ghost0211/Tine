@@ -96,6 +96,18 @@ pub fn run() {
             commands::history::get_historical_file,
             commands::history::get_historical_file_diff,
             commands::history::cancel_git_task,
+            commands::submodule::list_submodules,
+            commands::submodule::get_submodule_detail,
+            commands::submodule::preview_submodule_sync,
+            commands::submodule::init_submodule,
+            commands::submodule::update_submodule,
+            commands::submodule::batch_update_submodules,
+            commands::submodule::sync_submodules,
+            commands::submodule::add_submodule,
+            commands::submodule::deinit_submodule,
+            commands::submodule::remove_submodule,
+            commands::submodule::verify_submodule_open_path,
+            commands::submodule::cancel_submodule_task,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tine application");

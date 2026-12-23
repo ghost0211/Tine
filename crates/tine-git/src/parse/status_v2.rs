@@ -91,6 +91,11 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
                 index_status: FileChangeKind::Untracked,
                 worktree_status: FileChangeKind::Untracked,
                 is_submodule: false,
+                submodule_commit_changed: false,
+                submodule_modified: false,
+                submodule_untracked: false,
+                head_oid: None,
+                index_oid: None,
             });
             continue;
         }
@@ -105,12 +110,19 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
             if parts.len() == 9 {
                 let xy = parts[1].as_bytes();
                 if xy.len() == 2 {
+                    let sub = parts[2].as_bytes();
+                    let is_submodule = sub.first() == Some(&b'S');
                     let entry = StatusEntry {
                         path: parts[8].to_string(),
                         orig_path: None,
                         index_status: parse_change_char(xy[0]),
                         worktree_status: parse_change_char(xy[1]),
-                        is_submodule: parts[2].starts_with('S'),
+                        is_submodule,
+                        submodule_commit_changed: is_submodule && sub.get(1) == Some(&b'C'),
+                        submodule_modified: is_submodule && sub.get(2) == Some(&b'M'),
+                        submodule_untracked: is_submodule && sub.get(3) == Some(&b'U'),
+                        head_oid: is_submodule.then(|| non_zero_oid(parts[6])).flatten(),
+                        index_oid: is_submodule.then(|| non_zero_oid(parts[7])).flatten(),
                     };
                     push_staged_or_unstaged(&mut summary, entry);
                 }
@@ -127,12 +139,19 @@ pub fn parse_status_v2_z(input: &[u8]) -> StatusSummary {
             if parts.len() == 10 {
                 let xy = parts[1].as_bytes();
                 if xy.len() == 2 {
+                    let sub = parts[2].as_bytes();
+                    let is_submodule = sub.first() == Some(&b'S');
                     let entry = StatusEntry {
                         path: parts[9].to_string(),
                         orig_path,
                         index_status: parse_change_char(xy[0]),
                         worktree_status: parse_change_char(xy[1]),
-                        is_submodule: parts[2].starts_with('S'),
+                        is_submodule,
+                        submodule_commit_changed: is_submodule && sub.get(1) == Some(&b'C'),
+                        submodule_modified: is_submodule && sub.get(2) == Some(&b'M'),
+                        submodule_untracked: is_submodule && sub.get(3) == Some(&b'U'),
+                        head_oid: is_submodule.then(|| non_zero_oid(parts[6])).flatten(),
+                        index_oid: is_submodule.then(|| non_zero_oid(parts[7])).flatten(),
                     };
                     push_staged_or_unstaged(&mut summary, entry);
                 }
@@ -230,6 +249,11 @@ mod tests {
         assert_eq!(status.unstaged[0].path, "src/main file.rs");
         assert_eq!(status.unstaged[1].path, "libs/sub");
         assert!(status.unstaged[1].is_submodule);
+        assert!(!status.unstaged[1].submodule_commit_changed);
+        assert!(status.unstaged[1].submodule_modified);
+        assert!(!status.unstaged[1].submodule_untracked);
+        assert_eq!(status.unstaged[1].head_oid.as_deref(), Some("111111"));
+        assert_eq!(status.unstaged[1].index_oid.as_deref(), Some("111111"));
 
         assert_eq!(status.untracked.len(), 1);
         assert_eq!(status.untracked[0].path, "未追踪 文件.txt");

@@ -156,6 +156,13 @@ pub async fn discard_files(
     }
     for p in tracked_paths.iter().chain(untracked_paths) {
         validate_repo_relative_path(p)?;
+        if crate::submodule::discover::is_index_gitlink(runner, workdir, p).await? {
+            return Err(GitError::InvalidInput {
+                message: format!(
+                    "Cannot discard submodule '{p}' as a regular file. Use Submodules actions (Update / Deinit / Remove) instead."
+                ),
+            });
+        }
         // A file may have become a directory since the last status refresh.
         // Even literal pathspecs would apply recursively to its contents.
         match tokio::fs::symlink_metadata(workdir.join(p)).await {

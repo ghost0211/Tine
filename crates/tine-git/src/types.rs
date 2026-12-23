@@ -93,6 +93,16 @@ pub struct StatusEntry {
     pub index_status: FileChangeKind,
     pub worktree_status: FileChangeKind,
     pub is_submodule: bool,
+    #[serde(default)]
+    pub submodule_commit_changed: bool,
+    #[serde(default)]
+    pub submodule_modified: bool,
+    #[serde(default)]
+    pub submodule_untracked: bool,
+    #[serde(default)]
+    pub head_oid: Option<String>,
+    #[serde(default)]
+    pub index_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

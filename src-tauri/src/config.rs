@@ -11,6 +11,7 @@ use serde_json::Value;
 use tine_git::cli::proxy::{
     ProxyConfig, ProxyConfigResolution, ProxyMode, parse_proxy_config_value, redact_text,
 };
+use tine_git::submodule::ExplicitProxyEntry;
 
 pub const REPO_CONFIG_VERSION: u32 = 1;
 pub const CONFIG_FILE_NAME: &str = "repos.json";
@@ -858,6 +859,81 @@ impl ConfigStore {
             }
         }
         self.persist_locked(&mut state, config)
+    }
+
+    /// Returns a consistent snapshot of the parent proxy resolution and all explicit
+    /// proxy entries keyed by normalized path so async submodule operations never hold
+    /// the config mutex across `.await` boundaries.
+    pub fn submodule_proxy_snapshot(
+        &self,
+        parent_repo_path: &str,
+    ) -> (ProxyConfigResolution, BTreeMap<String, ExplicitProxyEntry>) {
+        let parent_key = normalize_path_string(parent_repo_path);
+        let Ok(state) = self.state.lock() else {
+            return (
+                ProxyConfigResolution::Invalid {
+                    reason: "Cannot access repository network settings.".into(),
+                },
+                BTreeMap::new(),
+            );
+        };
+        if !state.loaded {
+            return (
+                ProxyConfigResolution::Invalid {
+                    reason: "Repository network settings could not be loaded.".into(),
+                },
+                BTreeMap::new(),
+            );
+        }
+        let parent_res = parse_proxy_config_value(
+            state
+                .config
+                .repo_settings
+                .get(&parent_key)
+                .and_then(|s| s.proxy.as_ref()),
+        );
+        let mut overrides = BTreeMap::new();
+        for (k, settings) in &state.config.repo_settings {
+            let entry = match settings.proxy.as_ref() {
+                None | Some(Value::Null) => continue,
+                Some(value) => match parse_proxy_config_value(Some(value)) {
+                    ProxyConfigResolution::Valid(cfg) => ExplicitProxyEntry::Configured(cfg),
+                    ProxyConfigResolution::Invalid { reason } => {
+                        ExplicitProxyEntry::Invalid { reason }
+                    }
+                },
+            };
+            overrides.insert(normalize_path_string(k), entry);
+        }
+        (parent_res, overrides)
+    }
+
+    /// Reads the explicit proxy override entry for a repository path (distinguishing
+    /// "not configured" from an explicit override or invalid/unloaded configuration).
+    pub fn explicit_repo_proxy_entry(&self, repo_path: &str) -> ExplicitProxyEntry {
+        let key = normalize_path_string(repo_path);
+        let Ok(state) = self.state.lock() else {
+            return ExplicitProxyEntry::Invalid {
+                reason: "Cannot access repository network settings.".into(),
+            };
+        };
+        if !state.loaded {
+            return ExplicitProxyEntry::Invalid {
+                reason: "Repository network settings could not be loaded.".into(),
+            };
+        }
+        let raw = state
+            .config
+            .repo_settings
+            .get(&key)
+            .and_then(|s| s.proxy.as_ref());
+        match raw {
+            None | Some(Value::Null) => ExplicitProxyEntry::NotConfigured,
+            Some(value) => match parse_proxy_config_value(Some(value)) {
+                ProxyConfigResolution::Valid(cfg) => ExplicitProxyEntry::Configured(cfg),
+                ProxyConfigResolution::Invalid { reason } => ExplicitProxyEntry::Invalid { reason },
+            },
+        }
     }
 
     /// Reads the effective proxy configuration resolution for a repository path.

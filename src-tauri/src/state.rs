@@ -244,6 +244,7 @@ struct CancelTaskEntry {
 pub struct AppState {
     repos: RwLock<HashMap<String, Arc<RepoContext>>>,
     open_lock: Mutex<()>,
+    busy_submodule_paths: Mutex<HashMap<PathBuf, String>>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     session_order: Mutex<VecDeque<String>>,
     history_sessions: Mutex<HashMap<String, HistorySessionEntry>>,
@@ -254,11 +255,38 @@ pub struct AppState {
     config_store: RwLock<Option<SharedConfigStore>>,
 }
 
+/// Lease holding write locks across a parent repository and any open affected
+/// submodule tabs, while reserving the target path(s) against concurrent `open_repo`.
+pub struct SubmoduleWriteLease {
+    state: Arc<AppState>,
+    locked_paths: Vec<PathBuf>,
+    _guards: Vec<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for SubmoduleWriteLease {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.state.busy_submodule_paths.lock() {
+            for path in &self.locked_paths {
+                busy.remove(path);
+            }
+        }
+    }
+}
+
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a == b || a.starts_with(b) || b.starts_with(a)
+}
+
+fn canonical_or_raw(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 impl AppState {
     pub fn new() -> Self {
         Self {
             repos: RwLock::new(HashMap::new()),
             open_lock: Mutex::new(()),
+            busy_submodule_paths: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             session_order: Mutex::new(VecDeque::new()),
             history_sessions: Mutex::new(HashMap::new()),
@@ -335,6 +363,23 @@ impl AppState {
             });
         }
 
+        let target_work_or_git =
+            canonical_or_raw(handle.workdir().unwrap_or_else(|| handle.git_dir()));
+        if let Ok(busy) = self.busy_submodule_paths.lock()
+            && busy
+                .keys()
+                .any(|reserved| paths_overlap(&target_work_or_git, reserved))
+        {
+            return Err(GitError::CommandFailed {
+                code: ErrorCode::LockBusy,
+                message: "A submodule operation is currently modifying this path. Wait for it to finish or cancel it before opening the repository.".into(),
+                command: String::new(),
+                exit_code: None,
+                stderr: String::new(),
+                retryable: true,
+            });
+        }
+
         let info = handle.repo_info()?;
         let refs = handle.list_refs()?;
         let repo_id = Uuid::new_v4().to_string();
@@ -368,6 +413,134 @@ impl AppState {
             .lock()
             .map_err(|_| GitError::Internal("repository registry lock poisoned".into()))?;
         self.open_repo_locked(path)
+    }
+
+    /// Acquires deadlock-free write locks across the parent repository and every open
+    /// submodule tab overlapping `target_paths`, and reserves those paths against
+    /// concurrent `open_repo` calls until the returned lease is dropped.
+    pub fn try_acquire_submodule_write_lease(
+        self: &Arc<Self>,
+        parent_repo_id: &str,
+        target_paths: &[PathBuf],
+        reject_open_submodules: bool,
+    ) -> std::result::Result<SubmoduleWriteLease, SerializableError> {
+        let _serial = self.open_lock.lock().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let canonical_targets: Vec<PathBuf> =
+            target_paths.iter().map(|p| canonical_or_raw(p)).collect();
+
+        // Reject if any target overlaps an already-active submodule operation.
+        {
+            let busy = self.busy_submodule_paths.lock().map_err(|_| {
+                GitError::Internal("submodule path lock poisoned".into()).to_serializable()
+            })?;
+            for target in &canonical_targets {
+                if busy.keys().any(|existing| paths_overlap(target, existing)) {
+                    return Err(GitError::CommandFailed {
+                        code: ErrorCode::LockBusy,
+                        message: "Another submodule operation is already modifying this path. Wait for it to finish or cancel it first.".into(),
+                        command: String::new(),
+                        exit_code: None,
+                        stderr: String::new(),
+                        retryable: true,
+                    }
+                    .to_serializable());
+                }
+            }
+        }
+
+        let repos = self.repos.read().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let parent_ctx = repos
+            .get(parent_repo_id)
+            .cloned()
+            .filter(|ctx| !ctx.is_closed())
+            .ok_or_else(|| {
+                GitError::InvalidInput {
+                    message: format!("repository session not found: {parent_repo_id}"),
+                }
+                .to_serializable()
+            })?;
+
+        let mut affected: Vec<Arc<RepoContext>> = vec![Arc::clone(&parent_ctx)];
+        for ctx in repos.values() {
+            if ctx.repo_id == parent_repo_id || ctx.is_closed() {
+                continue;
+            }
+            let ctx_path = canonical_or_raw(&ctx.repo_path());
+            let overlaps = canonical_targets
+                .iter()
+                .any(|target| paths_overlap(&ctx_path, target));
+            if overlaps {
+                if reject_open_submodules {
+                    return Err(GitError::InvalidInput {
+                        message: format!(
+                            "Close the open tab for '{}' before removing this submodule.",
+                            ctx.repo_path().display()
+                        ),
+                    }
+                    .to_serializable());
+                }
+                affected.push(Arc::clone(ctx));
+            }
+        }
+        drop(repos);
+
+        // Acquire write locks in deterministic repo_id order to guarantee deadlock freedom.
+        affected.sort_by(|a, b| a.repo_id.cmp(&b.repo_id));
+        affected.dedup_by(|a, b| a.repo_id == b.repo_id);
+
+        let mut guards = Vec::with_capacity(affected.len());
+        for ctx in &affected {
+            let guard = ctx.write_lock.clone().try_lock_owned().map_err(|_| {
+                GitError::CommandFailed {
+                    code: ErrorCode::LockBusy,
+                    message: format!(
+                        "A Git operation is currently running in '{}'. Wait for it to finish or cancel it first.",
+                        ctx.repo_path().display()
+                    ),
+                    command: String::new(),
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                }
+                .to_serializable()
+            })?;
+            if ctx.is_closed() {
+                return Err(GitError::InvalidInput {
+                    message: "Repository tab is closed.".into(),
+                }
+                .to_serializable());
+            }
+            guards.push(guard);
+        }
+
+        let mut busy = self.busy_submodule_paths.lock().map_err(|_| {
+            GitError::Internal("submodule path lock poisoned".into()).to_serializable()
+        })?;
+        for target in &canonical_targets {
+            busy.insert(target.clone(), parent_repo_id.to_string());
+        }
+        drop(busy);
+
+        Ok(SubmoduleWriteLease {
+            state: Arc::clone(self),
+            locked_paths: canonical_targets,
+            _guards: guards,
+        })
+    }
+
+    /// Cancels a registered task only when it belongs to `repo_id`.
+    pub fn cancel_task_for_repo(&self, repo_id: &str, task_id: &str) -> bool {
+        if let Ok(tasks) = self.cancel_tasks.lock()
+            && let Some(entry) = tasks.get(task_id)
+            && entry.repo_id.as_deref() == Some(repo_id)
+        {
+            return entry.tx.send(true).is_ok();
+        }
+        false
     }
 
     pub fn lifecycle_of(&self, repo_id: &str) -> Option<RepoLifecycle> {
@@ -1296,5 +1469,89 @@ mod tests {
             store.repo_proxy_state(&key_wt, "wt-feature").unwrap().proxy,
             tine_git::cli::proxy::ProxyConfig::disabled()
         );
+    }
+
+    #[test]
+    fn submodule_write_lease_locks_parent_and_open_submodule_and_guards_open_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent_repo = dir.path().join("parent");
+        let sub_repo = parent_repo.join("libs/sub");
+        let unrelated_repo = dir.path().join("other");
+        init_repo(&parent_repo, "p.txt", "p\n");
+        init_repo(&sub_repo, "s.txt", "s\n");
+        init_repo(&unrelated_repo, "o.txt", "o\n");
+
+        let state = Arc::new(AppState::with_config_dir(dir.path().join("cfg")));
+        let opened_parent = state.open_repo(&parent_repo).unwrap();
+        let opened_sub = state.open_repo(&sub_repo).unwrap();
+
+        // Removing a submodule whose tab is open must be rejected.
+        assert!(
+            state
+                .try_acquire_submodule_write_lease(
+                    &opened_parent.repo_id,
+                    std::slice::from_ref(&sub_repo),
+                    true,
+                )
+                .is_err()
+        );
+
+        // Updating holds BOTH parent and open submodule write locks atomically.
+        let lease = state
+            .try_acquire_submodule_write_lease(
+                &opened_parent.repo_id,
+                std::slice::from_ref(&sub_repo),
+                false,
+            )
+            .unwrap();
+        assert!(
+            state
+                .get_repo(&opened_parent.repo_id)
+                .unwrap()
+                .try_write()
+                .is_err()
+        );
+        assert!(
+            state
+                .get_repo(&opened_sub.repo_id)
+                .unwrap()
+                .try_write()
+                .is_err()
+        );
+        assert!(state.close_repo(&opened_parent.repo_id).is_err());
+        assert!(state.close_repo(&opened_sub.repo_id).is_err());
+
+        // Unrelated repositories remain completely unaffected.
+        let opened_other = state.open_repo(&unrelated_repo).unwrap();
+        assert!(
+            state
+                .get_repo(&opened_other.repo_id)
+                .unwrap()
+                .try_write()
+                .is_ok()
+        );
+
+        // Dropping the lease releases both locks and allows closing and re-opening.
+        drop(lease);
+        assert!(
+            state
+                .get_repo(&opened_sub.repo_id)
+                .unwrap()
+                .try_write()
+                .is_ok()
+        );
+        state.close_repo(&opened_sub.repo_id).unwrap();
+
+        // A lease covering a closed submodule path blocks opening a new tab for it until finished.
+        let lease2 = state
+            .try_acquire_submodule_write_lease(
+                &opened_parent.repo_id,
+                std::slice::from_ref(&sub_repo),
+                false,
+            )
+            .unwrap();
+        assert!(state.open_repo(&sub_repo).is_err());
+        drop(lease2);
+        assert!(state.open_repo(&sub_repo).is_ok());
     }
 }
