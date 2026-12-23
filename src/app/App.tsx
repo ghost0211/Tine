@@ -88,10 +88,7 @@ export function App() {
       if (!repoId || !guard.dirty[repoId]) return;
       event.preventDefault();
       guard.requestLeave(repoId, "Quit Tine", () => {
-        void appWindow.destroy().catch((err) => {
-          guard.setDirty(repoId, guard.dirty[repoId].path, true);
-          setLastError(normalizeAppError(err));
-        });
+        void appWindow.destroy().catch((err) => setLastError(normalizeAppError(err)));
       });
     });
     void unlisten.catch((err) => setLastError(normalizeAppError(err)));
@@ -403,11 +400,14 @@ export function App() {
       {/* Repository operation status banner */}
       {currentRepo && rebaseState?.operation && !rebaseState.busy && (
         <RepoOperationBanner
-          key={JSON.stringify([currentRepo.repoId, rebaseState.operation.kind, rebaseState.operation.stoppedOid, rebaseState.operation.progressCurrent])}
+          key={JSON.stringify([currentRepo.repoId, rebaseState.operation, conflictCount])}
           repoId={currentRepo.repoId}
           operation={rebaseState.operation}
           conflictCount={conflictCount}
-          onOpenChanges={() => setActiveView("changes")}
+          onOpenChanges={() => {
+            closeAllHistoryForRepo(currentRepo.repoId);
+            setActiveView("changes");
+          }}
           onCompleted={(message) => setNotice({ message, tone: "success" })}
           onLeaveConflict={() => {
             changesPanel.current?.closeConflict();
@@ -518,7 +518,7 @@ export function App() {
                 <div>
                   <h1 className="text-xl font-semibold text-white">Welcome to Tine</h1>
                   <p className="text-xs text-slate-400">
-                    Fast, lightweight Git desktop client · M0 Prototype
+                    Fast, lightweight Git desktop client
                   </p>
                 </div>
               </div>

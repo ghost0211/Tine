@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ipc, normalizeAppError } from "./ipc";
+import type { RebaseStateResponse } from "./types";
 import { useUiStore } from "@/stores/uiStore";
 
 export function refreshRepo(client: QueryClient, repoId: string, full = true) {
@@ -17,6 +18,10 @@ export function refreshRepo(client: QueryClient, repoId: string, full = true) {
         "commitDetail",
       ]
     : ["status", "diff"];
+  // An external git add can resolve conflicts without touching refs.
+  if (!full && client.getQueryData<RebaseStateResponse>(["repo", repoId, "rebaseState"])?.operation) {
+    scopes.push("rebaseState");
+  }
   return Promise.all([
     ...scopes.map((scope) =>
       client.invalidateQueries({ queryKey: ["repo", repoId, scope] }),

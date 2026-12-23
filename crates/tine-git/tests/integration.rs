@@ -1200,3 +1200,54 @@ async fn discard_all_checks_the_untracked_snapshot_before_deleting() {
     assert!(!p.join("-").exists());
     assert!(p.join("README.md").exists());
 }
+
+#[tokio::test]
+async fn partial_staging_during_merge_keeps_conflicts_and_worktree_bytes() {
+    let dir = init_sample_repo();
+    let p = dir.path();
+    git(p, &["switch", "-c", "other"]);
+    fs::write(p.join("README.md"), "other\n").unwrap();
+    git(p, &["commit", "-am", "other change"]);
+    git(p, &["switch", "main"]);
+    fs::write(p.join("README.md"), "local\n").unwrap();
+    git(p, &["commit", "-am", "local change"]);
+    let merge = Command::new("git")
+        .current_dir(p)
+        .args(["merge", "other"])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+    let stages = git(p, &["ls-files", "-u"]);
+    assert_eq!(stages.lines().count(), 3);
+    let conflict = fs::read(p.join("README.md")).unwrap();
+    let merge_head = git(p, &["rev-parse", "MERGE_HEAD"]);
+
+    fs::write(p.join(".git/info/attributes"), "extra.txt text eol=crlf\n").unwrap();
+    let content = b"one\r\ntwo\r\nthree";
+    fs::write(p.join("extra.txt"), content).unwrap();
+    patch(
+        p,
+        DiffTarget::Untracked {
+            path: "extra.txt".into(),
+        },
+        PatchAction::Stage,
+        lines(&[0, 2]),
+    )
+    .await;
+    assert_eq!(git(p, &["show", ":extra.txt"]), "one\nthree");
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    patch(
+        p,
+        DiffTarget::WorktreeStaged {
+            path: "extra.txt".into(),
+        },
+        PatchAction::Unstage,
+        Selection::Hunk { hunk: 0 },
+    )
+    .await;
+    assert!(git(p, &["ls-files", "--", "extra.txt"]).is_empty());
+    assert_eq!(fs::read(p.join("extra.txt")).unwrap(), content);
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    assert_eq!(fs::read(p.join("README.md")).unwrap(), conflict);
+    assert_eq!(git(p, &["rev-parse", "MERGE_HEAD"]), merge_head);
+}

@@ -314,6 +314,30 @@ pub async fn apply_operation_action(
 }
 
 /// A banner can outlive the operation it describes if another Git client intervenes.
+/// Continue can follow staging in another client, but destructive actions
+/// need fresh confirmation after conflict resolution or a change of step.
+pub fn validate_operation_snapshot(
+    op: &RepoOperationState,
+    state: &RepoOperationState,
+    action: OperationAction,
+) -> Result<()> {
+    if op.kind != state.kind
+        || op.stopped_oid != state.stopped_oid
+        || op.head_branch != state.head_branch
+        || op.interactive != state.interactive
+        || op.progress_current != state.progress_current
+        || op.progress_total != state.progress_total
+        || (action != OperationAction::Continue
+            && (op.conflict_count != state.conflict_count || op.pause_reason != state.pause_reason))
+    {
+        return Err(GitError::StaleSnapshot {
+            message: "The Git operation changed. Review the updated banner before continuing."
+                .into(),
+        });
+    }
+    Ok(())
+}
+
 pub async fn apply_checked_operation_action(
     runner: &GitCommandRunner,
     workdir: &Path,
@@ -327,18 +351,8 @@ pub async fn apply_checked_operation_action(
             message: "No Git operation is in progress.".into(),
         });
     };
-    if expected.is_some_and(|op| {
-        op.kind != state.kind
-            || op.stopped_oid != state.stopped_oid
-            || op.head_branch != state.head_branch
-            || (action != OperationAction::Continue
-                && (op.conflict_count != state.conflict_count
-                    || op.pause_reason != state.pause_reason))
-    }) {
-        return Err(GitError::StaleSnapshot {
-            message: "The Git operation changed. Review the updated banner before continuing."
-                .into(),
-        });
+    if let Some(expected) = expected {
+        validate_operation_snapshot(expected, &state, action)?;
     }
     if state.kind == RepoOperationKind::Rebase {
         return Err(GitError::InvalidInput {

@@ -298,14 +298,14 @@ export const ipc = {
   cancelRebase: (repoId: string): Promise<RebaseStateResponse> =>
     call<RebaseStateResponse>("cancel_rebase", { repoId }),
 
-  continueRebase: (repoId: string): Promise<RebaseStateResponse> =>
-    call<RebaseStateResponse>("continue_rebase", { repoId }),
+  continueRebase: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("continue_rebase", { repoId, expected }),
 
-  skipRebase: (repoId: string): Promise<RebaseStateResponse> =>
-    call<RebaseStateResponse>("skip_rebase", { repoId }),
+  skipRebase: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("skip_rebase", { repoId, expected }),
 
-  abortRebase: (repoId: string): Promise<RebaseStateResponse> =>
-    call<RebaseStateResponse>("abort_rebase", { repoId }),
+  abortRebase: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
+    call<RebaseStateResponse>("abort_rebase", { repoId, expected }),
 
   continueRepoOperation: (repoId: string, expected: RepoOperationState): Promise<RebaseStateResponse> =>
     call<RebaseStateResponse>("continue_repo_operation", { repoId, expected }),

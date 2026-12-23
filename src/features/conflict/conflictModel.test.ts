@@ -223,6 +223,7 @@ describe("conflict unsaved guard store", () => {
     expect(
       store.requestLeave("repo-a", "Switch repository", () => {
         proceededA = true;
+        store.setDirty("repo-a", "a.txt", false);
       }),
     ).toBe(false);
     expect(proceededA).toBe(false);
@@ -240,7 +241,7 @@ describe("conflict unsaved guard store", () => {
         }),
     ).toBe(true);
     expect(proceededB).toBe(true);
-    // Confirm clears only repo-a and runs the queued action once.
+    // The editor clears its own dirty flag when navigation unmounts it.
     useConflictGuardStore.getState().confirmLeave();
     expect(proceededA).toBe(true);
     expect(useConflictGuardStore.getState().pendingLeave).toBeNull();
@@ -251,6 +252,18 @@ describe("conflict unsaved guard store", () => {
     // Clearing repo-b does not affect others.
     useConflictGuardStore.getState().clearRepo("repo-b");
     expect(useConflictGuardStore.getState().dirty["repo-b"]).toBeUndefined();
+  });
+
+  it("still protects the mounted editor after a failed repository switch", () => {
+    const store = useConflictGuardStore.getState();
+    store.setDirty("repo-a", "conflict.txt", true);
+    let attempts = 0;
+    store.requestLeave("repo-a", "Open another repository", () => { attempts++; });
+    store.confirmLeave();
+    store.confirmLeave();
+    expect(attempts).toBe(1);
+    expect(store.requestLeave("repo-a", "Close tab", () => { attempts++; })).toBe(false);
+    expect(attempts).toBe(1);
   });
 
   it("cancelling leave keeps the dirty state and skips the action", () => {

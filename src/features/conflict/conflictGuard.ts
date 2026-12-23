@@ -61,9 +61,9 @@ export const useConflictGuardStore = create<ConflictGuardState>((set, get) => ({
   confirmLeave: () => {
     const pending = get().pendingLeave;
     if (!pending) return;
-    const next = { ...get().dirty };
-    delete next[pending.repoId];
-    set({ dirty: next, pendingLeave: null });
+    // Opening another repo may fail, or navigation may keep the editor mounted.
+    // The editor clears dirty state on save or unmount.
+    set({ pendingLeave: null });
     pending.proceed();
   },
   cancelLeave: () => set({ pendingLeave: null }),

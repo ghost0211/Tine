@@ -77,10 +77,10 @@ export function RepoOperationBanner({
       if (operation.kind === "rebase") {
         response =
           kind === "continue"
-            ? await ipc.continueRebase(repoId)
+            ? await ipc.continueRebase(repoId, operation)
             : kind === "skip"
-              ? await ipc.skipRebase(repoId)
-              : await ipc.abortRebase(repoId);
+              ? await ipc.skipRebase(repoId, operation)
+              : await ipc.abortRebase(repoId, operation);
       } else {
         response =
           kind === "continue"

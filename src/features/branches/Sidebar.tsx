@@ -185,6 +185,7 @@ export function Sidebar({ repo, changesCount, conflictCount }: SidebarProps) {
   const target = activeView === "graph" && selected ? selected : info.headOid ? "HEAD" : null;
   function inspect(oid: string) {
     guardConflictLeave(repoId, "Open commit in history", () => {
+      closeAllHistoryForRepo(repoId);
       setSelected(oid);
       setActiveView("graph");
     });

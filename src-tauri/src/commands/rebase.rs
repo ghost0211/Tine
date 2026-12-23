@@ -8,7 +8,8 @@ use tine_git::rebase::{
     OperationAction, RebasePlanSubmission, RebaseResumeAction, RebaseSession, RebaseSessionConfig,
     RebaseSessionUpdate, RebaseStartResult, RebaseStateResponse, RebaseUpdateKind,
     RepoOperationKind, RepoOperationState, SubmitRebaseMessage, abort_rebase_operation,
-    inspect_repo_operation, state::apply_checked_operation_action,
+    inspect_repo_operation,
+    state::{apply_checked_operation_action, validate_operation_snapshot},
 };
 use tokio::sync::broadcast;
 
@@ -250,18 +251,44 @@ pub async fn cancel_rebase(
     }
 }
 
+// Check the banner under the same write lock for live and restored sessions.
+async fn lock_checked_rebase(
+    state: &AppState,
+    ctx: &RepoContext,
+    expected: &RepoOperationState,
+    action: OperationAction,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, SerializableError> {
+    let guard = ctx.try_write_owned()?;
+    let Some(current) = inspect_operation(state, ctx).await? else {
+        return Err(invalid("No rebase is in progress."));
+    };
+    if current.kind != RepoOperationKind::Rebase {
+        return Err(invalid("No rebase is in progress."));
+    }
+    validate_operation_snapshot(expected, &current, action).map_err(|err| err.to_serializable())?;
+    Ok(guard)
+}
+
 async fn resume_rebase(
     state: Arc<AppState>,
     app: AppHandle,
     repo_id: &str,
     action: RebaseResumeAction,
+    expected: &RepoOperationState,
 ) -> Result<RebaseStateResponse, SerializableError> {
     let ctx = state.get_repo(repo_id).map_err(|e| e.to_serializable())?;
+    let guard = lock_checked_rebase(
+        &state,
+        &ctx,
+        expected,
+        match action {
+            RebaseResumeAction::Continue => OperationAction::Continue,
+            RebaseResumeAction::Skip => OperationAction::Skip,
+        },
+    )
+    .await?;
     if let Some(runtime) = ctx.rebase_runtime() {
-        if !runtime.has_guard() {
-            let guard = ctx.try_write_owned()?;
-            runtime.set_guard(guard);
-        }
+        runtime.set_guard(guard);
         let result = match action {
             RebaseResumeAction::Continue => runtime.session.continue_rebase().await,
             RebaseResumeAction::Skip => runtime.session.skip_rebase().await,
@@ -277,13 +304,6 @@ async fn resume_rebase(
             }
         }
     } else {
-        let Some(operation) = inspect_operation(&state, &ctx).await? else {
-            return Err(invalid("No rebase is in progress."));
-        };
-        if operation.kind != RepoOperationKind::Rebase {
-            return Err(invalid("No rebase is in progress."));
-        }
-        let guard = ctx.try_write_owned()?;
         let config = make_config(&state, &ctx)?;
         let (session, response) = RebaseSession::resume(config, action)
             .await
@@ -315,12 +335,14 @@ pub async fn continue_rebase(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     repo_id: String,
+    expected: RepoOperationState,
 ) -> Result<RebaseStateResponse, SerializableError> {
     resume_rebase(
         Arc::clone(&state),
         app,
         &repo_id,
         RebaseResumeAction::Continue,
+        &expected,
     )
     .await
 }
@@ -330,16 +352,26 @@ pub async fn skip_rebase(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     repo_id: String,
+    expected: RepoOperationState,
 ) -> Result<RebaseStateResponse, SerializableError> {
-    resume_rebase(Arc::clone(&state), app, &repo_id, RebaseResumeAction::Skip).await
+    resume_rebase(
+        Arc::clone(&state),
+        app,
+        &repo_id,
+        RebaseResumeAction::Skip,
+        &expected,
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn abort_rebase(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
+    expected: RepoOperationState,
 ) -> Result<RebaseStateResponse, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let guard = lock_checked_rebase(&state, &ctx, &expected, OperationAction::Abort).await?;
     if let Some(runtime) = ctx.rebase_runtime() {
         let snapshot = runtime.session.snapshot();
         if snapshot.pending_plan.is_some() || snapshot.pending_message.is_some() {
@@ -347,10 +379,7 @@ pub async fn abort_rebase(
                 "Cancel the pending rebase plan or commit message editor instead of aborting.",
             ));
         }
-        if !runtime.has_guard() {
-            let guard = ctx.try_write_owned()?;
-            runtime.set_guard(guard);
-        }
+        runtime.set_guard(guard);
         match runtime.session.abort_rebase().await {
             Ok(snapshot) => {
                 runtime.release_guard();
@@ -363,18 +392,11 @@ pub async fn abort_rebase(
             }
         }
     } else {
-        let Some(operation) = inspect_operation(&state, &ctx).await? else {
-            return Err(invalid("No rebase is in progress."));
-        };
-        if operation.kind != RepoOperationKind::Rebase {
-            return Err(invalid("No rebase is in progress."));
-        }
         let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
-        let _guard = ctx.try_write_owned()?;
         abort_rebase_operation(&state.runner(), &workdir)
             .await
             .map_err(|err| err.to_serializable())?;
-        drop(_guard);
+        drop(guard);
         let after = inspect_operation(&state, &ctx).await?;
         Ok(RebaseStateResponse {
             operation: after,
@@ -433,4 +455,77 @@ pub async fn abort_repo_operation(
     repo_id: String,
 ) -> Result<RebaseStateResponse, SerializableError> {
     apply_other_operation(&state, &repo_id, OperationAction::Abort, expected).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use tine_git::error::ErrorCode;
+
+    #[tokio::test]
+    async fn restored_rebase_rechecks_the_banner_after_external_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Tester"]);
+        git(&["config", "user.email", "test@example.com"]);
+        for value in ["base", "first", "second"] {
+            std::fs::write(root.join("file"), value).unwrap();
+            git(&["add", "file"]);
+            git(&["commit", "-m", value]);
+        }
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(["rebase", "--merge", "--onto", "HEAD~2", "HEAD~1"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let state = AppState::new();
+        let repo = state.open_repo(root).unwrap();
+        let ctx = state.get_repo(&repo.repo_id).unwrap();
+        let before = inspect_operation(&state, &ctx).await.unwrap().unwrap();
+        assert_eq!(before.conflict_count, 1);
+
+        std::fs::write(root.join("file"), "manual resolution").unwrap();
+        git(&["add", "file"]);
+        for action in [OperationAction::Abort, OperationAction::Skip] {
+            let err = lock_checked_rebase(&state, &ctx, &before, action)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::StaleSnapshot);
+        }
+        let mut wrong_step = before.clone();
+        wrong_step.progress_current = Some(99);
+        let err = lock_checked_rebase(&state, &ctx, &wrong_step, OperationAction::Continue)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::StaleSnapshot);
+        let guard = lock_checked_rebase(&state, &ctx, &before, OperationAction::Continue)
+            .await
+            .unwrap();
+        assert!(ctx.try_write().is_err());
+        drop(guard);
+        let after = inspect_operation(&state, &ctx).await.unwrap().unwrap();
+        assert_eq!(after.conflict_count, 0);
+        assert_eq!(git(&["show", ":file"]), b"manual resolution");
+        assert!(
+            lock_checked_rebase(&state, &ctx, &after, OperationAction::Abort)
+                .await
+                .is_ok()
+        );
+    }
 }
