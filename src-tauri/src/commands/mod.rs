@@ -4,6 +4,7 @@ pub mod conflict;
 pub mod history;
 pub mod rebase;
 pub mod submodule;
+pub mod worktree;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -426,8 +427,45 @@ pub async fn apply_ref_action(
     action: RefAction,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
-    let _guard = ctx.try_write()?;
-    refs::apply_ref_action(&state.runner(), &ctx.repo_path(), &action)
+    let _lease = Arc::clone(&state).try_acquire_common_ref_write_lease(&repo_id)?;
+    let runner = state.runner();
+    let repo_path = ctx.repo_path();
+    match &action {
+        RefAction::SwitchBranch { name } => {
+            if let Some(other_wt) = tine_git::worktree::find_branch_worktree(
+                &runner,
+                &repo_path,
+                name,
+                Some(&repo_path),
+            )
+            .await
+            .map_err(|e| e.to_serializable())?
+            {
+                return Err(GitError::InvalidInput {
+                    message: format!(
+                        "Branch '{name}' is already checked out in worktree '{other_wt}'. Open that worktree instead."
+                    ),
+                }
+                .to_serializable());
+            }
+        }
+        RefAction::DeleteBranch { name } => {
+            if let Some(wt) =
+                tine_git::worktree::find_branch_worktree(&runner, &repo_path, name, None)
+                    .await
+                    .map_err(|e| e.to_serializable())?
+            {
+                return Err(GitError::InvalidInput {
+                    message: format!(
+                        "Cannot delete branch '{name}' because it is checked out in worktree '{wt}'."
+                    ),
+                }
+                .to_serializable());
+            }
+        }
+        _ => {}
+    }
+    refs::apply_ref_action(&runner, &repo_path, &action)
         .await
         .map_err(|e| e.to_serializable())
 }

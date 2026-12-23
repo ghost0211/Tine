@@ -664,6 +664,15 @@ pub struct ConfigStore {
     state: Mutex<StoreState>,
 }
 
+/// Result of migrating or pruning path-keyed entries in `repos.json` after a worktree move/remove.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigMigrationOutcome {
+    pub config: RepoConfig,
+    pub migrated_sections: Vec<String>,
+    pub skipped_conflicts: Vec<String>,
+}
+
 impl ConfigStore {
     pub fn new(dir: PathBuf) -> Self {
         Self {
@@ -1047,6 +1056,206 @@ impl ConfigStore {
             .lock()
             .map(|state| state.config.clone())
             .unwrap_or_default()
+    }
+
+    /// Migrates path-keyed settings (`recent`, `favorites`, `openTabs`, `activeTabPath`,
+    /// `workspaces`, `repoSettings`) from `old_path` to `new_path` after `git worktree move`.
+    /// Never overwrites settings that already exist at `new_path` and preserves unknown fields.
+    pub fn migrate_repo_path(
+        &self,
+        old_path: &str,
+        new_path: &str,
+    ) -> Result<ConfigMigrationOutcome, ConfigLoadError> {
+        let old_key = normalize_path_string(old_path);
+        let new_key = normalize_path_string(new_path);
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        self.ensure_writable(&state)?;
+        if old_key.is_empty() || new_key.is_empty() || old_key == new_key {
+            return Ok(ConfigMigrationOutcome {
+                config: state.config.clone(),
+                migrated_sections: Vec::new(),
+                skipped_conflicts: Vec::new(),
+            });
+        }
+
+        let mut next = state.config.clone();
+        let mut migrated = Vec::new();
+        let mut skipped = Vec::new();
+        let old_basename = Path::new(&old_key)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let new_basename = Path::new(&new_key)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| new_key.clone());
+
+        // recent
+        if let Some(old_idx) = next.recent.iter().position(|r| r.path == old_key) {
+            if next.recent.iter().any(|r| r.path == new_key) {
+                next.recent.remove(old_idx);
+                skipped.push("recent".into());
+            } else {
+                let entry = &mut next.recent[old_idx];
+                entry.path = new_key.clone();
+                if entry.name.is_none() || entry.name == old_basename {
+                    entry.name = Some(new_basename.clone());
+                }
+                migrated.push("recent".into());
+            }
+        }
+
+        // favorites
+        if let Some(old_idx) = next.favorites.iter().position(|f| f.path == old_key) {
+            if next.favorites.iter().any(|f| f.path == new_key) {
+                next.favorites.remove(old_idx);
+                skipped.push("favorites".into());
+            } else {
+                let entry = &mut next.favorites[old_idx];
+                entry.path = new_key.clone();
+                if entry.name.is_empty() || old_basename.as_deref() == Some(entry.name.as_str()) {
+                    entry.name = new_basename.clone();
+                }
+                migrated.push("favorites".into());
+            }
+        }
+
+        // openTabs & activeTabPath
+        let mut tabs_changed = false;
+        let has_new_tab = next.open_tabs.iter().any(|p| p == &new_key);
+        next.open_tabs = next
+            .open_tabs
+            .into_iter()
+            .filter_map(|tab| {
+                if tab == old_key {
+                    tabs_changed = true;
+                    if has_new_tab {
+                        None
+                    } else {
+                        Some(new_key.clone())
+                    }
+                } else {
+                    Some(tab)
+                }
+            })
+            .collect();
+        if next.active_tab_path.as_deref() == Some(old_key.as_str()) {
+            next.active_tab_path = Some(new_key.clone());
+            tabs_changed = true;
+        }
+        if tabs_changed {
+            migrated.push("openTabs".into());
+        }
+
+        // workspaces (preserves unknown extra fields, never overwrites target)
+        if let Some(ws) = next.workspaces.remove(&old_key) {
+            if next.workspaces.contains_key(&new_key) {
+                skipped.push("workspaces".into());
+            } else {
+                next.workspaces.insert(new_key.clone(), ws);
+                migrated.push("workspaces".into());
+            }
+        }
+
+        // repoSettings (preserves proxy and unknown extra fields, never overwrites target)
+        if let Some(settings) = next.repo_settings.remove(&old_key) {
+            if let std::collections::btree_map::Entry::Vacant(slot) =
+                next.repo_settings.entry(new_key)
+            {
+                slot.insert(settings);
+                migrated.push("repoSettings".into());
+            } else {
+                skipped.push("repoSettings".into());
+            }
+        }
+
+        let config = if migrated.is_empty() && skipped.is_empty() {
+            state.config.clone()
+        } else {
+            self.persist_locked(&mut state, next)?
+        };
+        Ok(ConfigMigrationOutcome {
+            config,
+            migrated_sections: migrated,
+            skipped_conflicts: skipped,
+        })
+    }
+
+    /// Removes stale entries for a removed worktree path without touching unrelated
+    /// repositories or unknown extension fields on `repoSettings`.
+    pub fn remove_stale_repo_path(
+        &self,
+        removed_path: &str,
+    ) -> Result<ConfigMigrationOutcome, ConfigLoadError> {
+        let key = normalize_path_string(removed_path);
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        self.ensure_writable(&state)?;
+        if key.is_empty() {
+            return Ok(ConfigMigrationOutcome {
+                config: state.config.clone(),
+                migrated_sections: Vec::new(),
+                skipped_conflicts: Vec::new(),
+            });
+        }
+
+        let mut next = state.config.clone();
+        let mut removed = Vec::new();
+        let mut preserved = Vec::new();
+
+        let prev_recent = next.recent.len();
+        next.recent.retain(|r| r.path != key);
+        if next.recent.len() != prev_recent {
+            removed.push("recent".into());
+        }
+
+        let prev_fav = next.favorites.len();
+        next.favorites.retain(|f| f.path != key);
+        if next.favorites.len() != prev_fav {
+            removed.push("favorites".into());
+        }
+
+        let prev_tabs = next.open_tabs.len();
+        next.open_tabs.retain(|p| p != &key);
+        let active_cleared = if next.active_tab_path.as_deref() == Some(key.as_str()) {
+            next.active_tab_path = None;
+            true
+        } else {
+            false
+        };
+        if next.open_tabs.len() != prev_tabs || active_cleared {
+            removed.push("openTabs".into());
+        }
+
+        if next.workspaces.remove(&key).is_some() {
+            removed.push("workspaces".into());
+        }
+
+        if let Some(settings) = next.repo_settings.get_mut(&key) {
+            if settings.proxy.take().is_some() {
+                removed.push("repoSettings.proxy".into());
+            }
+            if settings.extra.is_empty() {
+                next.repo_settings.remove(&key);
+            } else {
+                preserved.push("repoSettings.extra".into());
+            }
+        }
+
+        let config = if removed.is_empty() {
+            state.config.clone()
+        } else {
+            self.persist_locked(&mut state, next)?
+        };
+        Ok(ConfigMigrationOutcome {
+            config,
+            migrated_sections: removed,
+            skipped_conflicts: preserved,
+        })
     }
 }
 
@@ -1573,5 +1782,149 @@ mod tests {
             };
             assert_eq!(st.proxy, expected);
         }
+    }
+
+    #[test]
+    fn migrate_and_remove_worktree_paths_preserve_conflicts_and_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let initial = r#"{
+            "version": 1,
+            "unknownRoot": "keep-root",
+            "recent": [
+                { "path": "/tmp/wt-old", "name": "wt-old", "lastOpenedAt": 100 },
+                { "path": "/tmp/unrelated", "name": "unrelated", "lastOpenedAt": 200 }
+            ],
+            "favorites": [
+                { "path": "/tmp/wt-old", "name": "My WT", "groupId": "g1" }
+            ],
+            "groups": [{ "id": "g1", "name": "Work" }],
+            "openTabs": ["/tmp/wt-old", "/tmp/unrelated"],
+            "activeTabPath": "/tmp/wt-old",
+            "workspaces": {
+                "/tmp/wt-old": { "activeView": "changes", "futureWs": 7 },
+                "/tmp/unrelated": { "activeView": "graph" }
+            },
+            "repoSettings": {
+                "/tmp/wt-old": {
+                    "proxy": { "mode": "custom", "url": "http://127.0.0.1:8080" },
+                    "futureExt": true
+                },
+                "/tmp/unrelated": {
+                    "proxy": { "mode": "disabled" }
+                }
+            }
+        }"#;
+        fs::write(store.path(), initial).unwrap();
+        store.load(&[], 1).unwrap();
+
+        // Successful migration moves every key and preserves custom favorite name & unknown fields.
+        let outcome = store
+            .migrate_repo_path("/tmp/wt-old", "/tmp/wt-new")
+            .unwrap();
+        assert!(outcome.skipped_conflicts.is_empty());
+        assert!(outcome.migrated_sections.contains(&"recent".to_string()));
+        assert!(outcome.migrated_sections.contains(&"favorites".to_string()));
+        assert!(
+            outcome
+                .migrated_sections
+                .contains(&"workspaces".to_string())
+        );
+        assert!(
+            outcome
+                .migrated_sections
+                .contains(&"repoSettings".to_string())
+        );
+
+        let raw: Value = serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert_eq!(raw["unknownRoot"], "keep-root");
+        assert_eq!(raw["favorites"][0]["path"], "/tmp/wt-new");
+        assert_eq!(raw["favorites"][0]["name"], "My WT");
+        assert_eq!(raw["workspaces"]["/tmp/wt-new"]["futureWs"], 7);
+        assert!(raw["workspaces"].get("/tmp/wt-old").is_none());
+        assert_eq!(
+            raw["repoSettings"]["/tmp/wt-new"]["proxy"]["url"],
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(raw["repoSettings"]["/tmp/wt-new"]["futureExt"], true);
+        assert_eq!(
+            raw["repoSettings"]["/tmp/unrelated"]["proxy"]["mode"],
+            "disabled"
+        );
+
+        // Conflict protection: moving onto a path that already has settings must NOT overwrite target.
+        let conflict = store
+            .migrate_repo_path("/tmp/wt-new", "/tmp/unrelated")
+            .unwrap();
+        assert!(conflict.skipped_conflicts.contains(&"recent".to_string()));
+        assert!(
+            conflict
+                .skipped_conflicts
+                .contains(&"workspaces".to_string())
+        );
+        assert!(
+            conflict
+                .skipped_conflicts
+                .contains(&"repoSettings".to_string())
+        );
+        let after_conflict: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert_eq!(
+            after_conflict["repoSettings"]["/tmp/unrelated"]["proxy"]["mode"],
+            "disabled"
+        );
+        assert_eq!(
+            after_conflict["workspaces"]["/tmp/unrelated"]["activeView"],
+            "graph"
+        );
+
+        // Removing a stale path drops recent/favorites/tabs/workspaces/proxy while keeping extra fields.
+        store
+            .update_repo_proxy("/tmp/rm-me", &ProxyConfig::custom("http://127.0.0.1:7890"))
+            .unwrap();
+        let mut with_extra = store.current();
+        with_extra
+            .repo_settings
+            .get_mut("/tmp/rm-me")
+            .unwrap()
+            .extra
+            .insert("keepField".into(), serde_json::json!(99));
+        with_extra.recent.push(RecentRepo {
+            path: "/tmp/rm-me".into(),
+            name: Some("rm-me".into()),
+            last_opened_at: Some(300),
+        });
+        store.save(with_extra).unwrap();
+        let rm_out = store.remove_stale_repo_path("/tmp/rm-me").unwrap();
+        assert!(rm_out.migrated_sections.contains(&"recent".to_string()));
+        assert!(
+            rm_out
+                .migrated_sections
+                .contains(&"repoSettings.proxy".to_string())
+        );
+        assert!(
+            rm_out
+                .skipped_conflicts
+                .contains(&"repoSettings.extra".to_string())
+        );
+        let after_rm: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert!(
+            after_rm["repoSettings"]["/tmp/rm-me"]
+                .get("proxy")
+                .is_none()
+        );
+        assert_eq!(after_rm["repoSettings"]["/tmp/rm-me"]["keepField"], 99);
+        assert_eq!(
+            after_rm["repoSettings"]["/tmp/unrelated"]["proxy"]["mode"],
+            "disabled"
+        );
+
+        // Future config version blocks migration and preserves file untouched.
+        let future = r#"{"version": 99}"#;
+        fs::write(store.path(), future).unwrap();
+        assert!(store.load(&[], 1).is_err());
+        assert!(store.migrate_repo_path("/a", "/b").is_err());
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), future);
     }
 }

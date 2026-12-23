@@ -61,6 +61,16 @@ pub async fn load_repo_config(
 }
 
 #[tauri::command]
+pub async fn get_repo_config(
+    state: State<'_, Arc<AppState>>,
+) -> Result<RepoConfig, SerializableError> {
+    let store = state.config_store().map_err(|err| err.to_serializable())?;
+    tokio::task::spawn_blocking(move || store.current())
+        .await
+        .map_err(|err| GitError::Internal(err.to_string()).to_serializable())
+}
+
+#[tauri::command]
 pub async fn save_repo_config(
     state: State<'_, Arc<AppState>>,
     config: RepoConfig,

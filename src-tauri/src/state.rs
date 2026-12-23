@@ -72,6 +72,7 @@ impl RebaseRuntime {
 pub struct RepoContext {
     pub repo_id: String,
     pub canonical_git_dir: PathBuf,
+    pub common_git_dir: PathBuf,
     pub handle: GixRepoHandle,
     pub sync_task: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
     lifecycle: Mutex<RepoLifecycle>,
@@ -241,10 +242,16 @@ struct CancelTaskEntry {
     repo_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PathReservation {
+    kind: &'static str,
+}
+
 pub struct AppState {
     repos: RwLock<HashMap<String, Arc<RepoContext>>>,
     open_lock: Mutex<()>,
-    busy_submodule_paths: Mutex<HashMap<PathBuf, String>>,
+    busy_paths: Mutex<HashMap<PathBuf, PathReservation>>,
+    common_write_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     session_order: Mutex<VecDeque<String>>,
     history_sessions: Mutex<HashMap<String, HistorySessionEntry>>,
@@ -265,7 +272,7 @@ pub struct SubmoduleWriteLease {
 
 impl Drop for SubmoduleWriteLease {
     fn drop(&mut self) {
-        if let Ok(mut busy) = self.state.busy_submodule_paths.lock() {
+        if let Ok(mut busy) = self.state.busy_paths.lock() {
             for path in &self.locked_paths {
                 busy.remove(path);
             }
@@ -273,12 +280,44 @@ impl Drop for SubmoduleWriteLease {
     }
 }
 
+/// Lease coordinating Git worktree and shared-ref operations across all open
+/// tabs sharing the same Git common directory, plus path reservations blocking
+/// concurrent `open_repo` and conflicting submodule/worktree writes.
+pub struct WorktreeWriteLease {
+    state: Arc<AppState>,
+    reserved_paths: Vec<PathBuf>,
+    common_git_dir: Option<PathBuf>,
+    common_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    repo_guards: Vec<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for WorktreeWriteLease {
+    fn drop(&mut self) {
+        self.repo_guards.clear();
+        self.common_guard.take();
+        if let Some(common_dir) = &self.common_git_dir
+            && let Ok(mut map) = self.state.common_write_locks.lock()
+            && map
+                .get(common_dir)
+                .is_some_and(|arc| Arc::strong_count(arc) == 1)
+        {
+            map.remove(common_dir);
+        }
+        if let Ok(mut busy) = self.state.busy_paths.lock() {
+            for path in &self.reserved_paths {
+                busy.remove(path);
+            }
+        }
+    }
+}
+
 fn paths_overlap(a: &Path, b: &Path) -> bool {
-    a == b || a.starts_with(b) || b.starts_with(a)
+    tine_git::worktree::paths_overlap_platform(a, b)
 }
 
 fn canonical_or_raw(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    tine_git::worktree::normalize_existing_or_parent(path)
+        .unwrap_or_else(|_| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 impl AppState {
@@ -286,7 +325,8 @@ impl AppState {
         Self {
             repos: RwLock::new(HashMap::new()),
             open_lock: Mutex::new(()),
-            busy_submodule_paths: Mutex::new(HashMap::new()),
+            busy_paths: Mutex::new(HashMap::new()),
+            common_write_locks: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             session_order: Mutex::new(VecDeque::new()),
             history_sessions: Mutex::new(HashMap::new()),
@@ -365,14 +405,17 @@ impl AppState {
 
         let target_work_or_git =
             canonical_or_raw(handle.workdir().unwrap_or_else(|| handle.git_dir()));
-        if let Ok(busy) = self.busy_submodule_paths.lock()
-            && busy
-                .keys()
-                .any(|reserved| paths_overlap(&target_work_or_git, reserved))
+        if let Ok(busy) = self.busy_paths.lock()
+            && let Some((_, reservation)) = busy
+                .iter()
+                .find(|(reserved, _)| paths_overlap(&target_work_or_git, reserved))
         {
             return Err(GitError::CommandFailed {
                 code: ErrorCode::LockBusy,
-                message: "A submodule operation is currently modifying this path. Wait for it to finish or cancel it before opening the repository.".into(),
+                message: format!(
+                    "A {} operation is currently modifying this path. Wait for it to finish or cancel it before opening the repository.",
+                    reservation.kind
+                ),
                 command: String::new(),
                 exit_code: None,
                 stderr: String::new(),
@@ -380,6 +423,7 @@ impl AppState {
             });
         }
 
+        let common_git_dir = tine_git::worktree::canonical_common_dir(&canonical_git_dir);
         let info = handle.repo_info()?;
         let refs = handle.list_refs()?;
         let repo_id = Uuid::new_v4().to_string();
@@ -387,6 +431,7 @@ impl AppState {
         let ctx = Arc::new(RepoContext {
             repo_id: repo_id.clone(),
             canonical_git_dir,
+            common_git_dir,
             handle,
             sync_task: Mutex::new(None),
             lifecycle: Mutex::new(RepoLifecycle::Suspended),
@@ -430,16 +475,22 @@ impl AppState {
         let canonical_targets: Vec<PathBuf> =
             target_paths.iter().map(|p| canonical_or_raw(p)).collect();
 
-        // Reject if any target overlaps an already-active submodule operation.
+        // Reject if any target overlaps an already-active submodule or worktree operation.
         {
-            let busy = self.busy_submodule_paths.lock().map_err(|_| {
-                GitError::Internal("submodule path lock poisoned".into()).to_serializable()
+            let busy = self.busy_paths.lock().map_err(|_| {
+                GitError::Internal("repository path lock poisoned".into()).to_serializable()
             })?;
             for target in &canonical_targets {
-                if busy.keys().any(|existing| paths_overlap(target, existing)) {
+                if let Some((_, reservation)) = busy
+                    .iter()
+                    .find(|(existing, _)| paths_overlap(target, existing))
+                {
                     return Err(GitError::CommandFailed {
                         code: ErrorCode::LockBusy,
-                        message: "Another submodule operation is already modifying this path. Wait for it to finish or cancel it first.".into(),
+                        message: format!(
+                            "Another {} operation is already modifying this path. Wait for it to finish or cancel it first.",
+                            reservation.kind
+                        ),
                         command: String::new(),
                         exit_code: None,
                         stderr: String::new(),
@@ -517,11 +568,11 @@ impl AppState {
             guards.push(guard);
         }
 
-        let mut busy = self.busy_submodule_paths.lock().map_err(|_| {
-            GitError::Internal("submodule path lock poisoned".into()).to_serializable()
+        let mut busy = self.busy_paths.lock().map_err(|_| {
+            GitError::Internal("repository path lock poisoned".into()).to_serializable()
         })?;
         for target in &canonical_targets {
-            busy.insert(target.clone(), parent_repo_id.to_string());
+            busy.insert(target.clone(), PathReservation { kind: "submodule" });
         }
         drop(busy);
 
@@ -529,6 +580,240 @@ impl AppState {
             state: Arc::clone(self),
             locked_paths: canonical_targets,
             _guards: guards,
+        })
+    }
+
+    fn get_or_create_common_lock(
+        &self,
+        common_dir: &Path,
+    ) -> std::result::Result<Arc<tokio::sync::Mutex<()>>, SerializableError> {
+        let mut map = self.common_write_locks.lock().map_err(|_| {
+            GitError::Internal("shared repository lock map poisoned".into()).to_serializable()
+        })?;
+        Ok(Arc::clone(
+            map.entry(common_dir.to_path_buf())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        ))
+    }
+
+    /// Acquires deadlock-free locks across all open tabs sharing `repo_id`'s Git common
+    /// directory (and any open tab overlapping `reserved_paths`), reserving `reserved_paths`
+    /// against concurrent `open_repo` and conflicting submodule/worktree writes.
+    pub fn try_acquire_worktree_lease(
+        self: &Arc<Self>,
+        repo_id: &str,
+        reserved_paths: &[PathBuf],
+        reject_open_paths: &[PathBuf],
+    ) -> std::result::Result<WorktreeWriteLease, SerializableError> {
+        let _serial = self.open_lock.lock().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let canonical_reserved: Vec<PathBuf> =
+            reserved_paths.iter().map(|p| canonical_or_raw(p)).collect();
+        let canonical_reject: Vec<PathBuf> = reject_open_paths
+            .iter()
+            .map(|p| canonical_or_raw(p))
+            .collect();
+
+        {
+            let busy = self.busy_paths.lock().map_err(|_| {
+                GitError::Internal("repository path lock poisoned".into()).to_serializable()
+            })?;
+            for target in &canonical_reserved {
+                if let Some((_, reservation)) = busy
+                    .iter()
+                    .find(|(existing, _)| paths_overlap(target, existing))
+                {
+                    return Err(GitError::CommandFailed {
+                        code: ErrorCode::LockBusy,
+                        message: format!(
+                            "Another {} operation is already using '{}'. Wait for it to finish or cancel it first.",
+                            reservation.kind,
+                            target.display()
+                        ),
+                        command: String::new(),
+                        exit_code: None,
+                        stderr: String::new(),
+                        retryable: true,
+                    }
+                    .to_serializable());
+                }
+            }
+        }
+
+        let repos = self.repos.read().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let caller = repos
+            .get(repo_id)
+            .cloned()
+            .filter(|ctx| !ctx.is_closed())
+            .ok_or_else(|| {
+                GitError::InvalidInput {
+                    message: format!("repository session not found: {repo_id}"),
+                }
+                .to_serializable()
+            })?;
+        let common_dir = caller.common_git_dir.clone();
+
+        let mut affected: Vec<Arc<RepoContext>> = Vec::new();
+        for ctx in repos.values() {
+            if ctx.is_closed() {
+                continue;
+            }
+            let ctx_path = canonical_or_raw(&ctx.repo_path());
+            let overlaps_reject = canonical_reject
+                .iter()
+                .any(|target| paths_overlap(&ctx_path, target));
+            if overlaps_reject {
+                return Err(GitError::InvalidInput {
+                    message: format!(
+                        "Close the open tab for '{}' before performing this worktree operation.",
+                        ctx.repo_path().display()
+                    ),
+                }
+                .to_serializable());
+            }
+            let same_common =
+                tine_git::worktree::paths_equal_platform(&ctx.common_git_dir, &common_dir);
+            let overlaps_reserved = canonical_reserved
+                .iter()
+                .any(|target| paths_overlap(&ctx_path, target));
+            if ctx.repo_id == repo_id || same_common || overlaps_reserved {
+                affected.push(Arc::clone(ctx));
+            }
+        }
+        drop(repos);
+
+        let common_arc = self.get_or_create_common_lock(&common_dir)?;
+        let common_guard = common_arc.try_lock_owned().map_err(|_| {
+            GitError::CommandFailed {
+                code: ErrorCode::LockBusy,
+                message: "Another shared repository or worktree operation is running. Wait for it to finish or cancel it first.".into(),
+                command: String::new(),
+                exit_code: None,
+                stderr: String::new(),
+                retryable: true,
+            }
+            .to_serializable()
+        })?;
+
+        affected.sort_by(|a, b| a.repo_id.cmp(&b.repo_id));
+        affected.dedup_by(|a, b| a.repo_id == b.repo_id);
+
+        let mut repo_guards = Vec::with_capacity(affected.len());
+        for ctx in &affected {
+            let guard = ctx.write_lock.clone().try_lock_owned().map_err(|_| {
+                GitError::CommandFailed {
+                    code: ErrorCode::LockBusy,
+                    message: format!(
+                        "A Git operation is currently running in '{}'. Wait for it to finish or cancel it first.",
+                        ctx.repo_path().display()
+                    ),
+                    command: String::new(),
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                }
+                .to_serializable()
+            })?;
+            if ctx.is_closed() {
+                return Err(GitError::InvalidInput {
+                    message: "Repository tab is closed.".into(),
+                }
+                .to_serializable());
+            }
+            repo_guards.push(guard);
+        }
+
+        let mut busy = self.busy_paths.lock().map_err(|_| {
+            GitError::Internal("repository path lock poisoned".into()).to_serializable()
+        })?;
+        for target in &canonical_reserved {
+            busy.insert(target.clone(), PathReservation { kind: "worktree" });
+        }
+        drop(busy);
+
+        Ok(WorktreeWriteLease {
+            state: Arc::clone(self),
+            reserved_paths: canonical_reserved,
+            common_git_dir: Some(common_dir),
+            common_guard: Some(common_guard),
+            repo_guards,
+        })
+    }
+
+    /// Acquires the shared common-directory write lock plus the caller's own write lock
+    /// (for shared-ref mutations like `apply_ref_action`). Does not block independent commits
+    /// in other linked worktrees.
+    pub fn try_acquire_common_ref_write_lease(
+        self: &Arc<Self>,
+        repo_id: &str,
+    ) -> std::result::Result<WorktreeWriteLease, SerializableError> {
+        let _serial = self.open_lock.lock().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let ctx = self
+            .repos
+            .read()
+            .map_err(|_| {
+                GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+            })?
+            .get(repo_id)
+            .cloned()
+            .filter(|c| !c.is_closed())
+            .ok_or_else(|| {
+                GitError::InvalidInput {
+                    message: format!("repository session not found: {repo_id}"),
+                }
+                .to_serializable()
+            })?;
+        let common_dir = ctx.common_git_dir.clone();
+        let common_arc = self.get_or_create_common_lock(&common_dir)?;
+        let common_guard = common_arc.try_lock_owned().map_err(|_| {
+            GitError::CommandFailed {
+                code: ErrorCode::LockBusy,
+                message: "A worktree or shared branch operation is running in this repository. Wait for it to finish or cancel it first.".into(),
+                command: String::new(),
+                exit_code: None,
+                stderr: String::new(),
+                retryable: true,
+            }
+            .to_serializable()
+        })?;
+        let repo_guard = ctx.try_write_owned()?;
+        Ok(WorktreeWriteLease {
+            state: Arc::clone(self),
+            reserved_paths: Vec::new(),
+            common_git_dir: Some(common_dir),
+            common_guard: Some(common_guard),
+            repo_guards: vec![repo_guard],
+        })
+    }
+
+    /// Returns all currently open (active or suspended) repository paths.
+    pub fn open_repo_paths(&self) -> Vec<PathBuf> {
+        self.repos
+            .read()
+            .ok()
+            .map(|repos| {
+                repos
+                    .values()
+                    .filter(|ctx| !ctx.is_closed())
+                    .map(|ctx| canonical_or_raw(&ctx.repo_path()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns true if `path` matches or overlaps any currently open (active or suspended) tab.
+    pub fn is_path_open_or_overlapping(&self, path: &Path) -> bool {
+        let target = canonical_or_raw(path);
+        self.repos.read().ok().is_some_and(|repos| {
+            repos
+                .values()
+                .filter(|ctx| !ctx.is_closed())
+                .any(|ctx| paths_overlap(&canonical_or_raw(&ctx.repo_path()), &target))
         })
     }
 
@@ -1553,5 +1838,134 @@ mod tests {
         assert!(state.open_repo(&sub_repo).is_err());
         drop(lease2);
         assert!(state.open_repo(&sub_repo).is_ok());
+    }
+
+    #[test]
+    fn worktree_write_lease_coordinates_shared_common_dir_and_path_reservations() {
+        let dir = tempfile::tempdir().unwrap();
+        let main_repo = dir.path().join("main");
+        let wt_a = dir.path().join("wt-a");
+        let wt_b = dir.path().join("wt-b");
+        let unrelated = dir.path().join("unrelated");
+        init_repo(&main_repo, "m.txt", "m\n");
+        init_repo(&unrelated, "u.txt", "u\n");
+        git(
+            &main_repo,
+            &["worktree", "add", "-b", "branch-a", wt_a.to_str().unwrap()],
+        );
+        git(
+            &main_repo,
+            &["worktree", "add", "-b", "branch-b", wt_b.to_str().unwrap()],
+        );
+
+        let state = Arc::new(AppState::with_config_dir(dir.path().join("cfg")));
+        let open_main = state.open_repo(&main_repo).unwrap();
+        let open_wt_a = state.open_repo(&wt_a).unwrap();
+        let open_other = state.open_repo(&unrelated).unwrap();
+
+        assert_ne!(open_main.repo_id, open_wt_a.repo_id);
+        assert_eq!(open_main.info.common_dir, open_wt_a.info.common_dir);
+        assert_ne!(open_main.info.common_dir, open_other.info.common_dir);
+
+        // Moving/removing an open (even suspended!) worktree tab is rejected.
+        state.set_active_repo(Some(&open_main.repo_id)).unwrap();
+        assert_eq!(
+            state.lifecycle_of(&open_wt_a.repo_id),
+            Some(RepoLifecycle::Suspended)
+        );
+        assert!(
+            state
+                .try_acquire_worktree_lease(
+                    &open_main.repo_id,
+                    std::slice::from_ref(&wt_a),
+                    std::slice::from_ref(&wt_a),
+                )
+                .is_err()
+        );
+
+        // Worktree lease on main locks sibling worktrees sharing common_git_dir and reserves closed wt_b.
+        let lease = state
+            .try_acquire_worktree_lease(
+                &open_main.repo_id,
+                std::slice::from_ref(&wt_b),
+                std::slice::from_ref(&wt_b),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .try_acquire_worktree_lease(&open_wt_a.repo_id, &[], &[])
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::LockBusy)
+        );
+        assert_eq!(
+            state
+                .try_acquire_common_ref_write_lease(&open_wt_a.repo_id)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::LockBusy)
+        );
+        assert!(
+            state
+                .get_repo(&open_wt_a.repo_id)
+                .unwrap()
+                .try_write()
+                .is_err()
+        );
+        // Concurrent open_repo on reserved wt_b is blocked.
+        assert_eq!(
+            state.open_repo(&wt_b).unwrap_err().to_serializable().code,
+            ErrorCode::LockBusy
+        );
+        // Submodule lease cannot overlap reserved wt_b path either.
+        assert_eq!(
+            state
+                .try_acquire_submodule_write_lease(
+                    &open_main.repo_id,
+                    std::slice::from_ref(&wt_b),
+                    false,
+                )
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::LockBusy)
+        );
+        // Closing sibling tab while lease is held is rejected.
+        assert_eq!(
+            state.close_repo(&open_wt_a.repo_id).unwrap_err().code,
+            ErrorCode::LockBusy
+        );
+        // Unrelated repo remains fully parallel.
+        let other_lease = state
+            .try_acquire_worktree_lease(&open_other.repo_id, &[], &[])
+            .unwrap();
+        drop(other_lease);
+
+        // Unwinding/dropping lease releases locks, reservations, and idle common_write_locks entry.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = lease;
+            panic!("simulated panic");
+        }));
+        assert!(state.common_write_locks.lock().unwrap().is_empty());
+        assert!(state.busy_paths.lock().unwrap().is_empty());
+
+        // Common ref write lease on main does NOT block independent commit writes on sibling wt_a.
+        let ref_lease = state
+            .try_acquire_common_ref_write_lease(&open_main.repo_id)
+            .unwrap();
+        assert_eq!(
+            state
+                .try_acquire_common_ref_write_lease(&open_wt_a.repo_id)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::LockBusy)
+        );
+        let wt_a_ctx = state.get_repo(&open_wt_a.repo_id).unwrap();
+        let wt_a_commit_guard = wt_a_ctx.try_write().unwrap();
+        drop(wt_a_commit_guard);
+        drop(wt_a_ctx);
+        drop(ref_lease);
+
+        // wt_b is now openable again.
+        assert!(state.open_repo(&wt_b).is_ok());
     }
 }

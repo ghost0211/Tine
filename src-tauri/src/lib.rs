@@ -35,6 +35,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::config::load_repo_config,
+            commands::config::get_repo_config,
             commands::config::save_repo_config,
             commands::config::get_repo_proxy_config,
             commands::config::set_repo_proxy_config,
@@ -108,6 +109,19 @@ pub fn run() {
             commands::submodule::remove_submodule,
             commands::submodule::verify_submodule_open_path,
             commands::submodule::cancel_submodule_task,
+            commands::worktree::list_worktrees,
+            commands::worktree::get_worktree_detail,
+            commands::worktree::suggest_worktree_path,
+            commands::worktree::preview_create_worktree,
+            commands::worktree::create_worktree,
+            commands::worktree::lock_worktree,
+            commands::worktree::unlock_worktree,
+            commands::worktree::move_worktree,
+            commands::worktree::remove_worktree,
+            commands::worktree::preview_prune_worktrees,
+            commands::worktree::prune_worktrees,
+            commands::worktree::verify_worktree_open_path,
+            commands::worktree::cancel_worktree_task,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tine application");

@@ -177,7 +177,7 @@ fn metadata_scope(path: &Path) -> Option<bool> {
         "index" => Some(false),
         "HEAD" | "refs" | "packed-refs" | "config" | "config.worktree" | "MERGE_HEAD"
         | "REBASE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "rebase-merge" | "rebase-apply"
-        | "sequencer" | "MERGE_MSG" | "AUTO_MERGE" | "BISECT_LOG" => Some(true),
+        | "sequencer" | "MERGE_MSG" | "AUTO_MERGE" | "BISECT_LOG" | "worktrees" => Some(true),
         _ => None,
     }
 }
@@ -213,6 +213,10 @@ fn monitor(
     if refs.is_dir() {
         watcher.watch(&refs, RecursiveMode::Recursive)?;
     }
+    let worktrees_meta = common.as_deref().unwrap_or(git).join("worktrees");
+    if worktrees_meta.is_dir() {
+        watcher.watch(&worktrees_meta, RecursiveMode::NonRecursive)?;
+    }
     let mut ignored = work.map(|dir| Gitignore::new(dir.join(".gitignore")).0);
     if let Some(dir) = work {
         add_tree(&mut watcher, dir, &stop)?;
@@ -242,6 +246,9 @@ fn monitor(
                         full |= scope;
                         if path == refs && path.is_dir() {
                             watcher.watch(&refs, RecursiveMode::Recursive)?;
+                        }
+                        if path == worktrees_meta && path.is_dir() {
+                            let _ = watcher.watch(&worktrees_meta, RecursiveMode::NonRecursive);
                         }
                     } else if let Some(root) = work {
                         let Ok(relative) = path.strip_prefix(root) else {
