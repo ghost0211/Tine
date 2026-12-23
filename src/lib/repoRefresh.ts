@@ -23,6 +23,8 @@ const HEAVY_REPO_QUERY_SCOPES = [
   "commitDetail",
   "submoduleDetail",
   "worktreeDetail",
+  "lfsFiles",
+  "lfsDetail",
 ] as const;
 
 export function refreshRepo(client: QueryClient, repoId: string, full = true) {
@@ -40,8 +42,12 @@ export function refreshRepo(client: QueryClient, repoId: string, full = true) {
         "submoduleDetail",
         "worktrees",
         "worktreeDetail",
+        "lfsEnv",
+        "lfsRules",
+        "lfsFiles",
+        "lfsDetail",
       ]
-    : ["status", "diff", "submodules", "submoduleDetail", "worktrees"];
+    : ["status", "diff", "submodules", "submoduleDetail", "worktrees", "lfsFiles"];
   // An external git add can resolve conflicts without touching refs.
   if (
     !full &&

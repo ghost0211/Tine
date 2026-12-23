@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { conflictLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { formatLfsBytes, formatShortLfsOid } from "@/lib/lfsModel";
 import { refreshRepo } from "@/lib/repoRefresh";
 import type { AppError, ConflictFile, ConflictSide } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
@@ -218,6 +219,35 @@ export function ConflictResolutionView({
           >
             Dismiss
           </button>
+        </div>
+      )}
+
+      {file.lfsMeta && (
+        <div className="shrink-0 border-b border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px]">
+          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
+            Git LFS Conflict Metadata (Whole-File Actions Only)
+          </p>
+          <dl className="grid grid-cols-1 gap-1 font-mono text-[10px] sm:grid-cols-3">
+            {[file.lfsMeta.base, file.lfsMeta.ours, file.lfsMeta.theirs].map(
+              (stage) =>
+                stage && (
+                  <div
+                    key={stage.label}
+                    className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1"
+                  >
+                    <dt className="text-slate-400">{stage.label}</dt>
+                    <dd className="text-slate-200">
+                      {formatShortLfsOid(stage.oid, 12)} · {formatLfsBytes(stage.size)}
+                      {stage.cached === true
+                        ? " (cached)"
+                        : stage.cached === false
+                          ? " (missing)"
+                          : ""}
+                    </dd>
+                  </div>
+                ),
+            )}
+          </dl>
         </div>
       )}
 

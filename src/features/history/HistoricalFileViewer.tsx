@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Binary,
   Copy,
+  Download,
   FileCode2,
   FileText,
   Link2,
@@ -14,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef } from "react";
 import { tineEditorTheme, tineHighlighting } from "@/features/conflict/editorTheme";
 import { loadLanguageExtension } from "@/features/conflict/language";
+import { formatLfsBytes } from "@/lib/lfsModel";
 import type { HistoricalFileContent, RevisionFileRef } from "@/lib/types";
 import {
   describeHistoricalFile,
@@ -65,6 +67,10 @@ interface HistoricalFileViewerProps {
   requestedOid: string;
   onForceLarge: () => void;
   onCopyContent: () => void;
+  onCopyLfsOid?: (oid: string) => void;
+  onFetchLfsObject?: () => void;
+  fetchingLfsObject?: boolean;
+  lfsObjectMessage?: string | null;
   onBlameVersion: () => void;
   onOpenFallback: (fallback: RevisionFileRef) => void;
 }
@@ -77,6 +83,10 @@ export function HistoricalFileViewer({
   requestedOid,
   onForceLarge,
   onCopyContent,
+  onCopyLfsOid,
+  onFetchLfsObject,
+  fetchingLfsObject = false,
+  lfsObjectMessage = null,
   onBlameVersion,
   onOpenFallback,
 }: HistoricalFileViewerProps) {
@@ -177,7 +187,80 @@ export function HistoricalFileViewer({
         </div>
       </div>
 
-      {status.message && status.showText && (
+      {content.isLfsPointer && (
+        <div className="shrink-0 border-b border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                Git LFS Pointer (Read-Only)
+              </span>
+              {content.lfsPointer && (
+                <>
+                  <span className="font-mono text-slate-300">
+                    Size: {formatLfsBytes(content.lfsPointer.size)}
+                  </span>
+                  <span
+                    className={
+                      content.lfsObjectCached
+                        ? "text-emerald-300"
+                        : "text-amber-300"
+                    }
+                  >
+                    {content.lfsObjectCached
+                      ? "Cached locally"
+                      : content.lfsObjectCached === false
+                        ? "Not cached locally"
+                        : "Cache status unknown"}
+                  </span>
+                </>
+              )}
+              {content.lfsPointerError && (
+                <span className="text-rose-300">{content.lfsPointerError}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {content.lfsPointer && onCopyLfsOid && (
+                <button
+                  type="button"
+                  onClick={() => onCopyLfsOid(content.lfsPointer!.oid)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copy OID
+                </button>
+              )}
+              {content.lfsPointer &&
+                content.lfsObjectCached === false &&
+                onFetchLfsObject && (
+                  <button
+                    type="button"
+                    disabled={fetchingLfsObject}
+                    onClick={onFetchLfsObject}
+                    title="Downloads the historical object into the local LFS cache without modifying the working tree"
+                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-950/50 disabled:opacity-50"
+                  >
+                    {fetchingLfsObject ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    Fetch Object to Cache
+                  </button>
+                )}
+            </div>
+          </div>
+          {content.lfsPointer && (
+            <p className="mt-1 break-all font-mono text-[10px] text-slate-400">
+              {content.lfsPointer.oidType}:{content.lfsPointer.oid}
+            </p>
+          )}
+          {lfsObjectMessage && (
+            <p className="mt-1 text-[10px] text-amber-200">{lfsObjectMessage}</p>
+          )}
+        </div>
+      )}
+
+      {status.message && status.showText && !content.isLfsPointer && (
         <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/25 bg-amber-950/20 px-3 py-1 text-[11px] text-amber-200">
           <AlertTriangle className="h-3 w-3 shrink-0" />
           <span>{status.message}</span>

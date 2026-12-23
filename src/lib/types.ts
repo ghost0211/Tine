@@ -2,6 +2,10 @@ export type ErrorCode =
   | "notARepo"
   | "gitNotFound"
   | "gitVersionUnsupported"
+  | "gitLfsNotInstalled"
+  | "gitLfsUnsupportedVersion"
+  | "gitLfsNotConfigured"
+  | "objectMissing"
   | "lockBusy"
   | "authFailed"
   | "conflict"
@@ -113,6 +117,10 @@ export interface StatusEntry {
   submoduleUntracked?: boolean;
   headOid?: string | null;
   indexOid?: string | null;
+  isLfs?: boolean;
+  lfsObjectSize?: number | null;
+  lfsWorktreeSize?: number | null;
+  lfsStatus?: LfsFileStatus | null;
 }
 
 export type ConflictKind =
@@ -250,6 +258,7 @@ export interface FileDiff {
   deletions: number;
   hunks: DiffHunk[];
   rawHeaders: string[];
+  lfsDiff?: LfsDiffMetadata | null;
 }
 
 export type DiffTarget =
@@ -599,6 +608,7 @@ export interface ConflictFile {
   markerSize: number;
   worktreeEol: EolSummary;
   bom: boolean;
+  lfsMeta?: LfsConflictMeta | null;
 }
 
 export interface TextSide {
@@ -848,6 +858,9 @@ export interface HistoricalFileContent {
   mode: number | null;
   objectOid: string | null;
   isLfsPointer: boolean;
+  lfsPointer?: LfsPointer | null;
+  lfsObjectCached?: boolean | null;
+  lfsPointerError?: string | null;
   bom: boolean;
 }
 
@@ -1430,4 +1443,461 @@ export interface WorktreePruneResult {
   stderr: string;
   message: string;
   warnings: string[];
+}
+
+export type LfsErrorKind =
+  | "gitLfsNotInstalled"
+  | "gitLfsUnsupportedVersion"
+  | "gitLfsNotConfigured"
+  | "invalidPointer"
+  | "objectMissing"
+  | "remoteObjectNotFound"
+  | "authenticationFailed"
+  | "proxyAuthFailed"
+  | "proxyConnectionFailed"
+  | "networkTimeout"
+  | "transferCancelled"
+  | "quotaExceeded"
+  | "diskFull"
+  | "localChangesWouldBeOverwritten"
+  | "staleSnapshot"
+  | "lockBusy"
+  | "commandFailed";
+
+export type LfsCapabilityState =
+  | "available"
+  | "notInstalled"
+  | "unsupportedVersion"
+  | "checkFailed";
+
+export type LfsConfigScope =
+  | "none"
+  | "local"
+  | "worktree"
+  | "global"
+  | "system"
+  | "mixed"
+  | "unknown";
+
+export type LfsHookState =
+  | "missing"
+  | "lfsManaged"
+  | "customHook"
+  | "sharedHooksDir"
+  | "unreadable"
+  | "notApplicable";
+
+export interface LfsInstallGuidance {
+  officialUrl: string;
+  windows: string;
+  linux: string;
+  macos: string;
+}
+
+export interface LfsEndpointInfo {
+  remote: string | null;
+  endpointDisplay: string;
+  authMode: string | null;
+  transport: RemoteTransport;
+  source: string;
+  proxySupported: boolean;
+  limitation: string | null;
+}
+
+export interface LfsCapabilities {
+  supportsLsFilesJson: boolean;
+  supportsStatusJson: boolean;
+  supportsTrackFilename: boolean;
+  supportsTrackDryRun: boolean;
+  supportsInstallLocal: boolean;
+  supportsInstallSkipRepo: boolean;
+  supportsCheckoutConflictTo: boolean;
+  supportsFetchIncludeExclude: boolean;
+}
+
+export interface LfsEnvironment {
+  installed: boolean;
+  state: LfsCapabilityState;
+  versionRaw: string | null;
+  major: number | null;
+  minor: number | null;
+  patch: number | null;
+  minSupported: string;
+  supported: boolean;
+  capabilities: LfsCapabilities;
+  filterConfigured: boolean;
+  filterClean: string | null;
+  filterSmudge: string | null;
+  filterProcess: string | null;
+  filterRequired: boolean | null;
+  filterScope: LfsConfigScope;
+  lfsFormatVersion: string | null;
+  hasTrackRules: boolean;
+  hasLfsPointers: boolean;
+  repoUsesLfs: boolean;
+  configuredOk: boolean;
+  hookState: LfsHookState;
+  effectiveHooksDir: string | null;
+  prePushHookPath: string | null;
+  hooksPathConfigured: boolean;
+  hooksPathIsShared: boolean;
+  hookWarning: string | null;
+  localWorkingDir: string | null;
+  localGitDir: string | null;
+  localGitStorageDir: string | null;
+  localMediaDir: string | null;
+  lfsStorageDir: string | null;
+  tempDir: string | null;
+  customStorageConfigured: boolean;
+  defaultEndpoint: LfsEndpointInfo | null;
+  remoteEndpoints: LfsEndpointInfo[];
+  downloadTransfers: string[];
+  uploadTransfers: string[];
+  hasLfsConfigFile: boolean;
+  isBare: boolean;
+  isUnborn: boolean;
+  isLinkedWorktree: boolean;
+  isReadOnlyConfig: boolean;
+  canAutoInitLocal: boolean;
+  autoInitBlockReason: string | null;
+  canInitConfigOnly: boolean;
+  diagnostics: string[];
+  warnings: string[];
+  installGuidance: LfsInstallGuidance;
+}
+
+export interface LfsInitPreview {
+  skipHooks: boolean;
+  configScopeDescription: string;
+  configFilePath: string | null;
+  existingFilterSummary: string[];
+  effectiveHooksDir: string | null;
+  prePushHookPath: string | null;
+  hookState: LfsHookState;
+  affectsSharedWorktrees: boolean;
+  sharedHooksDir: boolean;
+  allowed: boolean;
+  blockReason: string | null;
+  warnings: string[];
+  manualInstructions: string | null;
+  commandPreview: string;
+}
+
+export interface LfsInitResult {
+  ok: boolean;
+  partialConfigWritten: boolean;
+  hookSkipped: boolean;
+  message: string;
+  manualInstructions: string | null;
+  warnings: string[];
+  environment: LfsEnvironment;
+}
+
+export type LfsPointerStatus =
+  | "valid"
+  | "corruptOrNonStandard"
+  | "notAPointer"
+  | "tooLargeToConfirm";
+
+export interface LfsPointerExtension {
+  key: string;
+  sortOrder: number;
+  name: string;
+  oidType: string;
+  oid: string;
+}
+
+export interface LfsPointer {
+  version: string;
+  oidType: string;
+  oid: string;
+  size: number;
+  extensions: LfsPointerExtension[];
+  raw: string;
+  canonical: boolean;
+  lineEnding: string;
+}
+
+export type LfsRuleSource =
+  | "rootGitattributes"
+  | "subdirGitattributes"
+  | "infoAttributes"
+  | "globalAttributes"
+  | "systemAttributes";
+
+export interface LfsTrackingRule {
+  pattern: string;
+  rawPattern: string;
+  lineNumber: number;
+  source: LfsRuleSource;
+  sourcePath: string;
+  attributes: string[];
+  filter: string | null;
+  diff: string | null;
+  merge: string | null;
+  text: string | null;
+  lockable: boolean;
+  isExcluded: boolean;
+  editable: boolean;
+  readOnlyReason: string | null;
+  parseError: string | null;
+}
+
+export interface LfsRulesSnapshot {
+  rules: LfsTrackingRule[];
+  rootAttributesHash: string | null;
+  rootAttributesExists: boolean;
+  rootAttributesStaged: boolean;
+  rootAttributesUnstaged: boolean;
+  rootAttributesConflicted: boolean;
+  rootAttributesCorrupt: boolean;
+  rootAttributesSymlink: boolean;
+  warnings: string[];
+}
+
+export type LfsRuleAction = "track" | "untrack";
+
+export interface LfsRulePreview {
+  action: LfsRuleAction;
+  inputPattern: string;
+  effectivePattern: string;
+  literal: boolean;
+  lockable: boolean;
+  valid: boolean;
+  duplicate: boolean;
+  errors: string[];
+  warnings: string[];
+  targetFile: string;
+  diffPreview: string;
+  affectedTrackedFiles: string[];
+  affectedTrackedCount: number;
+  otherCoveringRules: string[];
+  expectedRootAttributesHash: string | null;
+  expectedHeadOid: string | null;
+}
+
+export interface LfsRenormalizeFileItem {
+  path: string;
+  effectiveFilter: string | null;
+  isTracked: boolean;
+  alreadyPointer: boolean;
+  hasStagedChanges: boolean;
+  hasUnstagedChanges: boolean;
+  hasConflict: boolean;
+  worktreeSize: number | null;
+  indexOid: string | null;
+  eligible: boolean;
+  blockReason: string | null;
+}
+
+export interface LfsRenormalizePreview {
+  files: LfsRenormalizeFileItem[];
+  valid: boolean;
+  eligibleCount: number;
+  blockedCount: number;
+  rootAttributesHash: string | null;
+  headOid: string | null;
+  snapshotId: string;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface LfsRenormalizeFileOutcome {
+  path: string;
+  beforeOid: string | null;
+  afterOid: string | null;
+  convertedToPointer: boolean;
+  pointerOid: string | null;
+  pointerSize: number | null;
+  note: string | null;
+}
+
+export interface LfsRenormalizeResult {
+  ok: boolean;
+  convertedCount: number;
+  files: LfsRenormalizeFileOutcome[];
+  message: string;
+  warnings: string[];
+}
+
+export type LfsFileStatus =
+  | "checkedOut"
+  | "pointerOnly"
+  | "missingObject"
+  | "modified"
+  | "deleted"
+  | "stagedNew"
+  | "untrackedNew"
+  | "conflicted"
+  | "invalidPointer"
+  | "unknown";
+
+export interface LfsFileEntry {
+  path: string;
+  oid: string | null;
+  oidType: string | null;
+  size: number | null;
+  pointerSize: number | null;
+  downloaded: boolean | null;
+  checkedOut: boolean;
+  worktreeIsPointer: boolean;
+  worktreeExists: boolean;
+  worktreeSize: number | null;
+  isModified: boolean;
+  isDeleted: boolean;
+  isStagedNew: boolean;
+  isUntracked: boolean;
+  isConflicted: boolean;
+  hasInvalidPointer: boolean;
+  status: LfsFileStatus;
+  statusReason: string | null;
+  canFetch: boolean;
+  fetchDisabledReason: string | null;
+  canCheckout: boolean;
+  checkoutDisabledReason: string | null;
+}
+
+export interface LfsFilesSummary {
+  files: LfsFileEntry[];
+  totalCount: number;
+  checkedOutCount: number;
+  pointerOnlyCount: number;
+  missingCacheCount: number;
+  modifiedCount: number;
+  deletedCount: number;
+  invalidCount: number;
+  usedJsonOutput: boolean;
+  usedFallbackScan: boolean;
+  warnings: string[];
+}
+
+export interface LfsLayerState {
+  kind: string;
+  oid: string | null;
+  size: number | null;
+  pointerStatus: LfsPointerStatus | null;
+  note: string | null;
+}
+
+export interface LfsEffectiveAttribute {
+  name: string;
+  value: string;
+}
+
+export interface LfsProxyInfo {
+  mode: ProxyMode;
+  source: string;
+  urlDisplay: string | null;
+  endpointDisplay: string | null;
+  transport: RemoteTransport | null;
+  invalidReason: string | null;
+  limitation: string | null;
+}
+
+export interface LfsFileDetail {
+  entry: LfsFileEntry;
+  pointer: LfsPointer | null;
+  rawPointer: string | null;
+  pointerError: string | null;
+  headState: LfsLayerState;
+  indexState: LfsLayerState;
+  worktreeState: LfsLayerState;
+  effectiveAttributes: LfsEffectiveAttribute[];
+  localCachePresent: boolean;
+  localCacheSize: number | null;
+  endpointDisplay: string | null;
+  proxyInfo: LfsProxyInfo;
+  warnings: string[];
+  snapshotId: string;
+}
+
+export type LfsTransferStage =
+  | "preparing"
+  | "fetching"
+  | "checkingOut"
+  | "verifying"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface LfsProgress {
+  taskId: string;
+  stage: LfsTransferStage;
+  message: string;
+  filesDone: number | null;
+  filesTotal: number | null;
+  bytesDone: number | null;
+  bytesTotal: number | null;
+  speedBytesPerSec: number | null;
+  percent: number | null;
+}
+
+export type LfsCheckoutMode = "localOnly" | "fetchAndCheckout";
+
+export interface LfsPullPreview {
+  remote: string;
+  reference: string | null;
+  endpointDisplay: string | null;
+  transport: RemoteTransport;
+  proxyInfo: LfsProxyInfo;
+  eligiblePaths: string[];
+  protectedModifiedPaths: string[];
+  protectedDeletedPaths: string[];
+  missingCachePaths: string[];
+  hasConflicts: boolean;
+  operationInProgress: string | null;
+  allowed: boolean;
+  blockReason: string | null;
+  warnings: string[];
+  snapshotId: string;
+}
+
+export interface LfsFileTransferError {
+  path: string;
+  reason: string;
+}
+
+export interface LfsTransferOutcome {
+  succeeded: boolean;
+  partial: boolean;
+  cancelled: boolean;
+  filesRequested: number;
+  filesSucceeded: number;
+  filesFailed: number;
+  filesStillPointer: number;
+  filesSkipped: number;
+  stillPointerPaths: string[];
+  skippedPaths: string[];
+  perFileErrors: LfsFileTransferError[];
+  warnings: string[];
+  message: string;
+  errorKind: LfsErrorKind | null;
+}
+
+export interface LfsDiffMetadata {
+  pointerStatus: LfsPointerStatus;
+  previousOid: string | null;
+  currentOid: string | null;
+  previousSize: number | null;
+  currentSize: number | null;
+  sizeDelta: number | null;
+  previousCached: boolean | null;
+  currentCached: boolean | null;
+  oidType: string | null;
+  isBinaryNonPointer: boolean;
+  note: string | null;
+}
+
+export interface LfsConflictStageMeta {
+  label: string;
+  oid: string;
+  oidType: string;
+  size: number;
+  cached: boolean | null;
+}
+
+export interface LfsConflictMeta {
+  base: LfsConflictStageMeta | null;
+  ours: LfsConflictStageMeta | null;
+  theirs: LfsConflictStageMeta | null;
 }

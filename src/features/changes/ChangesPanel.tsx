@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   FolderGit2,
   GitCommitHorizontal,
+  HardDrive,
   History as HistoryIcon,
   Loader2,
   Minus,
@@ -36,6 +37,7 @@ import {
 import { startChangesFileHistory } from "@/features/history/openHistory";
 import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { formatLfsBytes, lfsStatusMeta } from "@/lib/lfsModel";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
 import {
@@ -50,6 +52,18 @@ import { useUiStore } from "@/stores/uiStore";
 const ConflictEditor = lazy(() =>
   import("@/features/conflict/ConflictEditor").then((module) => ({
     default: module.ConflictEditor,
+  })),
+);
+
+const LfsManagerDialog = lazy(() =>
+  import("@/features/lfs/LfsManagerDialog").then((module) => ({
+    default: module.LfsManagerDialog,
+  })),
+);
+
+const TrackPatternDialog = lazy(() =>
+  import("@/features/lfs/LfsDialogs").then((module) => ({
+    default: module.TrackPatternDialog,
   })),
 );
 
@@ -107,6 +121,8 @@ export function ChangesPanel({
     (s) => s.openRepos.find((r) => r.repoId === repoId)?.info.headOid ?? null,
   );
   const [openConflictPath, setOpenConflictPath] = useState<string | null>(null);
+  const [lfsDetailPath, setLfsDetailPath] = useState<string | null>(null);
+  const [lfsTrackPath, setLfsTrackPath] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [amendNotice, setAmendNotice] = useState<string | null>(null);
@@ -520,6 +536,27 @@ export function ChangesPanel({
           startChangesFileHistory(repoId, item.entry, item.section, "blame");
         },
       },
+      ...(item.entry.isLfs
+        ? [
+            {
+              id: "lfs-details",
+              label: "View LFS Details…",
+              description: "Inspect pointer, cache, endpoint, and checkout actions",
+              icon: <HardDrive className="h-3.5 w-3.5" />,
+              disabledReason: null,
+              onSelect: () => setLfsDetailPath(item.entry.path),
+            },
+          ]
+        : [
+            {
+              id: "lfs-track",
+              label: "Track with Git LFS…",
+              description: `Add literal rule for ${item.entry.path}`,
+              icon: <HardDrive className="h-3.5 w-3.5" />,
+              disabledReason: null,
+              onSelect: () => setLfsTrackPath(item.entry.path),
+            },
+          ]),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileMenu, headOid, onOpenRepoPath, repoId, reportError]);
@@ -794,6 +831,18 @@ export function ChangesPanel({
                             SUB
                           </span>
                         )}
+                        {entry.isLfs && (
+                          <span
+                            className={`shrink-0 rounded border px-1 text-[9px] font-medium ${
+                              entry.lfsStatus
+                                ? lfsStatusMeta(entry.lfsStatus).className
+                                : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                            }`}
+                            title={`Git LFS · object ${formatLfsBytes(entry.lfsObjectSize)} · worktree ${formatLfsBytes(entry.lfsWorktreeSize)}`}
+                          >
+                            LFS
+                          </span>
+                        )}
                         <button
                           type="button"
                           disabled={busyKey !== null}
@@ -884,6 +933,18 @@ export function ChangesPanel({
                             title="Submodule gitlink pointer (cannot discard directly)"
                           >
                             SUB
+                          </span>
+                        )}
+                        {item.entry.isLfs && (
+                          <span
+                            className={`shrink-0 rounded border px-1 text-[9px] font-medium ${
+                              item.entry.lfsStatus
+                                ? lfsStatusMeta(item.entry.lfsStatus).className
+                                : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                            }`}
+                            title={`Git LFS · object ${formatLfsBytes(item.entry.lfsObjectSize)} · worktree ${formatLfsBytes(item.entry.lfsWorktreeSize)}`}
+                          >
+                            LFS
                           </span>
                         )}
 
@@ -1080,6 +1141,39 @@ export function ChangesPanel({
           y={fileMenu.y}
           onClose={() => setFileMenu(null)}
         />
+      )}
+      {lfsDetailPath &&
+        (() => {
+          const currentRepo = useUiStore
+            .getState()
+            .openRepos.find((r) => r.repoId === repoId);
+          if (!currentRepo) return null;
+          return (
+            <Suspense fallback={null}>
+              <LfsManagerDialog
+                repo={currentRepo}
+                initialTab="files"
+                initialSelectedPath={lfsDetailPath}
+                onClose={() => setLfsDetailPath(null)}
+              />
+            </Suspense>
+          );
+        })()}
+      {lfsTrackPath && (
+        <Suspense fallback={null}>
+          <TrackPatternDialog
+            repoId={repoId}
+            initialPattern={lfsTrackPath}
+            initialLiteral
+            onClose={() => setLfsTrackPath(null)}
+            onTracked={() => {
+              void refreshRelatedWorktrees(queryClient, repoId, true);
+              setConflictNotice(
+                `Added Git LFS tracking rule for ${lfsTrackPath}.`,
+              );
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

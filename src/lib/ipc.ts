@@ -68,6 +68,20 @@ import type {
   WorktreePrunePreview,
   WorktreePruneResult,
   WorktreeSnapshot,
+  LfsCheckoutMode,
+  LfsEnvironment,
+  LfsFileDetail,
+  LfsFilesSummary,
+  LfsHookState,
+  LfsInitPreview,
+  LfsInitResult,
+  LfsProgress,
+  LfsPullPreview,
+  LfsRenormalizePreview,
+  LfsRenormalizeResult,
+  LfsRulePreview,
+  LfsRulesSnapshot,
+  LfsTransferOutcome,
 } from "./types";
 
 export function normalizeAppError(err: unknown): AppError {
@@ -739,4 +753,208 @@ export const ipc = {
 
   cancelWorktreeTask: (repoId: string, taskId: string): Promise<boolean> =>
     call<boolean>("cancel_worktree_task", { repoId, taskId }),
+
+  detectLfsEnv: (
+    repoId: string,
+    forceRefresh = false,
+  ): Promise<LfsEnvironment> =>
+    call<LfsEnvironment>("detect_lfs_env", { repoId, forceRefresh }),
+
+  previewLfsInit: (
+    repoId: string,
+    skipHooks: boolean,
+  ): Promise<LfsInitPreview> =>
+    call<LfsInitPreview>("preview_lfs_init", { repoId, skipHooks }),
+
+  initLfsLocal: (
+    repoId: string,
+    skipHooks: boolean,
+    expectedHookState: LfsHookState,
+  ): Promise<LfsInitResult> =>
+    call<LfsInitResult>("init_lfs_local", {
+      repoId,
+      skipHooks,
+      expectedHookState,
+    }),
+
+  listLfsRules: (repoId: string): Promise<LfsRulesSnapshot> =>
+    call<LfsRulesSnapshot>("list_lfs_rules", { repoId }),
+
+  previewLfsTrack: (
+    repoId: string,
+    pattern: string,
+    literal: boolean,
+    lockable: boolean,
+  ): Promise<LfsRulePreview> =>
+    call<LfsRulePreview>("preview_lfs_track", {
+      repoId,
+      pattern,
+      literal,
+      lockable,
+    }),
+
+  trackLfsPattern: (
+    repoId: string,
+    pattern: string,
+    literal: boolean,
+    lockable: boolean,
+    expectedRootAttributesHash: string | null,
+  ): Promise<LfsRulesSnapshot> =>
+    call<LfsRulesSnapshot>("track_lfs_pattern", {
+      repoId,
+      pattern,
+      literal,
+      lockable,
+      expectedRootAttributesHash,
+    }),
+
+  previewLfsUntrack: (
+    repoId: string,
+    pattern: string,
+  ): Promise<LfsRulePreview> =>
+    call<LfsRulePreview>("preview_lfs_untrack", { repoId, pattern }),
+
+  untrackLfsPattern: (
+    repoId: string,
+    pattern: string,
+    expectedRootAttributesHash: string | null,
+  ): Promise<LfsRulesSnapshot> =>
+    call<LfsRulesSnapshot>("untrack_lfs_pattern", {
+      repoId,
+      pattern,
+      expectedRootAttributesHash,
+    }),
+
+  previewLfsRenormalize: (
+    repoId: string,
+    paths: string[],
+  ): Promise<LfsRenormalizePreview> =>
+    call<LfsRenormalizePreview>("preview_lfs_renormalize", { repoId, paths }),
+
+  renormalizeLfsFiles: (
+    repoId: string,
+    paths: string[],
+    expectedSnapshotId: string,
+  ): Promise<LfsRenormalizeResult> =>
+    call<LfsRenormalizeResult>("renormalize_lfs_files", {
+      repoId,
+      paths,
+      expectedSnapshotId,
+    }),
+
+  listLfsFiles: (repoId: string): Promise<LfsFilesSummary> =>
+    call<LfsFilesSummary>("list_lfs_files", { repoId }),
+
+  getLfsFileDetail: (
+    repoId: string,
+    path: string,
+    remote: string | null = null,
+  ): Promise<LfsFileDetail> =>
+    call<LfsFileDetail>("get_lfs_file_detail", { repoId, path, remote }),
+
+  lfsFetch: (
+    repoId: string,
+    taskId: string,
+    remote: string,
+    reference: string | null,
+    includePaths: string[] | null,
+    onProgress: (event: LfsProgress) => void,
+  ): Promise<LfsTransferOutcome> => {
+    const progress = new Channel<LfsProgress>();
+    progress.onmessage = onProgress;
+    return call<LfsTransferOutcome>("lfs_fetch", {
+      repoId,
+      taskId,
+      remote,
+      reference,
+      includePaths,
+      progress,
+    });
+  },
+
+  fetchHistoricalLfsObject: (
+    repoId: string,
+    taskId: string,
+    remote: string,
+    commitOid: string,
+    path: string,
+    expectedOid: string,
+    onProgress: (event: LfsProgress) => void,
+  ): Promise<LfsTransferOutcome> => {
+    const progress = new Channel<LfsProgress>();
+    progress.onmessage = onProgress;
+    return call<LfsTransferOutcome>("fetch_historical_lfs_object", {
+      repoId,
+      taskId,
+      remote,
+      commitOid,
+      path,
+      expectedOid,
+      progress,
+    });
+  },
+
+  previewLfsPull: (
+    repoId: string,
+    remote: string,
+    reference: string | null,
+    paths: string[] | null,
+    mode: LfsCheckoutMode = "fetchAndCheckout",
+  ): Promise<LfsPullPreview> =>
+    call<LfsPullPreview>("preview_lfs_pull", {
+      repoId,
+      remote,
+      reference,
+      paths,
+      mode,
+    }),
+
+  lfsPull: (
+    repoId: string,
+    taskId: string,
+    remote: string,
+    reference: string | null,
+    paths: string[] | null,
+    expectedSnapshotId: string,
+    onProgress: (event: LfsProgress) => void,
+  ): Promise<LfsTransferOutcome> => {
+    const progress = new Channel<LfsProgress>();
+    progress.onmessage = onProgress;
+    return call<LfsTransferOutcome>("lfs_pull", {
+      repoId,
+      taskId,
+      remote,
+      reference,
+      paths,
+      expectedSnapshotId,
+      progress,
+    });
+  },
+
+  lfsCheckout: (
+    repoId: string,
+    taskId: string,
+    paths: string[],
+    mode: LfsCheckoutMode,
+    remote: string | null,
+    reference: string | null,
+    expectedSnapshotId: string,
+    onProgress: (event: LfsProgress) => void,
+  ): Promise<LfsTransferOutcome> => {
+    const progress = new Channel<LfsProgress>();
+    progress.onmessage = onProgress;
+    return call<LfsTransferOutcome>("lfs_checkout", {
+      repoId,
+      taskId,
+      paths,
+      mode,
+      remote,
+      reference,
+      expectedSnapshotId,
+      progress,
+    });
+  },
+
+  cancelLfsTask: (repoId: string, taskId: string): Promise<boolean> =>
+    call<boolean>("cancel_lfs_task", { repoId, taskId }),
 };

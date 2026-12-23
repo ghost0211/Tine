@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { statusBadgeMeta } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
+import { formatLfsBytes, formatLfsSizeDelta, formatShortLfsOid } from "@/lib/lfsModel";
 import type { DiffLine, DiffTarget, FileDiff } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import { usePatchControls } from "./usePatchControls";
@@ -98,6 +99,7 @@ export function DiffViewer({
 
   const keyStr = history?.key ?? targetKey(target);
   const [forceLargeForKey, setForceLargeForKey] = useState<string | null>(null);
+  const [showRawLfsDiff, setShowRawLfsDiff] = useState(false);
   const internalForceLarge = forceLargeForKey === keyStr;
   const forceLarge = history ? history.forceLarge : internalForceLarge;
   const loadFull = () => {
@@ -259,12 +261,13 @@ export function DiffViewer({
         </div>
       </div>
 
-      {!history && patch.toolbar}
-      {!history && patch.dialog}
+      {!history && !diff?.lfsDiff && patch.toolbar}
+      {!history && !diff?.lfsDiff && patch.dialog}
       {!history &&
         target &&
         target.kind !== "commitFile" &&
         diff &&
+        !diff.lfsDiff &&
         !diff.patchId &&
         !diff.isTruncated &&
         diff.hunks.length > 0 && (
@@ -273,8 +276,73 @@ export function DiffViewer({
           </p>
         )}
 
+      {/* LFS pointer metadata card */}
+      {diff?.lfsDiff && (
+        <div className="shrink-0 border-b border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                Git LFS Pointer Diff
+              </span>
+              {diff.lfsDiff.sizeDelta !== null && (
+                <span className="font-mono text-slate-300">
+                  Delta: {formatLfsSizeDelta(diff.lfsDiff.sizeDelta)}
+                </span>
+              )}
+              {diff.lfsDiff.currentCached !== null &&
+                diff.lfsDiff.currentCached !== undefined && (
+                  <span
+                    className={
+                      diff.lfsDiff.currentCached
+                        ? "text-emerald-300"
+                        : "text-amber-300"
+                    }
+                  >
+                    {diff.lfsDiff.currentCached
+                      ? "Current object cached"
+                      : "Current object missing locally"}
+                  </span>
+                )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRawLfsDiff((prev) => !prev)}
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+            >
+              {showRawLfsDiff ? "Hide Raw Pointer Diff" : "Show Raw Pointer Diff"}
+            </button>
+          </div>
+          <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 font-mono text-[10px] sm:grid-cols-2">
+            <div>
+              <dt className="text-slate-500">Previous</dt>
+              <dd className="text-slate-300">
+                {formatShortLfsOid(diff.lfsDiff.previousOid, 16)} ·{" "}
+                {formatLfsBytes(diff.lfsDiff.previousSize)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Current</dt>
+              <dd className="text-emerald-200">
+                {formatShortLfsOid(diff.lfsDiff.currentOid, 16)} ·{" "}
+                {formatLfsBytes(diff.lfsDiff.currentSize)}
+              </dd>
+            </div>
+          </dl>
+          {diff.lfsDiff.note && (
+            <p className="mt-1 text-[10px] text-amber-200">{diff.lfsDiff.note}</p>
+          )}
+        </div>
+      )}
+
       {/* Diff body */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto font-mono text-[12px]">
+      <div
+        ref={scrollRef}
+        className={
+          diff?.lfsDiff && !showRawLfsDiff
+            ? "hidden"
+            : "min-h-0 flex-1 overflow-auto font-mono text-[12px]"
+        }
+      >
         {isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 font-sans text-xs text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />

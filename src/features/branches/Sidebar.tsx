@@ -43,6 +43,10 @@ const WorktreesSection = lazy(() =>
   import("@/features/worktrees/WorktreesSection").then((m) => ({ default: m.WorktreesSection })),
 );
 
+const LfsSection = lazy(() =>
+  import("@/features/lfs/LfsSection").then((m) => ({ default: m.LfsSection })),
+);
+
 interface SidebarProps {
   repo: OpenedRepo;
   changesCount: number;
@@ -553,6 +557,9 @@ export function Sidebar({
             externalCreateInitial={externalWorktreeCreate}
             onClearExternalCreate={() => setExternalWorktreeCreate(null)}
           />
+        </Suspense>
+        <Suspense fallback={null}>
+          <LfsSection key={repoId} repo={repo} onNotice={onNotice} />
         </Suspense>
         <Group
           title="Tags"

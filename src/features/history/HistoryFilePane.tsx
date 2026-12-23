@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileCode2, RotateCcw } from "lucide-react";
+import { useState } from "react";
 import { normalizeAppError } from "@/lib/ipc";
 import { ipc } from "@/lib/ipc";
 import type { FileHistoryEntry } from "@/lib/types";
@@ -22,6 +23,10 @@ export function HistoryFilePane({
   workspace,
   selectedEntry,
 }: HistoryFilePaneProps) {
+  const queryClient = useQueryClient();
+  const [fetchingLfs, setFetchingLfs] = useState(false);
+  const [lfsMsg, setLfsMsg] = useState<string | null>(null);
+
   const patch = (updater: Partial<HistoryWorkspace>) => {
     useHistoryStore.getState().patch(repoId, workspace.id, updater);
   };
@@ -95,6 +100,51 @@ export function HistoryFilePane({
             void ipc.copyText(query.data.content).catch((err) =>
               useUiStore.getState().setLastError(normalizeAppError(err)),
             );
+          }}
+          onCopyLfsOid={(oid) => {
+            void ipc.copyText(oid).catch(() => {});
+          }}
+          fetchingLfsObject={fetchingLfs}
+          lfsObjectMessage={lfsMsg}
+          onFetchLfsObject={() => {
+            const ptr = query.data?.lfsPointer;
+            if (!ptr || !target || fetchingLfs) return;
+            setFetchingLfs(true);
+            setLfsMsg(null);
+            void (async () => {
+              try {
+                const remotes = await ipc.listRemotes(repoId);
+                const remote =
+                  remotes.find((r) => r.name === "origin")?.name ??
+                  remotes[0]?.name;
+                if (!remote) {
+                  setLfsMsg("No remote configured for downloading LFS objects.");
+                  return;
+                }
+                const outcome = await ipc.fetchHistoricalLfsObject(
+                  repoId,
+                  crypto.randomUUID(),
+                  remote,
+                  target.oid,
+                  target.path,
+                  ptr.oid,
+                  (ev) => setLfsMsg(ev.message),
+                );
+                setLfsMsg(outcome.message);
+                await queryClient.invalidateQueries({
+                  queryKey: historicalFileQueryKey(
+                    repoId,
+                    target.oid,
+                    target.path,
+                    forceLarge,
+                  ),
+                });
+              } catch (err) {
+                setLfsMsg(normalizeAppError(err).message);
+              } finally {
+                setFetchingLfs(false);
+              }
+            })();
           }}
           onBlameVersion={() =>
             patch({
