@@ -34,6 +34,8 @@ pub enum RepoState {
 pub struct RepoInfo {
     pub root_path: String,
     pub git_dir: String,
+    #[serde(default)]
+    pub common_dir: Option<String>,
     pub workdir: Option<String>,
     pub name: String,
     pub is_bare: bool,

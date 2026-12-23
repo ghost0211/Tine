@@ -10,3 +10,4 @@ pub mod read;
 pub mod rebase;
 pub mod submodule;
 pub mod types;
+pub mod worktree;

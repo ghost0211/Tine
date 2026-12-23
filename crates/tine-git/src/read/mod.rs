@@ -68,6 +68,7 @@ impl GixRepoHandle {
     pub fn repo_info(&self) -> Result<RepoInfo> {
         let repo = self.open_local();
         let git_dir = stable_repo_path(repo.git_dir());
+        let common_dir = stable_repo_path(&crate::worktree::canonical_common_dir(&git_dir));
         let workdir = repo.workdir().map(stable_repo_path);
         let root_path = workdir.clone().unwrap_or_else(|| git_dir.clone());
         let name = root_path
@@ -95,6 +96,7 @@ impl GixRepoHandle {
         Ok(RepoInfo {
             root_path: root_path.to_string_lossy().into_owned(),
             git_dir: git_dir.to_string_lossy().into_owned(),
+            common_dir: Some(common_dir.to_string_lossy().into_owned()),
             workdir: workdir.map(|p| p.to_string_lossy().into_owned()),
             name,
             is_bare,
