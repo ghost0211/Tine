@@ -34,16 +34,13 @@ import {
 import { refreshRepo, suspendRepoQueries, useRepoWatch } from "@/lib/repoRefresh";
 import { SyncControls } from "@/features/sync/SyncControls";
 import { Sidebar } from "@/features/branches/Sidebar";
-import { ChangesPanel, type ChangesPanelHandle } from "@/features/changes/ChangesPanel";
+import type { ChangesPanelHandle } from "@/features/changes/ChangesPanel";
 import { CommandLogDrawer } from "@/features/command-log/CommandLogDrawer";
 import { CommitGraphView } from "@/features/graph/CommitGraphView";
 import { useHistoryStore } from "@/features/history/historyStore";
 import { closeAllHistoryForRepo } from "@/features/history/openHistory";
 import { RebaseMessageDialog } from "@/features/rebase/RebaseMessageDialog";
-import { RebasePlanDialog } from "@/features/rebase/RebasePlanDialog";
 import { RepoOperationBanner } from "@/features/rebase/RepoOperationBanner";
-import { QuickSwitcher } from "@/features/repos/QuickSwitcher";
-import { RepoManagerDialog } from "@/features/repos/RepoManagerDialog";
 import { RepoTabBar } from "@/features/repos/RepoTabBar";
 import { WelcomeScreen } from "@/features/repos/WelcomeScreen";
 import type { QuickSwitcherItem } from "@/features/repos/quickSwitcherModel";
@@ -71,6 +68,22 @@ import {
 } from "@/lib/workspaceModel";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
+
+const RebasePlanDialog = lazy(() =>
+  import("@/features/rebase/RebasePlanDialog").then((module) => ({ default: module.RebasePlanDialog })),
+);
+
+const ChangesPanel = lazy(() =>
+  import("@/features/changes/ChangesPanel").then((module) => ({ default: module.ChangesPanel })),
+);
+
+const QuickSwitcher = lazy(() =>
+  import("@/features/repos/QuickSwitcher").then((module) => ({ default: module.QuickSwitcher })),
+);
+
+const RepoManagerDialog = lazy(() =>
+  import("@/features/repos/RepoManagerDialog").then((module) => ({ default: module.RepoManagerDialog })),
+);
 
 const FileHistoryView = lazy(() =>
   import("@/features/history/FileHistoryView").then((module) => ({
@@ -145,8 +158,7 @@ export function App() {
   const bootstrapStartedRef = useRef(false);
   const legacyMigrationPendingRef = useRef(false);
   const lastSavedConfigRef = useRef<string | null>(null);
-  const savingConfigRef = useRef(false);
-  const pendingConfigSaveRef = useRef(false);
+  const savingConfigRef = useRef<Promise<void> | null>(null);
   const configSaveTimerRef = useRef<number | null>(null);
   const flushConfigRef = useRef<() => Promise<void>>(async () => {});
   const previousActiveRepoRef = useRef<string | null>(null);
@@ -261,8 +273,8 @@ export function App() {
           [],
           `Failed to load repository configuration: ${error.message}`,
         );
-        if (legacy.length > 0) legacyMigrationPendingRef.current = true;
-        useRepoConfigStore.getState().setLoaded(true);
+        // Keep persistence off when the file could not be safely loaded.
+        // The legacy browser record must also survive this startup.
       }
     })();
   }, [isDesktop]);
@@ -292,17 +304,11 @@ export function App() {
     const unlisten = appWindow.onCloseRequested((event) => {
       event.preventDefault();
       const finish = () => {
-        const flush = flushConfigRef.current().catch(() => {});
-        void Promise.race([
-          flush,
-          new Promise((resolve) => setTimeout(resolve, 1200)),
-        ]).finally(() => {
-          void appWindow
-            .destroy()
-            .catch((err) =>
-              useUiStore.getState().setLastError(normalizeAppError(err)),
-            );
-        });
+        void (async () => {
+          await flushConfigRef.current();
+          await ipc.checkExit();
+          await appWindow.destroy();
+        })().catch((err) => useUiStore.getState().setLastError(normalizeAppError(err)));
       };
       const guard = useConflictGuardStore.getState();
       const dirtyRepos = Object.keys(guard.dirty);
@@ -456,7 +462,6 @@ export function App() {
       flushConfigRef.current = async () => {};
       return;
     }
-    let disposed = false;
     const buildPayload = () => {
       const ui = useUiStore.getState();
       const historyState = useHistoryStore.getState();
@@ -489,46 +494,37 @@ export function App() {
       }, 350);
     };
     const flush = async () => {
-      if (savingConfigRef.current) {
-        pendingConfigSaveRef.current = true;
-        return;
-      }
+      // A quit-time flush must wait for the in-flight write and then
+      // re-read the stores, even when the earlier effect has unmounted.
+      while (savingConfigRef.current) await savingConfigRef.current;
       const payload = buildPayload();
       const serialized = JSON.stringify(payload);
       if (serialized === lastSavedConfigRef.current) return;
-      savingConfigRef.current = true;
-      try {
-        await ipc.saveRepoConfig(payload);
+      const write = ipc.saveRepoConfig(payload).then(() => {
         lastSavedConfigRef.current = serialized;
         if (legacyMigrationPendingRef.current) {
           removeLegacyRecentPaths();
           legacyMigrationPendingRef.current = false;
         }
-      } catch (err) {
-        useRepoConfigStore
-          .getState()
-          .setNotice(
-            `Failed to save repository configuration: ${normalizeAppError(err).message}`,
-          );
-      } finally {
-        savingConfigRef.current = false;
-        if (pendingConfigSaveRef.current && !disposed) {
-          pendingConfigSaveRef.current = false;
-          schedule();
-        }
-      }
+      }).catch((err) => {
+        useRepoConfigStore.getState().setNotice(
+          `Failed to save repository configuration: ${normalizeAppError(err).message}`,
+        );
+      }).finally(() => {
+        savingConfigRef.current = null;
+      });
+      savingConfigRef.current = write;
+      await write;
     };
     flushConfigRef.current = async () => {
       if (configSaveTimerRef.current !== null) {
         window.clearTimeout(configSaveTimerRef.current);
         configSaveTimerRef.current = null;
       }
-      pendingConfigSaveRef.current = false;
       await flush();
     };
     schedule();
     return () => {
-      disposed = true;
       if (configSaveTimerRef.current !== null) {
         window.clearTimeout(configSaveTimerRef.current);
         configSaveTimerRef.current = null;
@@ -623,34 +619,23 @@ export function App() {
     }
   }, [requestOpenPath]);
 
-  const closeTabDirect = useCallback(
-    async (repoId: string): Promise<boolean> => {
-      const exists = useUiStore
-        .getState()
-        .openRepos.some((repo) => repo.repoId === repoId);
-      if (!exists) return true;
+  const closeTabs = useCallback(
+    async (repoIds: string[]) => {
       if (isDesktop) {
         try {
-          await ipc.closeRepo(repoId);
+          await ipc.closeRepos(repoIds);
         } catch (err) {
-          const error = normalizeAppError(err);
-          useUiStore.getState().setRepoError(repoId, error);
-          setNotice({ message: error.message, tone: "warning" });
-          return false;
+          setNotice({ message: normalizeAppError(err).message, tone: "warning" });
+          return;
         }
       }
-      try {
-        await queryClient.cancelQueries({ queryKey: ["repo", repoId] });
-      } catch {
-        // Query cancellation is best effort.
+      for (const repoId of repoIds) {
+        // Removing the query also cancels its in-flight fetch.
+        closeAllHistoryForRepo(repoId);
+        useConflictGuardStore.getState().clearRepo(repoId);
+        queryClient.removeQueries({ queryKey: ["repo", repoId] });
+        useUiStore.getState().removeOpenedRepo(repoId);
       }
-      closeAllHistoryForRepo(repoId);
-      useConflictGuardStore.getState().clearRepo(repoId);
-      useHistoryStore.getState().resetForRepo(repoId);
-      queryClient.removeQueries({ queryKey: ["repo", repoId] });
-      useUiStore.getState().clearRepoRuntime(repoId);
-      useUiStore.getState().removeOpenedRepo(repoId);
-      return true;
     },
     [isDesktop, queryClient],
   );
@@ -658,10 +643,10 @@ export function App() {
   const handleCloseTab = useCallback(
     (repoId: string) => {
       guardConflictLeave(repoId, "Close repository tab", () => {
-        void closeTabDirect(repoId);
+        void closeTabs([repoId]);
       });
     },
-    [closeTabDirect],
+    [closeTabs],
   );
 
   const handleCloseMany = useCallback(
@@ -670,18 +655,9 @@ export function App() {
         useUiStore.getState().openRepos.some((repo) => repo.repoId === repoId),
       );
       if (unique.length === 0) return;
-      guardConflictLeaveMany(unique, purpose, () => {
-        void (async () => {
-          for (const repoId of unique) {
-            const stillOpen = useUiStore
-              .getState()
-              .openRepos.some((repo) => repo.repoId === repoId);
-            if (stillOpen) await closeTabDirect(repoId);
-          }
-        })();
-      });
+      guardConflictLeaveMany(unique, purpose, () => void closeTabs(unique));
     },
-    [closeTabDirect],
+    [closeTabs],
   );
 
   const handleSwitchTab = useCallback((repoId: string) => {
@@ -1039,14 +1015,16 @@ export function App() {
                   }
                 />
               ) : (
-                <ChangesPanel
-                  ref={changesPanel}
-                  key={currentRepo.repoId}
-                  repoId={currentRepo.repoId}
-                  status={status}
-                  isLoading={statusLoading}
-                  isBare={currentRepo.info.isBare}
-                />
+                <Suspense fallback={null}>
+                  <ChangesPanel
+                    ref={changesPanel}
+                    key={currentRepo.repoId}
+                    repoId={currentRepo.repoId}
+                    status={status}
+                    isLoading={statusLoading}
+                    isBare={currentRepo.info.isBare}
+                  />
+                </Suspense>
               )}
               {historyWorkspace &&
                 historyWorkspace.repoId === currentRepo.repoId && (
@@ -1085,11 +1063,13 @@ export function App() {
 
       {/* Interactive rebase dialogs */}
       {currentRepo && isDesktop && rebaseState?.pendingPlan && (
-        <RebasePlanDialog
-          key={`${rebaseState.pendingPlan.baseOid}:${rebaseState.pendingPlan.headOid}`}
-          repoId={currentRepo.repoId}
-          plan={rebaseState.pendingPlan}
-        />
+        <Suspense fallback={null}>
+          <RebasePlanDialog
+            key={`${rebaseState.pendingPlan.baseOid}:${rebaseState.pendingPlan.headOid}`}
+            repoId={currentRepo.repoId}
+            plan={rebaseState.pendingPlan}
+          />
+        </Suspense>
       )}
       {currentRepo && isDesktop && rebaseState?.pendingMessage && (
         <RebaseMessageDialog
@@ -1176,17 +1156,21 @@ export function App() {
       )}
 
       {quickSwitcherOpen && (
-        <QuickSwitcher
-          onClose={() => useUiStore.getState().setQuickSwitcherOpen(false)}
-          onChoose={handleQuickChoose}
-        />
+        <Suspense fallback={null}>
+          <QuickSwitcher
+            onClose={() => useUiStore.getState().setQuickSwitcherOpen(false)}
+            onChoose={handleQuickChoose}
+          />
+        </Suspense>
       )}
 
       {repoManagerOpen && (
-        <RepoManagerDialog
-          onClose={() => useUiStore.getState().setRepoManagerOpen(false)}
-          onOpenPath={requestOpenPath}
-        />
+        <Suspense fallback={null}>
+          <RepoManagerDialog
+            onClose={() => useUiStore.getState().setRepoManagerOpen(false)}
+            onOpenPath={requestOpenPath}
+          />
+        </Suspense>
       )}
 
       {/* Collapsible Git Command Log drawer */}

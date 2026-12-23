@@ -190,6 +190,26 @@ pub async fn discard_files(
     Ok(())
 }
 
+/// Called under the repository write lock, immediately before an amend.
+pub async fn check_amend_target(
+    runner: &GitCommandRunner,
+    workdir: &Path,
+    expected_oid: Option<&str>,
+    expected_branch: Option<&str>,
+) -> Result<()> {
+    let status = crate::cli::status::get_status(runner, workdir).await?;
+    if expected_oid.is_none()
+        || expected_oid != status.branch_oid.as_deref()
+        || expected_branch != status.branch_head.as_deref()
+    {
+        return Err(GitError::StaleSnapshot {
+            message: "HEAD or branch changed. Refresh and review the commit before amending."
+                .into(),
+        });
+    }
+    Ok(())
+}
+
 pub async fn create_commit(
     runner: &GitCommandRunner,
     workdir: &Path,

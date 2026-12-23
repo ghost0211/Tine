@@ -29,6 +29,7 @@ export interface RepoWorkspaceState {
   changesSelection: ChangesSelection | null;
   changesScrollTop: number;
   commitMessage: string;
+  committing: boolean;
   amend: boolean;
   amendHeadOid: string | null;
   amendBranch: string | null;
@@ -57,6 +58,7 @@ export function createRepoWorkspace(): RepoWorkspaceState {
     changesSelection: null,
     changesScrollTop: 0,
     commitMessage: "",
+    committing: false,
     amend: false,
     amendHeadOid: null,
     amendBranch: null,
@@ -67,6 +69,17 @@ export function createRepoWorkspace(): RepoWorkspaceState {
     historyPanelCollapsed: false,
     pendingChangesPath: null,
     pendingCommitFile: null,
+  };
+}
+
+// A pre-commit hook can outlive the component and the user can already
+// be working on the next draft when the submitted commit finishes.
+export function afterCommit(current: RepoWorkspaceState, submitted: string): Partial<RepoWorkspaceState> {
+  return {
+    commitMessage: current.commitMessage === submitted ? "" : current.commitMessage,
+    amend: false,
+    amendHeadOid: null,
+    amendBranch: null,
   };
 }
 
@@ -377,10 +390,9 @@ export function reconcileAmendState(
     };
   }
   const headMatches =
-    workspace.amendHeadOid === null ||
+    workspace.amendHeadOid !== null &&
     workspace.amendHeadOid === currentHeadOid;
   const branchMatches =
-    workspace.amendBranch === null ||
     workspace.amendBranch === currentBranch;
   if (headMatches && branchMatches) {
     return {

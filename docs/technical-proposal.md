@@ -374,7 +374,7 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 2. **后端生命周期**：
    - `RepoContext` 增加 Active/Suspended/Closed 状态、`closed` 标记、独立写锁、Rebase 运行时和同步任务元数据；`AppState` 统一管理 Graph/History Session、任务取消表和配置存储。
    - `set_active_repo` 在切换时只释放被挂起仓库的只读资源：Graph Session、File History Session 和只读任务；绝不在挂起或关闭时中止正在执行的 Git 写操作。
-   - 关闭仓库先尝试取得该仓库写锁；若有正在执行的写任务或等待中的 Rebase 编辑器，返回 `lockBusy` 并保留标签；暂停的可恢复 Git 操作只关闭 Tine Session，不修改磁盘上的 Git 操作。
+   - 批量关闭先尝试取得所有目标仓库的写锁；若有正在执行的写任务或等待中的 Rebase 编辑器，返回 `lockBusy` 并保留整批标签；暂停的可恢复 Git 操作只关闭 Tine Session，不修改磁盘上的 Git 操作。
    - 已关闭仓库的延迟结果通过 `closed` 标记、`repoId` 归属检查、前端 Query 移除和“仓库仍打开”事件校验被丢弃。
 3. **单活文件监听与竞态**：
    - 全应用仍只保留一个递归工作区 watcher；前端激活时递增 `watchSeq`，后端只接受更大序列；替换时停止并 join 旧 watcher 后才启动新 watcher。
@@ -383,7 +383,7 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 4. **配置持久化**：
    - 使用 Tauri `app_config_dir()/repos.json`（版本 1）：最近仓库、收藏与分组、`openTabs`/`activeTabPath`、`restoreWorkspace`、轻量 `workspaces` 快照和预留 `repoSettings.proxy`。
    - 使用临时文件 + `sync_all` + 原子 `rename`（Unix 额外目录 fsync）；后端互斥串行写入，前端 350ms 防抖与 single-flight 合并高频更新。
-   - 损坏/未来版本配置保留 `repos.json.corrupt-*` 备份并安全回退；支持旧版本字段与 localStorage `tine:recent-repos:v1` 迁移；失效路径保留在最近/收藏中并在 UI 标记为不可用。
+   - 损坏配置成功备份为 `repos.json.corrupt-*` 后才允许写入新配置。未来版本、读取失败或备份失败时保留原文件并停用自动保存；支持旧版本字段与 localStorage `tine:recent-repos:v1` 迁移；失效路径保留在最近/收藏中并在 UI 标记为不可用。
    - 不持久化运行时 repoId、Session ID、分页 cursor、完整 Diff/Blame/文件内容、提交草稿、冲突编辑内容或危险确认状态。
 5. **快捷键、快速切换与保护**：
    - `Ctrl+K` 快速切换器合并已打开、收藏、最近仓库，支持关键词/路径搜索、方向键、Enter、Esc 和同名路径区分。

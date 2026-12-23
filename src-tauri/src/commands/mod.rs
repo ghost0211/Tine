@@ -62,6 +62,22 @@ pub async fn open_repo(
 }
 
 #[tauri::command]
+pub fn check_exit(state: State<'_, Arc<AppState>>) -> Result<(), SerializableError> {
+    state.check_exit()
+}
+
+#[tauri::command]
+pub async fn close_repos(
+    state: State<'_, Arc<AppState>>,
+    repo_ids: Vec<String>,
+) -> Result<(), SerializableError> {
+    let state = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || state.close_repos(&repo_ids))
+        .await
+        .map_err(|e| GitError::Internal(e.to_string()).to_serializable())?
+}
+
+#[tauri::command]
 pub async fn close_repo(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
@@ -359,11 +375,23 @@ pub async fn create_commit(
     repo_id: String,
     message: String,
     amend: bool,
+    expected_head_oid: Option<String>,
+    expected_branch: Option<String>,
 ) -> Result<CommitResult, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
     let _guard = ctx.try_write()?;
     let runner = state.runner();
+    if amend {
+        tine_git::cli::write::check_amend_target(
+            &runner,
+            &workdir,
+            expected_head_oid.as_deref(),
+            expected_branch.as_deref(),
+        )
+        .await
+        .map_err(|e| e.to_serializable())?;
+    }
     cli_create_commit(&runner, &workdir, &message, amend)
         .await
         .map_err(|e| e.to_serializable())

@@ -561,14 +561,17 @@ impl RepoConfig {
         let Some(object) = value.as_object_mut() else {
             return Err("configuration root must be a JSON object".to_string());
         };
-        let version = object.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
-        if version > REPO_CONFIG_VERSION {
+        let version = match object.get("version") {
+            None => 0,
+            Some(v) => v.as_u64().ok_or("invalid configuration version")?,
+        };
+        if version > u64::from(REPO_CONFIG_VERSION) {
             return Err(format!(
                 "configuration version {version} is newer than supported version {REPO_CONFIG_VERSION}"
             ));
         }
         let mut migrated = false;
-        if version < REPO_CONFIG_VERSION {
+        if version < u64::from(REPO_CONFIG_VERSION) {
             migrated = true;
             if let Some(Value::Array(items)) = object.get_mut("recent") {
                 let mut converted = Vec::new();
@@ -676,6 +679,11 @@ impl ConfigStore {
         legacy_recent_paths: &[String],
         now_ms: u64,
     ) -> Result<ConfigLoadResult, ConfigLoadError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        state.loaded = false;
         let path = self.path();
         let mut notice = None;
         let mut config = match fs::read(&path) {
@@ -693,15 +701,26 @@ impl ConfigStore {
                     config
                 }
                 Err(reason) => {
+                    if serde_json::from_slice::<Value>(&bytes)
+                        .ok()
+                        .and_then(|v| v.get("version")?.as_u64())
+                        .is_some_and(|v| v > u64::from(REPO_CONFIG_VERSION))
+                    {
+                        return Err(ConfigLoadError::Io(format!(
+                            "{reason}. Saving is disabled to preserve the newer configuration."
+                        )));
+                    }
                     let backup = self.backup_corrupt_file(&bytes, &reason);
                     notice = Some(match backup {
                         Some(backup) => format!(
                             "Repository configuration was unreadable ({reason}). The damaged file was preserved at {} and defaults were loaded.",
                             backup.display()
                         ),
-                        None => format!(
-                            "Repository configuration was unreadable ({reason}); defaults were loaded."
-                        ),
+                        None => {
+                            return Err(ConfigLoadError::Io(format!(
+                                "Cannot back up unreadable repository configuration ({reason}). Saving is disabled."
+                            )));
+                        }
                     });
                     RepoConfig::default()
                 }
@@ -723,10 +742,8 @@ impl ConfigStore {
             }
         }
         let missing_paths = config.missing_paths();
-        if let Ok(mut state) = self.state.lock() {
-            state.config = config.clone();
-            state.loaded = true;
-        }
+        state.config = config.clone();
+        state.loaded = true;
         Ok(ConfigLoadResult {
             config,
             notice,
@@ -741,6 +758,16 @@ impl ConfigStore {
             .state
             .lock()
             .map_err(|_| ConfigLoadError::Io("configuration lock poisoned".into()))?;
+        if !state.loaded
+            && self
+                .path()
+                .try_exists()
+                .map_err(|err| ConfigLoadError::Io(err.to_string()))?
+        {
+            return Err(ConfigLoadError::Io(
+                "Saving requires a successful configuration load.".into(),
+            ));
+        }
         fs::create_dir_all(&self.dir)
             .map_err(|err| ConfigLoadError::Io(format!("failed to create config dir: {err}")))?;
         atomic_write(&self.dir, &self.path(), text.as_bytes()).map_err(|err| {
@@ -968,16 +995,16 @@ mod tests {
         let store = ConfigStore::new(dir.path().to_path_buf());
         let future = r#"{"version": 99, "recent": [{"path": "/tmp/x"}]}"#;
         fs::write(store.path(), future).unwrap();
-        let result = store.load(&[], 1).unwrap();
-        assert!(result.notice.unwrap().contains("unreadable"));
-        assert!(result.config.recent.is_empty());
-        let backups: Vec<_> = fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
-            .collect();
-        assert_eq!(backups.len(), 1);
-        assert_eq!(fs::read_to_string(backups[0].path()).unwrap(), future);
+        assert!(
+            store
+                .load(&[], 1)
+                .unwrap_err()
+                .to_string()
+                .contains("newer")
+        );
+        assert!(store.save(RepoConfig::default()).is_err());
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), future);
+        assert!(RepoConfig::from_json_str(r#"{"version": 4294967297}"#).is_err());
     }
 
     #[test]

@@ -37,6 +37,7 @@ import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
 import {
+  afterCommit,
   getWorkspaceOrDefault,
   reconcileAmendState,
   reconcileChangesSelection,
@@ -113,7 +114,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
 
-  const [committing, setCommitting] = useState(false);
+  const committing = workspace.committing;
   const [commitNotice, setCommitNotice] = useState<string | null>(null);
 
   const staged = useMemo(() => status?.staged ?? [], [status?.staged]);
@@ -352,7 +353,8 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
       try {
         const lastMsg = await ipc.getLastCommitMessage(repoId);
         const current = useUiStore.getState().workspaces[repoId];
-        if (lastMsg && current && !current.commitMessage.trim()) {
+        if (lastMsg && current?.amend && current.amendHeadOid === currentOid &&
+            current.amendBranch === currentBranch && !current.commitMessage.trim()) {
           updateWorkspace(repoId, { commitMessage: lastMsg });
         }
       } catch (err) {
@@ -362,26 +364,23 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
   };
 
   const canCommit =
-    !committing &&
+    Boolean(status) && !committing &&
     commitMessage.trim().length > 0 &&
     (staged.length > 0 || amend) &&
     conflicted.length === 0;
 
   const handleCommit = useCallback(async () => {
     if (!canCommit) return;
-    setCommitting(true);
+    updateWorkspace(repoId, { committing: true });
     useUiStore.getState().setRepoError(repoId, null);
     setCommitNotice(null);
     const messageAtSubmit = commitMessage;
     const amendAtSubmit = amend;
     try {
-      const res = await ipc.createCommit(repoId, messageAtSubmit, amendAtSubmit);
-      updateWorkspace(repoId, {
-        commitMessage: "",
-        amend: false,
-        amendHeadOid: null,
-        amendBranch: null,
-      });
+      const res = await ipc.createCommit(
+        repoId, messageAtSubmit, amendAtSubmit, workspace.amendHeadOid, workspace.amendBranch,
+      );
+      updateWorkspace(repoId, (current) => afterCommit(current, messageAtSubmit));
       setCommitNotice(
         res.oid
           ? `${amendAtSubmit ? "Amended" : "Committed"} ${res.oid.slice(0, 7)}`
@@ -391,11 +390,13 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
     } catch (err) {
       reportError(err);
     } finally {
-      setCommitting(false);
+      updateWorkspace(repoId, { committing: false });
     }
   }, [
     amend,
     canCommit,
+    workspace.amendHeadOid,
+    workspace.amendBranch,
     commitMessage,
     invalidateAfterMutation,
     repoId,
@@ -892,6 +893,7 @@ export function ChangesPanel({ ref, repoId, status, isLoading, isBare }: Changes
               <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
                 <input
                   type="checkbox"
+                  disabled={!status?.branchOid || committing}
                   checked={amend}
                   onChange={(e) => void handleToggleAmend(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-emerald-500"

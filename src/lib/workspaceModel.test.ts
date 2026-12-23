@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  afterCommit,
   createRepoWorkspace,
   duplicateRepoNames,
   getWorkspaceOrDefault,
@@ -12,6 +13,13 @@ import {
   workspaceFromPersisted,
   workspaceToPersisted,
 } from "./workspaceModel";
+
+it("clears only the submitted message and keeps a newer draft across a remount", () => {
+  const state = { ...createRepoWorkspace(), committing: true, commitMessage: "next" };
+  expect(afterCommit(state, "old").commitMessage).toBe("next");
+  expect(afterCommit(state, "next").commitMessage).toBe("");
+  expect(workspaceToPersisted(state)).not.toHaveProperty("committing");
+});
 
 describe("tab ordering and close activation", () => {
   const tabs = [{ repoId: "a" }, { repoId: "b" }, { repoId: "c" }];

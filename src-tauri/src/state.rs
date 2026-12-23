@@ -85,25 +85,40 @@ impl RepoContext {
     pub fn try_write(
         &self,
     ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, SerializableError> {
-        self.write_lock.try_lock().map_err(|_| {
+        let guard = self.write_lock.try_lock().map_err(|_| {
             GitError::InvalidInput {
                 message: "A Git operation is running. Wait for it to finish or cancel it first."
                     .into(),
             }
             .to_serializable()
-        })
+        })?;
+        self.ensure_open()?;
+        Ok(guard)
+    }
+
+    // A command can hold an Arc acquired before close_repo took the lock.
+    fn ensure_open(&self) -> std::result::Result<(), SerializableError> {
+        if self.is_closed() {
+            return Err(GitError::InvalidInput {
+                message: "Repository tab is closed.".into(),
+            }
+            .to_serializable());
+        }
+        Ok(())
     }
 
     pub fn try_write_owned(
         &self,
     ) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, SerializableError> {
-        self.write_lock.clone().try_lock_owned().map_err(|_| {
+        let guard = self.write_lock.clone().try_lock_owned().map_err(|_| {
             GitError::InvalidInput {
                 message: "A Git operation is running. Wait for it to finish or cancel it first."
                     .into(),
             }
             .to_serializable()
-        })
+        })?;
+        self.ensure_open()?;
+        Ok(guard)
     }
 
     pub fn lifecycle(&self) -> RepoLifecycle {
@@ -480,49 +495,62 @@ impl AppState {
     /// Close and unregister a repository. Refuses to close while a Git write task is
     /// in progress so the UI can keep the tab and let the operation finish or be cancelled.
     pub fn close_repo(&self, repo_id: &str) -> std::result::Result<(), SerializableError> {
-        let ctx = match self.repos.read().ok().and_then(|g| g.get(repo_id).cloned()) {
-            Some(ctx) => ctx,
-            None => return Ok(()),
-        };
-        let _write_guard = ctx.write_lock.clone().try_lock_owned().map_err(|_| {
-            GitError::CommandFailed {
-                code: ErrorCode::LockBusy,
-                message: "Cannot close this repository while a Git operation is in progress. Wait for it to finish or cancel it first.".into(),
-                command: String::new(),
-                exit_code: None,
-                stderr: String::new(),
-                retryable: true,
-            }
-            .to_serializable()
+        self.close_repos(&[repo_id.to_owned()])
+    }
+
+    // Reserve every write lock before removing any tab. No blocking lock
+    // acquisition on a repo while the registry is held.
+    pub fn close_repos(&self, repo_ids: &[String]) -> std::result::Result<(), SerializableError> {
+        let mut repos = self.repos.write().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
         })?;
-
-        let removed = {
-            let mut guard = self.repos.write().map_err(|_| {
-                GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        let mut guards = Vec::new();
+        for ctx in repos.values().filter(|ctx| repo_ids.contains(&ctx.repo_id)) {
+            let guard = ctx.write_lock.clone().try_lock_owned().map_err(|_| {
+                GitError::CommandFailed {
+                    code: ErrorCode::LockBusy,
+                    message: format!("Cannot close {} while a Git operation is in progress. Wait for it to finish or cancel it first.", ctx.repo_path().display()),
+                    command: String::new(),
+                    exit_code: None,
+                    stderr: String::new(),
+                    retryable: true,
+                }.to_serializable()
             })?;
-            if guard
-                .get(repo_id)
-                .is_some_and(|current| Arc::ptr_eq(current, &ctx))
-            {
-                guard.remove(repo_id)
-            } else {
-                None
+            guards.push(guard);
+        }
+        let removed: Vec<_> = repo_ids.iter().filter_map(|id| repos.remove(id)).collect();
+        for ctx in &removed {
+            ctx.mark_closed();
+        }
+        drop(repos);
+        drop(guards);
+        for ctx in removed {
+            if let Ok(mut task) = ctx.sync_task.lock() {
+                task.take();
             }
-        };
+            if let Some(runtime) = ctx.rebase_runtime() {
+                runtime.session.request_shutdown();
+                runtime.release_guard();
+                ctx.clear_rebase_runtime(&runtime.session_id);
+            }
+            self.release_suspended_resources(&ctx.repo_id);
+        }
+        Ok(())
+    }
 
-        ctx.mark_closed();
-        if let Ok(mut task) = ctx.sync_task.lock() {
-            task.take();
+    pub fn check_exit(&self) -> std::result::Result<(), SerializableError> {
+        let repos = self.repos.read().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        if let Some(ctx) = repos.values().find(|ctx| ctx.has_active_git_task()) {
+            return Err(GitError::InvalidInput {
+                message: format!(
+                    "Finish or cancel the Git operation in {} before quitting Tine.",
+                    ctx.repo_path().display()
+                ),
+            }
+            .to_serializable());
         }
-        if let Some(runtime) = ctx.rebase_runtime() {
-            runtime.session.request_shutdown();
-            runtime.release_guard();
-            ctx.clear_rebase_runtime(&runtime.session_id);
-        }
-        self.cancel_repo_tasks(repo_id);
-        self.drop_graph_sessions_for_repo(repo_id);
-        self.shutdown_history_sessions_for_repo(repo_id);
-        drop(removed);
         Ok(())
     }
 
@@ -1010,12 +1038,22 @@ mod tests {
         let guard_b = ctx_b.try_write().unwrap();
         drop(guard_b);
 
+        assert!(state.check_exit().is_err());
+        let batch = [open_b.repo_id.clone(), open_a.repo_id.clone()];
+        assert_eq!(
+            state.close_repos(&batch).unwrap_err().code,
+            ErrorCode::LockBusy
+        );
+        assert!(state.get_repo(&open_b.repo_id).is_ok());
         let close_err = state.close_repo(&open_a.repo_id).unwrap_err();
         assert_eq!(close_err.code, ErrorCode::LockBusy);
         assert!(state.get_repo(&open_a.repo_id).is_ok());
         assert!(state.close_repo(&open_b.repo_id).is_ok());
+        assert!(ctx_b.try_write().is_err());
+        assert!(ctx_b.try_write_owned().is_err());
 
         drop(guard_a);
+        state.check_exit().unwrap();
         assert!(state.close_repo(&open_a.repo_id).is_ok());
         assert!(state.get_repo(&open_a.repo_id).is_err());
     }

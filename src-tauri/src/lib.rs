@@ -40,6 +40,8 @@ pub fn run() {
             commands::reveal_repo_path,
             commands::open_repo,
             commands::close_repo,
+            commands::close_repos,
+            commands::check_exit,
             commands::get_repo_overview,
             commands::get_status,
             commands::sync_remote,

@@ -1251,3 +1251,32 @@ async fn partial_staging_during_merge_keeps_conflicts_and_worktree_bytes() {
     assert_eq!(fs::read(p.join("README.md")).unwrap(), conflict);
     assert_eq!(git(p, &["rev-parse", "MERGE_HEAD"]), merge_head);
 }
+
+#[tokio::test]
+async fn amend_rechecks_branch_even_if_both_branches_point_to_the_same_commit() {
+    use tine_git::cli::write::check_amend_target;
+    let dir = init_sample_repo();
+    let p = dir.path();
+    let runner = test_runner();
+    let oid = git(p, &["rev-parse", "HEAD"]);
+    let expected = Some(oid.trim());
+    check_amend_target(&runner, p, expected, Some("main"))
+        .await
+        .unwrap();
+    git(p, &["switch", "-c", "other"]);
+    assert!(matches!(
+        check_amend_target(&runner, p, expected, Some("main")).await,
+        Err(tine_git::error::GitError::StaleSnapshot { .. })
+    ));
+    git(p, &["commit", "--allow-empty", "-m", "advance"]);
+    assert!(
+        check_amend_target(&runner, p, expected, Some("other"))
+            .await
+            .is_err()
+    );
+    assert!(
+        check_amend_target(&runner, p, None, Some("other"))
+            .await
+            .is_err()
+    );
+}

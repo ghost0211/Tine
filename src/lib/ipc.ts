@@ -130,6 +130,10 @@ export const ipc = {
   openRepo: (path: string): Promise<OpenedRepo> =>
     call<OpenedRepo>("open_repo", { path }),
 
+  checkExit: () => call<void>("check_exit"),
+
+  closeRepos: (repoIds: string[]) => call<void>("close_repos", { repoIds }),
+
   closeRepo: (repoId: string): Promise<void> =>
     call<void>("close_repo", { repoId }),
 
@@ -270,8 +274,10 @@ export const ipc = {
     repoId: string,
     message: string,
     amend: boolean,
+    expectedHeadOid: string | null,
+    expectedBranch: string | null,
   ): Promise<CommitResult> =>
-    call<CommitResult>("create_commit", { repoId, message, amend }),
+    call<CommitResult>("create_commit", { repoId, message, amend, expectedHeadOid, expectedBranch }),
 
   watchRepo: (repoId: string | null, seq?: number) =>
     call<void>("watch_repo", { repoId, seq: seq ?? null }),

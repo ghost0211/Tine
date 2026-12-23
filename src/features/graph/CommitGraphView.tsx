@@ -22,13 +22,16 @@ import type {
 } from "@/lib/types";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
-import { CommitOperationDialog } from "@/features/commit-operation/CommitOperationDialog";
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
 import { returnToSuspendedHistory } from "@/features/history/openHistory";
 import { useHistoryStore } from "@/features/history/historyStore";
 import { CommitContextMenu, type CommitContextTarget } from "./CommitContextMenu";
 import { GraphLaneCell } from "./GraphLaneCell";
 import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
+
+const CommitOperationDialog = lazy(() =>
+  import("@/features/commit-operation/CommitOperationDialog").then((module) => ({ default: module.CommitOperationDialog })),
+);
 
 const CommitDetailPane = lazy(() =>
   import("./CommitDetailPane").then((module) => ({ default: module.CommitDetailPane })),
@@ -197,7 +200,7 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
     data,
     isLoading,
     isFetchingNextPage,
-    hasNextPage,
+    hasNextPage: morePages,
     fetchNextPage,
     error,
   } = useInfiniteQuery({
@@ -216,9 +219,13 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
             200,
           ),
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.sessionId : undefined),
-    staleTime: 30_000,
+    // Starting a different graph query replaces this repo's walker. Never
+    // reuse a previous filter's cursor when switching back to it.
+    gcTime: 0,
+    retry: false,
   });
 
+  const hasNextPage = morePages && !error;
   const rows: GraphRow[] = useMemo(
     () => data?.pages.flatMap((page) => page.rows) ?? [],
     [data],
@@ -596,16 +603,18 @@ export function CommitGraphView({ repoId, onNotice }: CommitGraphViewProps) {
       )}
 
       {operationDialog && (
-        <CommitOperationDialog
-          key={`${operationDialog.repoId}:${operationDialog.kind}:${operationDialog.sourceOid}`}
-          repoId={operationDialog.repoId}
-          kind={operationDialog.kind}
-          sourceOid={operationDialog.sourceOid}
-          onClose={() => setOperationDialog(null)}
-          onResult={(result) =>
-            handleOperationResult(operationDialog.repoId, result)
-          }
-        />
+        <Suspense fallback={null}>
+          <CommitOperationDialog
+            key={`${operationDialog.repoId}:${operationDialog.kind}:${operationDialog.sourceOid}`}
+            repoId={operationDialog.repoId}
+            kind={operationDialog.kind}
+            sourceOid={operationDialog.sourceOid}
+            onClose={() => setOperationDialog(null)}
+            onResult={(result) =>
+              handleOperationResult(operationDialog.repoId, result)
+            }
+          />
+        </Suspense>
       )}
     </div>
   );
