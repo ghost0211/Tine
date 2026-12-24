@@ -15,8 +15,11 @@ import {
   appearanceEqual,
   clampCodeFontSize,
   clampUiFontSize,
+  computeEffectiveShortcuts,
   defaultAppSettings,
   defaultAppearanceSettings,
+  defaultShortcutSettings,
+  hasCustomShortcutOverrides,
   isCodeFontPreset,
   isThemeMode,
   isUiFontPreset,
@@ -24,10 +27,13 @@ import {
   isValidUiFontSize,
   normalizeAppSettings,
   normalizeAppearanceSettings,
+  normalizeShortcutSettings,
   resolveCodeFontStack,
   resolveUiFontStack,
+  shortcutsEqual,
   validateAppearanceSettings,
   validateFontFamilyInput,
+  validateShortcutBindings,
 } from "./settingsModel";
 
 describe("settingsModel", () => {
@@ -152,5 +158,41 @@ describe("settingsModel", () => {
     expect(
       validateAppearanceSettings({ ...base, uiFontFamily: "bad;css" }),
     ).toMatch(/safe characters/);
+  });
+
+  it("normalizes, validates, and resolves shortcut overrides while keeping defaults intact", () => {
+    expect(normalizeShortcutSettings(null)).toEqual(defaultShortcutSettings());
+    expect(normalizeShortcutSettings({ bindings: "not-an-object" })).toEqual(
+      defaultShortcutSettings(),
+    );
+
+    const normalized = normalizeShortcutSettings({
+      openSettings: "Ctrl+,", // legacy unknown field inside shortcuts
+      bindings: {
+        "repository.refresh": "shift+mod+r",
+        "changes.stageSelected": null,
+        "future.command": "Mod+J",
+        "bad.chord": "not++a++key",
+        "bad id!": "Mod+K",
+        "bad.type": 42,
+      },
+    });
+    expect(normalized.bindings).toEqual({
+      "repository.refresh": "Mod+Shift+R",
+      "changes.stageSelected": null,
+      "future.command": "Mod+J",
+    });
+
+    const effective = computeEffectiveShortcuts(normalized);
+    expect(effective["repository.refresh"]).toBe("Mod+Shift+R");
+    expect(effective["changes.stageSelected"]).toBeNull();
+    expect(effective["app.openCommandPalette"]).toBe("Mod+Shift+P");
+
+    expect(hasCustomShortcutOverrides(defaultShortcutSettings())).toBe(false);
+    expect(hasCustomShortcutOverrides(normalized)).toBe(true);
+    expect(shortcutsEqual(normalized, { bindings: { ...normalized.bindings } })).toBe(true);
+    expect(validateShortcutBindings(normalized.bindings)).toBeNull();
+    expect(validateShortcutBindings({ "bad id!": "Mod+K" })).toMatch(/Invalid command/);
+    expect(validateShortcutBindings({ "repository.refresh": "Ctrl+Shift" })).toMatch(/Invalid shortcut/);
   });
 });
