@@ -166,13 +166,12 @@ flowchart LR
 - 按 `remote.<name>.lfsurl` → `lfs.url` → `git lfs env` → `.lfsconfig` → remote URL 解析实际 LFS Endpoint。
 - 构造 `GIT_CONFIG_PARAMETERS` 注入 `http.proxy`、`remote.<name>.proxy` 与 `http.<endpoint/origin/remote>.proxy`，并移除 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` 及其小写变体；无效代理配置直接阻止传输（fail closed），不修改 `.git/config` 或全局配置。
 - 非 HTTP(S) 传输（如 SSH、`file://`）在 `LfsEndpointInfo.limitation` 中明确标注 HTTP 代理不适用。
-- **真实网络测试关键发现**：Go `httpproxy` 在 `git-lfs` 中会对 `127.0.0.1`、`localhost` 与 `::1` 强制旁路代理。因此在 `crates/tine-git/tests/lfs_proxy.rs` 中构建了 `AliasForwardProxy`，将非 loopback 测试域名 `lfs.internal.test` / `git.internal.test` 转发至本地服务，真实验证了：
-  - `custom` 模式下 `git-lfs pre-push` Hook 与 `lfs_fetch` 的 Batch API 请求均命中 `proxy_a`（覆盖仓库级被污染的 `http.<lfs_url>.proxy=proxy_b`，且在 `NO_PROXY='*'` 下仍生效）。
+- **真实网络测试关键发现**：Go `httpproxy` 在 `git-lfs` 中会对 `127.0.0.1`、`localhost` 与 `::1` 强制旁路代理。因此在 `crates/tine-git/tests/lfs_proxy.rs` 中构建了 `AliasForwardProxy`，将非 loopback 测试域名 `lfs.internal.test` / `storage.internal.test` / `git.internal.test` 转发至本地服务，真实验证了：
+  - `custom` 模式下 `git-lfs pre-push` Hook 与 `lfs_fetch` 的 Batch API（`lfs.internal.test`）**以及独立主机对象上传/下载（`storage.internal.test`）**均命中 `proxy_a`（覆盖仓库级被污染的 `http.<lfs_url>.proxy=proxy_b`，且在 `NO_PROXY='*'` 下仍生效）。
   - `disabled` 模式在 loopback 直连成功，在非 loopback 下对被污染 `proxy_b` 命中为 0。
-  - `followSystem` 在 `NO_PROXY='*'` 下遵守环境旁路，在取消 `NO_PROXY` 时命中 `proxy_b`。
+  - `followSystem` 在 `NO_PROXY='*'` 下遵守环境旁路，在取消 `NO_PROXY` 时 Batch API 与独立对象存储均命中 `proxy_b`。
   - `ProxyConfigResolution::Invalid` 直接拦截。
-  - HTTP `407` 分类为 `ProxyAuthFailed`。
-  - 注意：测试中 `MockLfsServer` 返回的对象下载 URL 仍为 `http://127.0.0.1:<storage_port>/objects/<oid>?X-Amz-Signature=mocksecret123`，因此对象 GET 走 loopback 直连，Batch API 经过转发代理；该 URL 仅用于离线测试并验证签名查询参数脱敏。
+  - HTTP `407` 分类为 `ProxyAuthFailed`，且签名查询参数（`X-Amz-Signature=mocksecret123`）不会泄漏至命令日志或诊断消息。
 
 ## 14. Endpoint 与凭据脱敏
 
@@ -208,18 +207,17 @@ flowchart LR
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 通过（零警告） |
-| `PATH="$LFS_BIN:$PATH" TINE_REQUIRE_GIT_LFS=1 NO_PROXY='*' no_proxy='*' cargo test --workspace --locked` | **300 项通过**（`tine_lib` 32、`tine_git` lib 112、`commit_operation` 28、`conflict` 32、`history` 16、`integration` 25、`lfs` 5、`lfs_proxy` 1、`proxy_network` 6、`rebase` 17、`submodule` 12、`submodule_proxy` 2、`worktree` 12） |
-| `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true ... cargo test --workspace --locked` | **300 项通过** |
-| 未安装 `git-lfs` 的默认 `PATH` 下 `cargo test --workspace --locked` | 通过（`lfs` / `lfs_proxy` 按离线降级与环境检查逻辑通过） |
-| 隔离 `GIT_CONFIG_NOSYSTEM=1` + `user.useConfigOnly=true` + `NO_PROXY='*'`（`lfs` / `lfs_proxy` / `proxy_network` / `submodule_proxy` / `worktree`） | **26 项通过**（5 + 1 + 6 + 2 + 12） |
-| 取消 `NO_PROXY` / `no_proxy` 下 `lfs_proxy` | **1 项通过**（`followSystem` 实测命中 `proxy_b`） |
+| `PATH="$LFS_BIN:$PATH" TINE_REQUIRE_GIT_LFS=1 NO_PROXY='*' no_proxy='*' cargo test --workspace --locked` | **301 项通过**（`tine_lib` 32、`tine_git` lib 112、`commit_operation` 28、`conflict` 32、`history` 16、`integration` 25、`lfs` 6、`lfs_proxy` 1、`proxy_network` 6、`rebase` 17、`submodule` 12、`submodule_proxy` 2、`worktree` 12） |
+| `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true ... cargo test -p tine-git --test lfs --test lfs_proxy --locked` | **7 项通过**（核验修复后复测） |
+| 未安装 `git-lfs` 的默认 `PATH` 下 `cargo test -p tine-git --test lfs --test lfs_proxy --locked` | 通过（`lfs` / `lfs_proxy` 按离线降级与环境检查逻辑通过） |
+| 取消 `NO_PROXY` / `no_proxy` 下 `lfs_proxy` | **1 项通过**（`followSystem` 实测 Batch API 与独立对象存储均命中 `proxy_b`） |
 | `cargo build --workspace --locked` | 通过 |
 | `pnpm typecheck` | 通过 |
 | `pnpm test` | **23 个测试文件，148 项通过**（新增 `src/lib/lfsModel.test.ts` 5 项；扩展 `src/lib/repoRefresh.test.ts`） |
 | `pnpm build` | 通过 |
 | `pnpm tauri build --bundles deb` | 通过（`Tine_0.1.0_amd64.deb`，**9.64 MiB**） |
 
-> 基线对比：M3 Part 4 结束时 Linux Rust 274 项 / 前端 143 项（22 文件）；M3 Part 5 后 Linux Rust **300 项**（+26）/ 前端 **148 项**（23 文件，+5）。
+> 基线对比：M3 Part 4 结束时 Linux Rust 274 项 / 前端 143 项（22 文件）；M3 Part 5 核验修复后 Linux Rust **301 项**（+27）/ 前端 **148 项**（23 文件，+5）。
 
 新增真实 `git-lfs` 集成测试覆盖：未安装降级、本地初始化与自定义/共享 Hook 及 bare 保护、Track/Untrack/Renormalize 与部分暂存/Patch 阻止、真实离线 HTTP LFS Batch + 独立端口对象存储下的 Push/Fetch/Pull/Checkout/历史下载/401·403·404·507 错误/取消/挂起超时、自定义 `lfs.storage` + linked worktree + 1,001 文件与 100 MiB 有界读取、以及多代理模式与 `pre-push` Hook 代理穿透（`crates/tine-git/tests/lfs.rs` 与 `lfs_proxy.rs`）。
 
@@ -252,8 +250,5 @@ flowchart LR
 ## 21. 已知限制及未验证事项
 
 - **未在 Windows / macOS 真机与 Git 2.30 / `git-lfs` 2.x 实机验证**：本次仅在 Linux x86_64、Git `2.43.0`、`git-lfs` `3.4.1` 下完成测试与桌面验证。
-- **无远端仓库时的详情页 Endpoint 文案**：桌面验证 `repo-lfs-1000`（无任何 remote）时，文件详情面板的 `Endpoint` 字段显示了默认回退名 `origin`（不影响任何功能，后续可改为 `None configured`）。
-- **测试对象传输 loopback 旁路**：`tests/lfs_proxy.rs` 已验证 `lfs.internal.test` 的 Batch API 经由转发代理且覆盖污染配置，但对象下载 URL 在离线夹具中仍指向 `127.0.0.1`，因 Go `httpproxy` 对 loopback 强制直连而未经过转发代理；真实内网/公网非 loopback 对象存储将在后续真机或扩展别名代理中进一步复验。
-- **特殊字符与路径限制**：由于 `git lfs fetch -I` 按逗号分割 pattern，包含逗号的文件路径会被安全拒绝用于选择性 `-I` 下载。
-- **推送后 CI 待复验**：本次仅完成本地提交，未执行 `git push`，远端 Ubuntu / Windows GitHub Actions 需在推送后确认。
+- **特殊字符与路径限制**：由于 `git lfs fetch -I` 按逗号分割 pattern，包含逗号的文件路径会被安全拒绝用于选择性 `-I` 下载（预览与执行均会明确提示先全量 Fetch 再本地 Checkout）。
 - **后续版本规划**：服务端文件锁（`lock`/`unlock`/`locks`）、`git lfs prune`、`git lfs migrate`、历史重写及大型媒体预览均未纳入本阶段。

@@ -470,17 +470,29 @@ pub async fn list_lfs_rules(
             ));
         }
 
-        // Subdirectory .gitattributes (tracked and untracked? Tracked via ls-files).
+        // Subdirectory .gitattributes (tracked and untracked, excluding ignored files).
         if let Ok(out) = runner
-            .run_read(wd, &["ls-files", "-z", "--", ":(glob)**/.gitattributes"])
+            .run_read(
+                wd,
+                &[
+                    "ls-files",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                    "-z",
+                    "--",
+                    ":(glob)**/.gitattributes",
+                ],
+            )
             .await
         {
+            let mut seen_subdirs = BTreeSet::new();
             for raw_path in out.stdout.split(|b| *b == 0) {
                 if raw_path.is_empty() {
                     continue;
                 }
                 let rel = String::from_utf8_lossy(raw_path).into_owned();
-                if rel == ".gitattributes" {
+                if rel == ".gitattributes" || !seen_subdirs.insert(rel.clone()) {
                     continue;
                 }
                 if let Ok(safe) = validate_safe_repo_file(wd, &rel)
@@ -747,7 +759,13 @@ async fn list_tracked_files_matching_pattern(
     let args: Vec<&str> = if literal {
         vec!["--literal-pathspecs", "ls-files", "-z", "--", pattern]
     } else {
-        let glob_spec = format!(":(glob){pattern}");
+        // In .gitattributes, patterns without '/' match at any directory depth;
+        // Git pathspecs require `:(glob)**/<pattern>` to match nested files too.
+        let glob_spec = if pattern.contains('/') {
+            format!(":(glob){}", pattern.strip_prefix('/').unwrap_or(pattern))
+        } else {
+            format!(":(glob)**/{pattern}")
+        };
         let Ok(out) = runner
             .run_read(workdir, &["ls-files", "-z", "--", &glob_spec])
             .await

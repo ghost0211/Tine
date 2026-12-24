@@ -294,7 +294,15 @@ pub async fn list_lfs_files(
     let media_dir = env.local_media_dir.as_deref().map(Path::new);
 
     let (records, used_json_output, used_fallback_scan) = if env.is_unborn {
-        (Vec::new(), false, false)
+        if env.installed {
+            (Vec::new(), false, false)
+        } else {
+            (
+                scan_index_for_lfs_pointers(runner, handle, repo_path).await,
+                false,
+                true,
+            )
+        }
     } else if let Some((recs, used_json, ws)) = load_cli_records(runner, repo_path, env).await {
         warnings.extend(ws);
         (recs, used_json, false)
@@ -1303,7 +1311,7 @@ pub fn parse_lfs_diff_metadata(
     diff: &FileDiff,
     media_dir: Option<&Path>,
 ) -> Option<LfsDiffMetadata> {
-    if diff.is_binary {
+    if diff.is_binary || diff.is_truncated {
         return None;
     }
     let mut old_lines = Vec::new();

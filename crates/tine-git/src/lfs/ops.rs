@@ -32,15 +32,17 @@ git lfs pre-push \"$@\"";
 
 /// Escapes a literal repository-relative path for gitignore(5) pattern matching
 /// used by `git lfs checkout` and `git lfs fetch -I`.
+///
+/// Always prepends `/` so root-level paths (e.g. `a.bin`) and nested paths
+/// (e.g. `sub/a.bin`) are anchored to the repository root and cannot match
+/// same-named files deeper in subdirectories.
 pub fn escape_lfs_glob_pattern(path: &str) -> String {
-    let mut out = String::with_capacity(path.len() + 8);
-    for (idx, ch) in path.chars().enumerate() {
+    let trimmed = path.strip_prefix('/').unwrap_or(path);
+    let mut out = String::with_capacity(trimmed.len() + 9);
+    out.push('/');
+    for ch in trimmed.chars() {
         match ch {
             '\\' | '*' | '?' | '[' | ']' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            '#' | '!' if idx == 0 => {
                 out.push('\\');
                 out.push(ch);
             }
@@ -744,6 +746,16 @@ pub async fn preview_lfs_pull_or_checkout(
         && mode_label != "localOnly"
     {
         (false, proxy_info.invalid_reason.clone())
+    } else if mode_label != "localOnly"
+        && selected_paths.is_some()
+        && let Some(comma_path) = missing_cache_paths.iter().find(|p| p.contains(','))
+    {
+        (
+            false,
+            Some(format!(
+                "Cannot selectively fetch '{comma_path}' because Git LFS include patterns (-I) use ',' as a separator. Use Fetch for the full ref first, then Checkout Local."
+            )),
+        )
     } else {
         (true, None)
     };
@@ -838,13 +850,29 @@ pub async fn execute_lfs_checkout_or_pull(
         .cloned()
         .collect();
 
-    // Capture pre-fetch HEAD / branch / .gitattributes hash so post-fetch checks can detect
-    // any concurrent repository change even when eligible path names stay identical.
+    // Capture pre-fetch HEAD / branch / .gitattributes hash AND eligible file pointer states
+    // so post-fetch checks detect any concurrent repository or pointer change even when
+    // eligible path names stay identical.
     let pre_repo_info = handle.repo_info()?;
     let pre_attrs_hash = inspect_root_gitattributes(runner, workdir)
         .await
         .ok()
         .and_then(|r| r.hash);
+    let pre_summary =
+        list_lfs_files(runner, handle, repo_path, Some(workdir), common_dir, env).await?;
+    let pre_eligible_fingerprints: Vec<(String, Option<String>, Option<u64>, bool)> = pre
+        .eligible_paths
+        .iter()
+        .map(|path| {
+            let entry = pre_summary.files.iter().find(|f| &f.path == path);
+            (
+                path.clone(),
+                entry.and_then(|e| e.oid.clone()),
+                entry.and_then(|e| e.worktree_size),
+                entry.is_some_and(|e| e.worktree_is_pointer),
+            )
+        })
+        .collect();
 
     // If FetchAndCheckout, fetch missing objects first (never touches working tree).
     if mode == LfsCheckoutMode::FetchAndCheckout && !pre.missing_cache_paths.is_empty() {
@@ -894,11 +922,28 @@ pub async fn execute_lfs_checkout_or_pull(
             mode_label,
         )
         .await?;
+        let post_summary =
+            list_lfs_files(runner, handle, repo_path, Some(workdir), common_dir, env).await?;
+        let post_eligible_fingerprints: Vec<(String, Option<String>, Option<u64>, bool)> =
+            post_fetch
+                .eligible_paths
+                .iter()
+                .map(|path| {
+                    let entry = post_summary.files.iter().find(|f| &f.path == path);
+                    (
+                        path.clone(),
+                        entry.and_then(|e| e.oid.clone()),
+                        entry.and_then(|e| e.worktree_size),
+                        entry.is_some_and(|e| e.worktree_is_pointer),
+                    )
+                })
+                .collect();
         if !post_fetch.allowed
             || post_info.head_oid != pre_repo_info.head_oid
             || post_info.head_branch != pre_repo_info.head_branch
             || post_attrs_hash != pre_attrs_hash
             || post_fetch.eligible_paths != pre.eligible_paths
+            || post_eligible_fingerprints != pre_eligible_fingerprints
             || post_fetch.protected_modified_paths != pre.protected_modified_paths
             || post_fetch.protected_deleted_paths != pre.protected_deleted_paths
         {
@@ -960,15 +1005,16 @@ pub async fn execute_lfs_checkout_or_pull(
     }
 
     let mut per_file_errors = Vec::new();
+    let mut checkout_error_kind: Option<LfsErrorKind> = None;
     if !checkout_targets.is_empty() {
         // Double-check no symlink escape and file is still a valid pointer right before checkout.
-        let mut safe_args = vec!["checkout".to_string(), "--".to_string()];
+        let mut verified_patterns = Vec::new();
         let mut verified_targets = Vec::new();
         for path in &checkout_targets {
             match validate_safe_repo_file(workdir, path) {
                 Ok(full) => match inspect_pointer_file(&full) {
                     Ok((_, parsed)) if parsed.status == LfsPointerStatus::Valid => {
-                        safe_args.push(escape_lfs_glob_pattern(path));
+                        verified_patterns.push(escape_lfs_glob_pattern(path));
                         verified_targets.push(path.clone());
                     }
                     _ => {
@@ -989,8 +1035,31 @@ pub async fn execute_lfs_checkout_or_pull(
         }
         checkout_targets = verified_targets;
 
-        if !checkout_targets.is_empty() {
-            let empty_proxy = crate::cli::proxy::ProxyCommandSpec::default();
+        // Chunk checkout arguments so large repositories (1,000+ LFS files) never exceed
+        // Windows' 32 KiB CreateProcess command-line limit.
+        const MAX_CHECKOUT_BATCH_BYTES: usize = 12 * 1024;
+        let mut batches: Vec<Vec<String>> = Vec::new();
+        let mut cur_batch: Vec<String> = Vec::new();
+        let mut cur_bytes = 0usize;
+        for pat in verified_patterns {
+            let pat_len = pat.len() + 3;
+            if !cur_batch.is_empty() && cur_bytes + pat_len > MAX_CHECKOUT_BATCH_BYTES {
+                batches.push(std::mem::take(&mut cur_batch));
+                cur_bytes = 0;
+            }
+            cur_bytes += pat_len;
+            cur_batch.push(pat);
+        }
+        if !cur_batch.is_empty() {
+            batches.push(cur_batch);
+        }
+
+        let empty_proxy = crate::cli::proxy::ProxyCommandSpec::default();
+        for batch in batches {
+            let mut safe_args = Vec::with_capacity(batch.len() + 2);
+            safe_args.push("checkout".to_string());
+            safe_args.push("--".to_string());
+            safe_args.extend(batch);
             let res = run_lfs_transfer_command(
                 runner,
                 workdir,
@@ -1000,7 +1069,7 @@ pub async fn execute_lfs_checkout_or_pull(
                 task_id,
                 LfsTransferStage::CheckingOut,
                 stall_timeout,
-                cancel,
+                cancel.clone(),
                 &mut report,
             )
             .await?;
@@ -1025,7 +1094,12 @@ pub async fn execute_lfs_checkout_or_pull(
             if !res.success {
                 let (kind, _code, msg) = classify_lfs_error(&res.stderr, res.timed_out, false);
                 warnings.push(msg);
-                let _ = kind;
+                if checkout_error_kind.is_none() {
+                    checkout_error_kind = Some(kind);
+                }
+                if res.timed_out {
+                    break;
+                }
             }
         }
     }
@@ -1085,6 +1159,8 @@ pub async fn execute_lfs_checkout_or_pull(
     let partial = files_succeeded > 0 && files_failed > 0;
     let error_kind = if succeeded {
         None
+    } else if let Some(kind) = checkout_error_kind {
+        Some(kind)
     } else if !missing_before_checkout.is_empty() && files_succeeded == 0 {
         Some(LfsErrorKind::ObjectMissing)
     } else {
@@ -1139,22 +1215,28 @@ pub async fn execute_lfs_checkout_or_pull(
     })
 }
 
-/// Checks whether a status entry path is tracked by Git LFS via a single batch check-attr call
-/// (used sparingly to enrich Local Changes only when the repository uses LFS).
+fn file_mentions_lfs(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > 2 * 1024 * 1024
+    {
+        return false;
+    }
+    fs::read_to_string(path)
+        .map(|s| s.contains("lfs"))
+        .unwrap_or(false)
+}
+
+/// Checks whether status entry paths are tracked by Git LFS via a single batch check-attr call
+/// (used sparingly to enrich Local Changes only when the repository may use LFS via root
+/// `.gitattributes`, subdirectory `.gitattributes`, or `info/attributes`).
 pub async fn quick_enrich_status_with_lfs(
     runner: &GitCommandRunner,
     workdir: &Path,
+    common_dir: Option<&Path>,
     status: &mut crate::types::StatusSummary,
 ) {
-    // Fast skip: if root .gitattributes doesn't exist and doesn't mention lfs, check nothing
-    // unless .git/info/attributes exists.
-    let root_attrs = workdir.join(".gitattributes");
-    let has_root_lfs = fs::read_to_string(&root_attrs)
-        .map(|s| s.contains("lfs"))
-        .unwrap_or(false);
-    if !has_root_lfs {
-        return;
-    }
     let mut paths: Vec<String> = Vec::new();
     for entry in status
         .staged
@@ -1167,6 +1249,34 @@ pub async fn quick_enrich_status_with_lfs(
         }
     }
     if paths.is_empty() {
+        return;
+    }
+
+    // Fast skip for non-LFS repositories: check root .gitattributes, info/attributes,
+    // and ancestor .gitattributes files of the changed paths without spawning Git.
+    let mut maybe_lfs = file_mentions_lfs(&workdir.join(".gitattributes"));
+    if !maybe_lfs && let Some(common) = common_dir {
+        maybe_lfs = file_mentions_lfs(&common.join("info").join("attributes"));
+    }
+    if !maybe_lfs {
+        let mut checked_dirs = BTreeSet::new();
+        'outer: for rel in &paths {
+            let mut cur = Path::new(rel).parent();
+            while let Some(dir) = cur {
+                if dir.as_os_str().is_empty() {
+                    break;
+                }
+                if checked_dirs.insert(dir.to_path_buf())
+                    && file_mentions_lfs(&workdir.join(dir).join(".gitattributes"))
+                {
+                    maybe_lfs = true;
+                    break 'outer;
+                }
+                cur = dir.parent();
+            }
+        }
+    }
+    if !maybe_lfs {
         return;
     }
     let Ok(attrs) =
@@ -1220,11 +1330,16 @@ mod tests {
 
     #[test]
     fn escapes_glob_metacharacters_for_lfs_checkout() {
-        assert_eq!(escape_lfs_glob_pattern("a [1],b.dat"), r"a \[1\],b.dat");
-        assert_eq!(escape_lfs_glob_pattern("dir/q?1*2.bin"), r"dir/q\?1\*2.bin");
-        assert_eq!(escape_lfs_glob_pattern("#hash.bin"), r"\#hash.bin");
-        assert_eq!(escape_lfs_glob_pattern("!bang.bin"), r"\!bang.bin");
-        assert_eq!(escape_lfs_glob_pattern("中文 space.bin"), "中文 space.bin");
+        assert_eq!(escape_lfs_glob_pattern("a.bin"), "/a.bin");
+        assert_eq!(escape_lfs_glob_pattern("sub/a.bin"), "/sub/a.bin");
+        assert_eq!(escape_lfs_glob_pattern("a [1],b.dat"), r"/a \[1\],b.dat");
+        assert_eq!(
+            escape_lfs_glob_pattern("dir/q?1*2.bin"),
+            r"/dir/q\?1\*2.bin"
+        );
+        assert_eq!(escape_lfs_glob_pattern("#hash.bin"), "/#hash.bin");
+        assert_eq!(escape_lfs_glob_pattern("!bang.bin"), "/!bang.bin");
+        assert_eq!(escape_lfs_glob_pattern("中文 space.bin"), "/中文 space.bin");
     }
 
     #[test]
@@ -1232,7 +1347,11 @@ mod tests {
         assert!(build_fetch_include_arg(&["dir/a,b.bin".into()]).is_err());
         assert_eq!(
             build_fetch_include_arg(&["dir/a [1].bin".into()]).unwrap(),
-            Some(r"dir/a \[1\].bin".into())
+            Some(r"/dir/a \[1\].bin".into())
+        );
+        assert_eq!(
+            build_fetch_include_arg(&["a.bin".into()]).unwrap(),
+            Some("/a.bin".into())
         );
     }
 }

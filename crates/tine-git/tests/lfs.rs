@@ -1099,3 +1099,372 @@ async fn lfs_worktree_custom_storage_and_1000_files_plus_100mib_bounded_read() {
 
     let _ = Arc::new(CommandLogStore::new());
 }
+
+#[tokio::test]
+async fn lfs_audit_regressions_same_basename_scoping_no_remote_and_subdir_attrs() {
+    if !require_git_lfs_or_skip(
+        "lfs_audit_regressions_same_basename_scoping_no_remote_and_subdir_attrs",
+    ) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let git_root = tmp.path().join("git-http");
+    let _bare = init_bare_repo(&git_root, "origin.git");
+    let git_server = common::MockGitHttpServer::start(git_root);
+    let lfs_server = MockLfsServer::start(tmp.path().join("lfs-objects"));
+
+    // 1. Producer with same-basename files at root, sub/, deep/sub/, plus special leading '#' and comma.
+    let producer = tmp.path().join("producer");
+    init_work_repo(&producer, true);
+    run_git_lfs(&producer, &["install", "--local"]);
+    run_git(
+        &producer,
+        &["remote", "add", "origin", &git_server.url_for("origin.git")],
+    );
+    run_git(
+        &producer,
+        &["config", "remote.origin.lfsurl", &lfs_server.endpoint_url()],
+    );
+    run_git_lfs(&producer, &["track", "*.bin"]);
+
+    fs::create_dir_all(producer.join("sub")).unwrap();
+    fs::create_dir_all(producer.join("deep/sub")).unwrap();
+    let root_bytes = b"root-a-payload-\x001111".to_vec();
+    let sub_bytes = b"sub-a-payload-\x0022222".to_vec();
+    let deep_bytes = b"deep-a-payload-\x00333333".to_vec();
+    let hash_bytes = b"hash-payload-\x004444444".to_vec();
+    let comma_bytes = b"comma-payload-\x0055555555".to_vec();
+    let root_oid = sha256_bytes(&root_bytes);
+    let sub_oid = sha256_bytes(&sub_bytes);
+    let deep_oid = sha256_bytes(&deep_bytes);
+
+    fs::write(producer.join("a.bin"), &root_bytes).unwrap();
+    fs::write(producer.join("sub/a.bin"), &sub_bytes).unwrap();
+    fs::write(producer.join("deep/sub/a.bin"), &deep_bytes).unwrap();
+    fs::write(producer.join("#hash.bin"), &hash_bytes).unwrap();
+    fs::write(producer.join("dir,comma.bin"), &comma_bytes).unwrap();
+    run_git(
+        &producer,
+        &[
+            "add",
+            ".gitattributes",
+            "a.bin",
+            "sub/a.bin",
+            "deep/sub/a.bin",
+            "#hash.bin",
+            "dir,comma.bin",
+        ],
+    );
+    run_git(&producer, &["commit", "-qm", "same basename lfs files"]);
+
+    let (runner, _) = make_runner();
+    let follow = ProxyConfigResolution::Valid(tine_git::cli::proxy::ProxyConfig::follow_system());
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    tine_git::cli::network::sync_with_proxy(
+        &runner,
+        &producer,
+        &SyncAction::Push {
+            remote: "origin".into(),
+            local: "main".into(),
+            branch: "main".into(),
+            set_upstream: true,
+        },
+        &follow,
+        rx,
+        |_| {},
+    )
+    .await
+    .unwrap();
+
+    // Consumer with smudge skipped so all 5 files start as pointers.
+    let consumer = tmp.path().join("consumer");
+    let out = Command::new("git")
+        .args([
+            "clone",
+            "-q",
+            &git_server.url_for("origin.git"),
+            &consumer.to_string_lossy(),
+        ])
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    configure_test_identity(&consumer);
+    run_git_lfs(&consumer, &["install", "--local"]);
+    run_git(
+        &consumer,
+        &["config", "remote.origin.lfsurl", &lfs_server.endpoint_url()],
+    );
+
+    let probe = detect_lfs_version(&runner, &consumer).await;
+    let (handle, git_dir, common_dir, env) = env_for(&runner, &consumer, probe.clone()).await;
+    let media_dir = Path::new(env.local_media_dir.as_deref().unwrap());
+
+    // A. Selective fetch of root `a.bin` MUST NOT download `sub/a.bin` or `deep/sub/a.bin`.
+    let fetch_root = lfs_fetch(
+        &runner,
+        &consumer,
+        &env,
+        &follow,
+        "origin",
+        None,
+        &["a.bin".into()],
+        "t-fetch-root",
+        LFS_STALL_TIMEOUT,
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(fetch_root.succeeded);
+    assert!(tine_git::lfs::local_object_cache_size(media_dir, "sha256", &root_oid).is_some());
+    assert!(
+        tine_git::lfs::local_object_cache_size(media_dir, "sha256", &sub_oid).is_none(),
+        "selective fetch of root a.bin must NOT fetch sub/a.bin"
+    );
+    assert!(
+        tine_git::lfs::local_object_cache_size(media_dir, "sha256", &deep_oid).is_none(),
+        "selective fetch of root a.bin must NOT fetch deep/sub/a.bin"
+    );
+
+    // Fetch all objects into local cache so sub/a.bin & deep/sub/a.bin ARE cached,
+    // then verify selective checkout of `a.bin` STILL does not materialize `sub/a.bin` or `deep/sub/a.bin`!
+    let fetch_all = lfs_fetch(
+        &runner,
+        &consumer,
+        &env,
+        &follow,
+        "origin",
+        None,
+        &[],
+        "t-fetch-all",
+        LFS_STALL_TIMEOUT,
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(fetch_all.succeeded);
+    assert!(tine_git::lfs::local_object_cache_size(media_dir, "sha256", &sub_oid).is_some());
+
+    let root_prev = preview_lfs_pull_or_checkout(
+        &runner,
+        &handle,
+        &consumer,
+        Some(&consumer),
+        &git_dir,
+        &common_dir,
+        &env,
+        &follow,
+        "origin",
+        None,
+        Some(&["a.bin".into()]),
+        "localOnly",
+    )
+    .await
+    .unwrap();
+    let root_chk = execute_lfs_checkout_or_pull(
+        &runner,
+        &handle,
+        &consumer,
+        &consumer,
+        &git_dir,
+        &common_dir,
+        &env,
+        &follow,
+        LfsCheckoutMode::LocalOnly,
+        Some("origin"),
+        None,
+        Some(&["a.bin".into()]),
+        &root_prev.snapshot_id,
+        "t-chk-root",
+        LFS_STALL_TIMEOUT,
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(root_chk.succeeded);
+    assert_eq!(fs::read(consumer.join("a.bin")).unwrap(), root_bytes);
+    assert_eq!(
+        inspect_pointer_file(&consumer.join("sub/a.bin"))
+            .unwrap()
+            .1
+            .status,
+        LfsPointerStatus::Valid,
+        "checking out root a.bin MUST leave sub/a.bin as an untouched pointer"
+    );
+    assert_eq!(
+        inspect_pointer_file(&consumer.join("deep/sub/a.bin"))
+            .unwrap()
+            .1
+            .status,
+        LfsPointerStatus::Valid,
+        "checking out root a.bin MUST leave deep/sub/a.bin as an untouched pointer"
+    );
+
+    // B. Selective checkout of `sub/a.bin` and `#hash.bin` leaves `deep/sub/a.bin` untouched!
+    let sub_prev = preview_lfs_pull_or_checkout(
+        &runner,
+        &handle,
+        &consumer,
+        Some(&consumer),
+        &git_dir,
+        &common_dir,
+        &env,
+        &follow,
+        "origin",
+        None,
+        Some(&["sub/a.bin".into(), "#hash.bin".into()]),
+        "localOnly",
+    )
+    .await
+    .unwrap();
+    let sub_chk = execute_lfs_checkout_or_pull(
+        &runner,
+        &handle,
+        &consumer,
+        &consumer,
+        &git_dir,
+        &common_dir,
+        &env,
+        &follow,
+        LfsCheckoutMode::LocalOnly,
+        Some("origin"),
+        None,
+        Some(&["sub/a.bin".into(), "#hash.bin".into()]),
+        &sub_prev.snapshot_id,
+        "t-chk-sub",
+        LFS_STALL_TIMEOUT,
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(sub_chk.succeeded);
+    assert_eq!(fs::read(consumer.join("sub/a.bin")).unwrap(), sub_bytes);
+    assert_eq!(fs::read(consumer.join("#hash.bin")).unwrap(), hash_bytes);
+    assert_eq!(
+        inspect_pointer_file(&consumer.join("deep/sub/a.bin"))
+            .unwrap()
+            .1
+            .status,
+        LfsPointerStatus::Valid,
+        "checking out sub/a.bin MUST leave deep/sub/a.bin untouched"
+    );
+
+    // C. Preview of selective FetchAndCheckout on an uncached comma-path blocks consistently.
+    let comma_consumer = tmp.path().join("comma-consumer");
+    let out2 = Command::new("git")
+        .args([
+            "clone",
+            "-q",
+            &git_server.url_for("origin.git"),
+            &comma_consumer.to_string_lossy(),
+        ])
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(out2.status.success());
+    configure_test_identity(&comma_consumer);
+    run_git_lfs(&comma_consumer, &["install", "--local"]);
+    run_git(
+        &comma_consumer,
+        &["config", "remote.origin.lfsurl", &lfs_server.endpoint_url()],
+    );
+    let (ch, cg, cc, cenv) = env_for(&runner, &comma_consumer, probe.clone()).await;
+    let comma_prev = preview_lfs_pull_or_checkout(
+        &runner,
+        &ch,
+        &comma_consumer,
+        Some(&comma_consumer),
+        &cg,
+        &cc,
+        &cenv,
+        &follow,
+        "origin",
+        None,
+        Some(&["dir,comma.bin".into()]),
+        "fetchAndCheckout",
+    )
+    .await
+    .unwrap();
+    assert!(!comma_prev.allowed);
+    assert!(
+        comma_prev
+            .block_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("','"))
+    );
+
+    // D. Repo without any remote returns None endpoint (never echoes "origin") and
+    //    preview_track_rule for `*.dat` counts nested tracked files.
+    let local_only = tmp.path().join("local-only");
+    init_work_repo(&local_only, true);
+    run_git_lfs(&local_only, &["install", "--local"]);
+    fs::create_dir_all(local_only.join("nested")).unwrap();
+    fs::write(local_only.join("nested/data.dat"), b"raw-nested-data").unwrap();
+    run_git(&local_only, &["add", "nested/data.dat"]);
+    run_git(&local_only, &["commit", "-qm", "nested dat"]);
+
+    let (lh, lg, lc, lenv) = env_for(&runner, &local_only, probe).await;
+    let track_nested = preview_track_rule(&runner, &local_only, &lg, &lc, "*.dat", false, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        track_nested.affected_tracked_count, 1,
+        "unslashed *.dat preview must match nested/data.dat"
+    );
+    assert_eq!(track_nested.affected_tracked_files, vec!["nested/data.dat"]);
+
+    let detail_no_remote = get_lfs_file_detail(
+        &runner,
+        &lh,
+        &local_only,
+        Some(&local_only),
+        &lg,
+        &lc,
+        &lenv,
+        "nested/data.dat",
+        "origin",
+        &follow,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        detail_no_remote.endpoint_display, None,
+        "repo without remotes must not echo 'origin' as an endpoint"
+    );
+    assert!(detail_no_remote.proxy_info.limitation.is_none());
+
+    // E. Subdirectory .gitattributes (without root .gitattributes) enriches status with LFS metadata
+    //    and appears in list_lfs_rules even when untracked.
+    fs::write(
+        local_only.join("nested/.gitattributes"),
+        "*.dat filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    fs::write(local_only.join("nested/new.dat"), b"new-untracked-dat").unwrap();
+    let rules_sub = list_lfs_rules(&runner, Some(&local_only), &lg, &lc)
+        .await
+        .unwrap();
+    assert!(
+        rules_sub
+            .rules
+            .iter()
+            .any(|r| r.source_path == "nested/.gitattributes" && r.pattern == "*.dat")
+    );
+    let mut status = tine_git::cli::status::get_status(&runner, &local_only)
+        .await
+        .unwrap();
+    tine_git::lfs::quick_enrich_status_with_lfs(&runner, &local_only, Some(&lc), &mut status).await;
+    assert!(
+        status
+            .untracked
+            .iter()
+            .any(|e| e.path == "nested/new.dat" && e.is_lfs),
+        "status enrichment must detect LFS files tracked by subdirectory .gitattributes"
+    );
+}

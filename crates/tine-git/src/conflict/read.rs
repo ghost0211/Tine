@@ -1318,7 +1318,7 @@ pub async fn load_conflict(
 
     let lfs_meta = if attrs.filter.as_deref() == Some("lfs") {
         let common = crate::worktree::canonical_common_dir(git_dir);
-        let media = common.join("lfs").join("objects");
+        let media = crate::lfs::resolve_lfs_media_dir(runner, workdir, &common).await;
         crate::lfs::discover::inspect_conflict_lfs_meta(handle, &entry, Some(&media))
     } else {
         None

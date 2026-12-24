@@ -210,7 +210,13 @@ pub async fn get_status(
     let mut status = cli_get_status(&runner, &workdir)
         .await
         .map_err(|e| e.to_serializable())?;
-    tine_git::lfs::quick_enrich_status_with_lfs(&runner, &workdir, &mut status).await;
+    tine_git::lfs::quick_enrich_status_with_lfs(
+        &runner,
+        &workdir,
+        Some(&ctx.common_git_dir),
+        &mut status,
+    )
+    .await;
     Ok(status)
 }
 
@@ -268,27 +274,25 @@ pub async fn get_file_diff(
     if let Some(ref mut lfs_meta) = diff.lfs_diff {
         let media_dir =
             tine_git::lfs::resolve_lfs_media_dir(&runner, &repo_path, &ctx.common_git_dir).await;
-        if media_dir.is_dir() {
-            if let Some(ref oid) = lfs_meta.previous_oid {
-                lfs_meta.previous_cached = Some(
-                    tine_git::lfs::local_object_cache_size(
-                        &media_dir,
-                        lfs_meta.oid_type.as_deref().unwrap_or("sha256"),
-                        oid,
-                    )
-                    .is_some(),
-                );
-            }
-            if let Some(ref oid) = lfs_meta.current_oid {
-                lfs_meta.current_cached = Some(
-                    tine_git::lfs::local_object_cache_size(
-                        &media_dir,
-                        lfs_meta.oid_type.as_deref().unwrap_or("sha256"),
-                        oid,
-                    )
-                    .is_some(),
-                );
-            }
+        if let Some(ref oid) = lfs_meta.previous_oid {
+            lfs_meta.previous_cached = Some(
+                tine_git::lfs::local_object_cache_size(
+                    &media_dir,
+                    lfs_meta.oid_type.as_deref().unwrap_or("sha256"),
+                    oid,
+                )
+                .is_some(),
+            );
+        }
+        if let Some(ref oid) = lfs_meta.current_oid {
+            lfs_meta.current_cached = Some(
+                tine_git::lfs::local_object_cache_size(
+                    &media_dir,
+                    lfs_meta.oid_type.as_deref().unwrap_or("sha256"),
+                    oid,
+                )
+                .is_some(),
+            );
         }
     }
     Ok(diff)

@@ -99,7 +99,8 @@ export function DiffViewer({
 
   const keyStr = history?.key ?? targetKey(target);
   const [forceLargeForKey, setForceLargeForKey] = useState<string | null>(null);
-  const [showRawLfsDiff, setShowRawLfsDiff] = useState(false);
+  const [rawLfsDiffForKey, setRawLfsDiffForKey] = useState<string | null>(null);
+  const showRawLfsDiff = rawLfsDiffForKey === keyStr;
   const internalForceLarge = forceLargeForKey === keyStr;
   const forceLarge = history ? history.forceLarge : internalForceLarge;
   const loadFull = () => {
@@ -306,7 +307,9 @@ export function DiffViewer({
             </div>
             <button
               type="button"
-              onClick={() => setShowRawLfsDiff((prev) => !prev)}
+              onClick={() =>
+                setRawLfsDiffForKey((prev) => (prev === keyStr ? null : keyStr))
+              }
               className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
             >
               {showRawLfsDiff ? "Hide Raw Pointer Diff" : "Show Raw Pointer Diff"}

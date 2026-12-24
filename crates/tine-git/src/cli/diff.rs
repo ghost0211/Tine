@@ -147,13 +147,29 @@ pub async fn get_file_diff(
             let out = runner.run_read(wd, &args).await?;
             let raw = &out.stdout;
             let mut diff = parse_unified_diff(raw, path, FileChangeKind::Modified, force_large);
-            let media_dir = crate::worktree::canonical_common_dir(&wd.join(".git"))
-                .join("lfs")
-                .join("objects");
-            diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(
-                &diff,
-                media_dir.is_dir().then_some(media_dir.as_path()),
-            );
+            diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(&diff, None);
+            if diff.lfs_diff.is_some()
+                && let Ok(common_out) = runner
+                    .run_read(
+                        wd,
+                        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                    )
+                    .await
+            {
+                let common_str = String::from_utf8_lossy(&common_out.stdout)
+                    .trim()
+                    .to_string();
+                if !common_str.is_empty() {
+                    let media_dir = crate::lfs::resolve_lfs_media_dir(
+                        runner,
+                        wd,
+                        std::path::Path::new(&common_str),
+                    )
+                    .await;
+                    diff.lfs_diff =
+                        crate::lfs::discover::parse_lfs_diff_metadata(&diff, Some(&media_dir));
+                }
+            }
             if let Some(size) = untracked_size {
                 diff.total_bytes = size;
                 diff.status = FileChangeKind::Untracked;
@@ -265,6 +281,28 @@ pub async fn get_file_diff(
             let mut diff =
                 parse_unified_diff(&out.stdout, path, FileChangeKind::Modified, force_large);
             diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(&diff, None);
+            if diff.lfs_diff.is_some()
+                && let Ok(common_out) = runner
+                    .run_read(
+                        repo_path,
+                        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                    )
+                    .await
+            {
+                let common_str = String::from_utf8_lossy(&common_out.stdout)
+                    .trim()
+                    .to_string();
+                if !common_str.is_empty() {
+                    let media_dir = crate::lfs::resolve_lfs_media_dir(
+                        runner,
+                        repo_path,
+                        std::path::Path::new(&common_str),
+                    )
+                    .await;
+                    diff.lfs_diff =
+                        crate::lfs::discover::parse_lfs_diff_metadata(&diff, Some(&media_dir));
+                }
+            }
             Ok(diff)
         }
     }

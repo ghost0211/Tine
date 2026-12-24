@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileCode2, RotateCcw } from "lucide-react";
-import { useState } from "react";
-import { normalizeAppError } from "@/lib/ipc";
-import { ipc } from "@/lib/ipc";
+import { useEffect, useRef, useState } from "react";
+import { ipc, normalizeAppError } from "@/lib/ipc";
+import { redactLfsDiagnostic } from "@/lib/lfsModel";
+import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type { FileHistoryEntry } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import { HistoricalFileViewer } from "./HistoricalFileViewer";
@@ -24,7 +25,7 @@ export function HistoryFilePane({
   selectedEntry,
 }: HistoryFilePaneProps) {
   const queryClient = useQueryClient();
-  const [fetchingLfs, setFetchingLfs] = useState(false);
+  const [fetchingLfsKey, setFetchingLfsKey] = useState<string | null>(null);
   const [lfsMsg, setLfsMsg] = useState<string | null>(null);
 
   const patch = (updater: Partial<HistoryWorkspace>) => {
@@ -38,6 +39,14 @@ export function HistoryFilePane({
       ? { oid: selectedEntry.oid, path: selectedEntry.path }
       : null;
   const forceLarge = workspace.fileForceLarge;
+  const targetKey = target ? `${repoId}:${target.oid}:${target.path}` : "";
+  const activeTargetKeyRef = useRef(targetKey);
+  activeTargetKeyRef.current = targetKey;
+  const fetchingLfs = fetchingLfsKey !== null && fetchingLfsKey === targetKey;
+
+  useEffect(() => {
+    setLfsMsg(null);
+  }, [targetKey]);
 
   const query = useQuery({
     queryKey: historicalFileQueryKey(
@@ -108,8 +117,11 @@ export function HistoryFilePane({
           lfsObjectMessage={lfsMsg}
           onFetchLfsObject={() => {
             const ptr = query.data?.lfsPointer;
-            if (!ptr || !target || fetchingLfs) return;
-            setFetchingLfs(true);
+            if (!ptr || !target || fetchingLfsKey !== null) return;
+            const requestKey = targetKey;
+            const reqOid = target.oid;
+            const reqPath = target.path;
+            setFetchingLfsKey(requestKey);
             setLfsMsg(null);
             void (async () => {
               try {
@@ -118,31 +130,44 @@ export function HistoryFilePane({
                   remotes.find((r) => r.name === "origin")?.name ??
                   remotes[0]?.name;
                 if (!remote) {
-                  setLfsMsg("No remote configured for downloading LFS objects.");
+                  if (activeTargetKeyRef.current === requestKey) {
+                    setLfsMsg("No remote configured for downloading LFS objects.");
+                  }
                   return;
                 }
                 const outcome = await ipc.fetchHistoricalLfsObject(
                   repoId,
                   crypto.randomUUID(),
                   remote,
-                  target.oid,
-                  target.path,
+                  reqOid,
+                  reqPath,
                   ptr.oid,
-                  (ev) => setLfsMsg(ev.message),
+                  (ev) => {
+                    if (activeTargetKeyRef.current === requestKey) {
+                      setLfsMsg(redactLfsDiagnostic(ev.message));
+                    }
+                  },
                 );
-                setLfsMsg(outcome.message);
+                if (activeTargetKeyRef.current === requestKey) {
+                  setLfsMsg(redactLfsDiagnostic(outcome.message));
+                }
                 await queryClient.invalidateQueries({
                   queryKey: historicalFileQueryKey(
                     repoId,
-                    target.oid,
-                    target.path,
+                    reqOid,
+                    reqPath,
                     forceLarge,
                   ),
                 });
+                if (outcome.succeeded) {
+                  await refreshRelatedWorktrees(queryClient, repoId, false);
+                }
               } catch (err) {
-                setLfsMsg(normalizeAppError(err).message);
+                if (activeTargetKeyRef.current === requestKey) {
+                  setLfsMsg(redactLfsDiagnostic(normalizeAppError(err).message));
+                }
               } finally {
-                setFetchingLfs(false);
+                setFetchingLfsKey((cur) => (cur === requestKey ? null : cur));
               }
             })();
           }}

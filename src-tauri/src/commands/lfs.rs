@@ -416,7 +416,7 @@ pub async fn get_lfs_file_detail(
     let proxy_res = load_repo_proxy_snapshot(&state, &ctx).await;
     let repo_path = ctx.repo_path();
     let workdir = ctx.handle.workdir().map(Path::to_path_buf);
-    let remote_name = remote.as_deref().unwrap_or("origin");
+    let remote_name = remote.as_deref().unwrap_or("");
     lfs::get_lfs_file_detail(
         &state.runner(),
         &ctx.handle,

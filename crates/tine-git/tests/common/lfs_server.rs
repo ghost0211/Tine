@@ -141,6 +141,7 @@ pub struct MockLfsServer {
     pub api_addr: SocketAddr,
     pub storage_addr: SocketAddr,
     objects_dir: PathBuf,
+    storage_host: Arc<Mutex<Option<String>>>,
     api_hits: Arc<AtomicUsize>,
     storage_hits: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<RecordedLfsRequest>>>,
@@ -159,6 +160,7 @@ impl MockLfsServer {
         let storage_addr = storage_listener.local_addr().unwrap();
         storage_listener.set_nonblocking(true).unwrap();
 
+        let storage_host = Arc::new(Mutex::new(None::<String>));
         let api_hits = Arc::new(AtomicUsize::new(0));
         let storage_hits = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -171,6 +173,7 @@ impl MockLfsServer {
             let hits = Arc::clone(&api_hits);
             let reqs = Arc::clone(&requests);
             let behavior = Arc::clone(&behavior);
+            let storage_host = Arc::clone(&storage_host);
             let objects_dir = objects_dir.clone();
             thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
@@ -180,6 +183,7 @@ impl MockLfsServer {
                             let hits = Arc::clone(&hits);
                             let reqs = Arc::clone(&reqs);
                             let behavior = Arc::clone(&behavior);
+                            let storage_host = Arc::clone(&storage_host);
                             let objects_dir = objects_dir.clone();
                             let stop = Arc::clone(&stop);
                             thread::spawn(move || {
@@ -250,6 +254,11 @@ impl MockLfsServer {
                                         .and_then(Value::as_array)
                                         .cloned()
                                         .unwrap_or_default();
+                                    let storage_authority =
+                                        match storage_host.lock().unwrap().as_deref() {
+                                            Some(host) => format!("{host}:{}", storage_addr.port()),
+                                            None => storage_addr.to_string(),
+                                        };
                                     let mut resp_objs = Vec::new();
                                     for item in objs {
                                         let oid = item
@@ -267,7 +276,7 @@ impl MockLfsServer {
                                                     "authenticated": true,
                                                     "actions": {
                                                         "download": {
-                                                            "href": format!("http://{storage_addr}/objects/{oid}?X-Amz-Signature=mocksecret123"),
+                                                            "href": format!("http://{storage_authority}/objects/{oid}?X-Amz-Signature=mocksecret123"),
                                                         }
                                                     }
                                                 }));
@@ -296,7 +305,7 @@ impl MockLfsServer {
                                                     "authenticated": true,
                                                     "actions": {
                                                         "upload": {
-                                                            "href": format!("http://{storage_addr}/objects/{oid}"),
+                                                            "href": format!("http://{storage_authority}/objects/{oid}"),
                                                         }
                                                     }
                                                 }));
@@ -443,12 +452,17 @@ impl MockLfsServer {
             api_addr,
             storage_addr,
             objects_dir,
+            storage_host,
             api_hits,
             storage_hits,
             requests,
             behavior,
             stop,
         }
+    }
+
+    pub fn set_storage_host(&self, host: Option<String>) {
+        *self.storage_host.lock().unwrap() = host;
     }
 
     pub fn endpoint_url(&self) -> String {

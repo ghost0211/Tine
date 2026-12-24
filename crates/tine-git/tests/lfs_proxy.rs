@@ -190,6 +190,10 @@ impl AliasForwardProxy {
         self.api_forwarded.load(Ordering::SeqCst)
     }
 
+    fn storage_hits(&self) -> usize {
+        self.storage_forwarded.load(Ordering::SeqCst)
+    }
+
     fn reset(&self) {
         self.hits.store(0, Ordering::SeqCst);
         self.api_forwarded.store(0, Ordering::SeqCst);
@@ -234,6 +238,9 @@ async fn lfs_proxy_modes_route_distinct_endpoint_and_prevent_bypass() {
     init_bare_repo(&git_root, "repo.git");
     let git_server = MockGitHttpServer::start(git_root);
     let lfs_server = MockLfsServer::start(tmp.path().join("lfs-objects"));
+    // Use a distinct non-loopback hostname for the separate object storage server
+    // so Go's httpproxy routes BOTH Batch API and object upload/download through the proxy.
+    lfs_server.set_storage_host(Some("storage.internal.test".into()));
 
     let proxy_a =
         AliasForwardProxy::start(lfs_server.api_addr.port(), lfs_server.storage_addr.port());
@@ -310,6 +317,10 @@ async fn lfs_proxy_modes_route_distinct_endpoint_and_prevent_bypass() {
     assert!(
         proxy_a.api_hits() >= 1,
         "git-lfs pre-push batch API must route through proxy_a (overriding poisoned http.<lfs_url>.proxy)"
+    );
+    assert!(
+        proxy_a.storage_hits() >= 1,
+        "git-lfs pre-push object PUT to distinct storage host must also route through proxy_a"
     );
     assert_eq!(
         proxy_b.hit_count(),
@@ -403,6 +414,10 @@ async fn lfs_proxy_modes_route_distinct_endpoint_and_prevent_bypass() {
         proxy_a.api_hits() >= 1,
         "expected LFS batch API through proxy_a"
     );
+    assert!(
+        proxy_a.storage_hits() >= 1,
+        "expected LFS object GET on distinct storage host through proxy_a"
+    );
     assert_eq!(
         proxy_b.hit_count(),
         0,
@@ -417,6 +432,7 @@ async fn lfs_proxy_modes_route_distinct_endpoint_and_prevent_bypass() {
     );
 
     // 2. Disabled mode bypasses proxy_b completely and fetches directly!
+    lfs_server.set_storage_host(None);
     proxy_a.reset();
     proxy_b.reset();
     lfs_server.reset_hits();
@@ -448,8 +464,10 @@ async fn lfs_proxy_modes_route_distinct_endpoint_and_prevent_bypass() {
         "disabled mode must bypass poisoned proxy_b"
     );
     assert!(lfs_server.api_hit_count() >= 1);
+    assert!(lfs_server.storage_hit_count() >= 1);
 
     // 3. Disabled mode on non-loopback endpoint also sends 0 hits to poisoned proxy_b!
+    lfs_server.set_storage_host(Some("storage.internal.test".into()));
     let repo_direct_alias = tmp.path().join("direct-alias");
     clone_with_skip_smudge(&git_server.url_for("repo.git"), &repo_direct_alias);
     run_git(
@@ -523,6 +541,10 @@ async fn lfs_proxy_modes_route_distinct_endpoint_and_prevent_bypass() {
             res_follow.message
         );
         assert!(proxy_b.api_hits() >= 1, "followSystem must inherit proxy_b");
+        assert!(
+            proxy_b.storage_hits() >= 1,
+            "followSystem must also route distinct storage host through proxy_b"
+        );
     }
 
     // 5. Invalid saved proxy config blocks HTTP(S) LFS transfer (fail closed).

@@ -1020,6 +1020,12 @@ pub async fn inspect_lfs_env(
                 {
                     remote_eps.push(ep.clone());
                 }
+                let (offline_storage, offline_media, offline_custom) =
+                    if parsed.local_media_dir.is_none() || parsed.lfs_storage_dir.is_none() {
+                        probe_offline_storage(runner, repo_path, common_dir).await
+                    } else {
+                        (None, None, false)
+                    };
                 (
                     parsed.local_working_dir,
                     parsed
@@ -1028,10 +1034,10 @@ pub async fn inspect_lfs_env(
                     parsed
                         .local_git_storage_dir
                         .or_else(|| Some(common_dir.to_string_lossy().into_owned())),
-                    parsed.local_media_dir,
-                    parsed.lfs_storage_dir,
+                    parsed.local_media_dir.or(offline_media),
+                    parsed.lfs_storage_dir.or(offline_storage),
                     parsed.temp_dir,
-                    custom_storage,
+                    custom_storage || offline_custom,
                     default_ep,
                     remote_eps,
                     parsed.download_transfers,

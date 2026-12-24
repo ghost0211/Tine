@@ -8,7 +8,6 @@ use process_wrap::tokio::{CommandWrap, KillOnDrop};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 
-use crate::cli::network::resolve_fetch_url;
 use crate::cli::proxy::{
     PROXY_ENV_VARS, ProxyCommandSpec, ProxyConfigResolution, ProxyMode, RemoteTransport,
     build_proxy_command_spec, classify_remote_transport, parse_proxy_url, redact_text,
@@ -41,6 +40,25 @@ pub fn http_origin_of(url: &str) -> Option<String> {
     // Never include embedded userinfo in a `-c http.<origin>.proxy` key.
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     Some(format!("{scheme_l}://{host_port}"))
+}
+
+/// Resolves a configured remote's URL via `git remote get-url`, returning `None`
+/// when `remote` is empty or does not exist (unlike `git ls-remote --get-url`,
+/// which echoes the raw remote name back when unconfigured).
+async fn resolve_configured_remote_url(
+    runner: &GitCommandRunner,
+    repo_path: &Path,
+    remote: &str,
+) -> Option<String> {
+    if remote.is_empty() {
+        return None;
+    }
+    let out = runner
+        .run_read(repo_path, &["remote", "get-url", "--", remote])
+        .await
+        .ok()?;
+    let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!url.is_empty()).then_some(url)
 }
 
 /// Resolves the effective Git LFS endpoint URL for `remote` by checking
@@ -83,6 +101,8 @@ pub async fn resolve_lfs_endpoint(
         }
     }
 
+    let configured_remote_url = resolve_configured_remote_url(runner, repo_path, remote).await;
+
     // 3. `git lfs env` resolves .lfsconfig and default remote URLs accurately.
     if let Ok((Some(0), stdout, _)) = crate::lfs::capability::run_git_lfs_raw(
         runner,
@@ -93,7 +113,9 @@ pub async fn resolve_lfs_endpoint(
     .await
     {
         let parsed = parse_lfs_env_output(&String::from_utf8_lossy(&stdout));
-        if let Some((url, _)) = parsed.remote_endpoints.get(remote) {
+        if !remote.is_empty()
+            && let Some((url, _)) = parsed.remote_endpoints.get(remote)
+        {
             let transport = classify_remote_transport(url);
             return (
                 Some(url.clone()),
@@ -103,11 +125,11 @@ pub async fn resolve_lfs_endpoint(
         }
         if let Some((url, _)) = parsed.default_endpoint {
             // Only use the default endpoint when there's no conflicting specific remote URL.
-            if let Ok(fetch_url) = resolve_fetch_url(runner, repo_path, remote).await {
+            if let Some(fetch_url) = configured_remote_url.as_deref() {
                 let derived = if fetch_url.contains("://") {
                     format!("{}/info/lfs", fetch_url.trim_end_matches('/'))
                 } else {
-                    fetch_url
+                    fetch_url.to_string()
                 };
                 if url.starts_with(derived.split('?').next().unwrap_or(&derived))
                     || remote == "origin"
@@ -130,8 +152,8 @@ pub async fn resolve_lfs_endpoint(
         return (Some(url), transport, ".lfsconfig".into());
     }
 
-    // 5. Derive from Git remote URL.
-    if let Ok(fetch_url) = resolve_fetch_url(runner, repo_path, remote).await {
+    // 5. Derive from configured Git remote URL (never echo an unconfigured remote name).
+    if let Some(fetch_url) = configured_remote_url {
         let derived = if fetch_url.contains("://") {
             format!("{}/info/lfs", fetch_url.trim_end_matches('/'))
         } else {
@@ -141,7 +163,7 @@ pub async fn resolve_lfs_endpoint(
         return (Some(derived), transport, format!("remote.{remote}.url"));
     }
 
-    (None, RemoteTransport::Other, "unknown".into())
+    (None, RemoteTransport::Other, "none".into())
 }
 
 /// Builds a human-safe `LfsProxyInfo` describing the effective proxy mode, endpoint, and limits.
@@ -151,16 +173,22 @@ pub fn describe_lfs_proxy_info(
     transport: RemoteTransport,
 ) -> LfsProxyInfo {
     let endpoint_display = endpoint.map(redact_text);
-    let limitation = match transport {
-        RemoteTransport::Http | RemoteTransport::Https => None,
-        RemoteTransport::Ssh => Some("SSH LFS transfers bypass HTTP/HTTPS proxy settings.".into()),
-        RemoteTransport::File | RemoteTransport::Local => {
-            Some("Local/file:// LFS transfers do not use HTTP/HTTPS proxies.".into())
+    let limitation = if endpoint.is_none() {
+        None
+    } else {
+        match transport {
+            RemoteTransport::Http | RemoteTransport::Https => None,
+            RemoteTransport::Ssh => {
+                Some("SSH LFS transfers bypass HTTP/HTTPS proxy settings.".into())
+            }
+            RemoteTransport::File | RemoteTransport::Local => {
+                Some("Local/file:// LFS transfers do not use HTTP/HTTPS proxies.".into())
+            }
+            _ => Some(
+                "Non-HTTP(S) LFS transfers do not support repository HTTP/HTTPS proxy overrides."
+                    .into(),
+            ),
         }
-        _ => Some(
-            "Non-HTTP(S) LFS transfers do not support repository HTTP/HTTPS proxy overrides."
-                .into(),
-        ),
     };
     match proxy_resolution {
         ProxyConfigResolution::Valid(cfg) => LfsProxyInfo {
@@ -614,6 +642,14 @@ async fn read_bounded_and_report(
     }
 }
 
+struct TempProgressFile(std::path::PathBuf);
+
+impl Drop for TempProgressFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Runs a Git LFS subcommand with proxy injection, `GIT_LFS_PROGRESS` monitoring,
 /// stall + max timeouts, cancellation, and full process-tree cleanup.
 #[allow(clippy::too_many_arguments)]
@@ -638,9 +674,11 @@ pub(crate) async fn run_lfs_transfer_command(
         });
     }
 
-    let progress_path =
-        std::env::temp_dir().join(format!("tine-lfs-progress-{}.log", uuid::Uuid::new_v4()));
-    let _ = fs::write(&progress_path, b"");
+    let progress_guard = TempProgressFile(
+        std::env::temp_dir().join(format!("tine-lfs-progress-{}.log", uuid::Uuid::new_v4())),
+    );
+    let progress_path = progress_guard.0.as_path();
+    let _ = fs::write(progress_path, b"");
     let progress_path_str = progress_path.to_string_lossy().into_owned();
 
     let mut full_args = Vec::with_capacity(proxy_spec.config_args.len() + 1 + lfs_args.len());
@@ -694,7 +732,6 @@ pub(crate) async fn run_lfs_transfer_command(
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
-            let _ = fs::remove_file(&progress_path);
             let msg = redact_text(&err.to_string());
             runner.log_store().record(
                 Some(repo_path),
@@ -760,7 +797,7 @@ pub(crate) async fn run_lfs_transfer_command(
             }
             _ = tick.tick() => {
                 // Drain new lines written to GIT_LFS_PROGRESS
-                if let Ok(bytes) = fs::read(&progress_path)
+                if let Ok(bytes) = fs::read(progress_path)
                     && bytes.len() > file_offset
                 {
                     let slice = &bytes[file_offset..];
@@ -808,7 +845,7 @@ pub(crate) async fn run_lfs_transfer_command(
         Ok(Ok(s)) => redact_text(&s),
         _ => String::new(),
     };
-    let _ = fs::remove_file(&progress_path);
+    drop(progress_guard);
 
     let success = !cancelled && !timed_out && exit_status.is_some_and(|s| s.success());
     let exit_code = exit_status.and_then(|s| s.code());
