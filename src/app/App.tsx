@@ -4,10 +4,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertCircle,
   Copy,
+  FolderKanban,
   GitBranch,
   Loader2,
   RefreshCw,
-  Settings2,
+  Settings,
   Terminal,
   X,
 } from "lucide-react";
@@ -55,6 +56,7 @@ import {
   type HistorySnapshotPair,
 } from "@/lib/configModel";
 import {
+  formatPrimaryShortcut,
   hasOpenModal,
   isEditableTarget,
   matchAppShortcut,
@@ -72,6 +74,10 @@ import {
   workspaceFromPersisted,
 } from "@/lib/workspaceModel";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
+import {
+  attachSystemThemeListener,
+  useSettingsStore,
+} from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const RebasePlanDialog = lazy(() =>
@@ -99,6 +105,12 @@ const RepoNetworkDialog = lazy(() =>
 const FileHistoryView = lazy(() =>
   import("@/features/history/FileHistoryView").then((module) => ({
     default: module.FileHistoryView,
+  })),
+);
+
+const SettingsDialog = lazy(() =>
+  import("@/features/settings/SettingsDialog").then((module) => ({
+    default: module.SettingsDialog,
   })),
 );
 
@@ -147,6 +159,8 @@ export function App() {
   const lastError = useUiStore((s) => s.lastError);
   const quickSwitcherOpen = useUiStore((s) => s.quickSwitcherOpen);
   const repoManagerOpen = useUiStore((s) => s.repoManagerOpen);
+  const settingsOpen = useSettingsStore((s) => s.settingsOpen);
+  const settingsLoadNotice = useSettingsStore((s) => s.loadNotice);
 
   const config = useRepoConfigStore((s) => s.config);
   const configLoaded = useRepoConfigStore((s) => s.loaded);
@@ -176,6 +190,9 @@ export function App() {
   const previousActiveRepoRef = useRef<string | null>(null);
 
   useRepoWatch(activeRepoId);
+
+  // Subscribe once to OS theme changes (StrictMode-safe ref-counted listener).
+  useEffect(() => attachSystemThemeListener(), []);
 
   useLayoutEffect(() => {
     useHistoryStore.getState().setActiveRepo(activeRepoId);
@@ -317,7 +334,10 @@ export function App() {
       event.preventDefault();
       const finish = () => {
         void (async () => {
-          await flushConfigRef.current();
+          await Promise.all([
+            flushConfigRef.current(),
+            useSettingsStore.getState().flushPendingSave(),
+          ]);
           await ipc.checkExit();
           await appWindow.destroy();
         })().catch((err) => useUiStore.getState().setLastError(normalizeAppError(err)));
@@ -744,6 +764,7 @@ export function App() {
     openQuickSwitcher: () =>
       useUiStore.getState().setQuickSwitcherOpen(true),
     openRepo: () => void handleBrowseAndOpen(),
+    openSettings: () => useSettingsStore.getState().openSettings(),
   });
   shortcutActionsRef.current = {
     switchTab: handleSwitchTab,
@@ -772,6 +793,7 @@ export function App() {
     openQuickSwitcher: () =>
       useUiStore.getState().setQuickSwitcherOpen(true),
     openRepo: () => void handleBrowseAndOpen(),
+    openSettings: () => useSettingsStore.getState().openSettings(),
   };
 
   useEffect(() => {
@@ -818,6 +840,9 @@ export function App() {
         case "open-repo":
           actions.openRepo();
           break;
+        case "open-settings":
+          actions.openSettings();
+          break;
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -848,10 +873,12 @@ export function App() {
   const isRefreshing = overviewFetching || statusFetching;
   const configNotice = useRepoConfigStore((s) => s.notice);
 
+  const settingsShortcut = formatPrimaryShortcut(",");
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--tine-bg)] text-slate-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-bg text-text">
       {/* Top tab & action bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-2 select-none">
+      <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-chrome px-2 py-1 select-none">
         <RepoTabBar
           onSwitch={handleSwitchTab}
           onCloseTab={handleCloseTab}
@@ -881,14 +908,29 @@ export function App() {
             onClick={() => useUiStore.getState().setRepoManagerOpen(true)}
             title="Repositories, favorites and groups"
             aria-label="Open repository manager"
-            className="inline-flex items-center rounded-md border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-slate-700 hover:text-white"
+            className="inline-flex items-center rounded-md border border-border bg-control-bg p-1.5 text-text-muted transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
           >
-            <Settings2 className="h-3.5 w-3.5" />
+            <FolderKanban className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => useSettingsStore.getState().openSettings()}
+            title={`Settings (${settingsShortcut})`}
+            aria-label={`Open Settings (${settingsShortcut})`}
+            data-testid="open-settings-button"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
+              settingsOpen
+                ? "border-accent-border bg-accent-soft text-accent-text"
+                : "border-border bg-control-bg text-text-secondary hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Settings</span>
           </button>
           {currentRepo && (
             <>
-              <div className="hidden items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 sm:inline-flex">
-                <GitBranch className="h-3.5 w-3.5 text-emerald-400" />
+              <div className="hidden items-center gap-1.5 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary sm:inline-flex">
+                <GitBranch className="h-3.5 w-3.5 text-accent-icon" />
                 <span className="max-w-[130px] truncate font-medium xl:max-w-[180px]">
                   {currentRepo.info.headBranch ??
                     (currentRepo.info.isDetached
@@ -898,7 +940,7 @@ export function App() {
               </div>
 
               {stateTag && (
-                <span className="hidden rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 md:inline">
+                <span className="hidden rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-semibold text-warning-text md:inline">
                   {stateTag}
                 </span>
               )}
@@ -906,12 +948,12 @@ export function App() {
               <button
                 type="button"
                 onClick={handleRefresh}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:border-slate-700 hover:text-white"
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
                 title="Refresh (F5)"
                 aria-label="Refresh repository"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-emerald-400" : ""}`}
+                  className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-accent-icon" : ""}`}
                 />
                 <span className="hidden xl:inline">Refresh</span>
               </button>
@@ -945,31 +987,55 @@ export function App() {
         />
       )}
 
-      {(configNotice || lastError) && (
+      {(settingsLoadNotice || configNotice || lastError) && (
         <div className="flex flex-col">
-          {configNotice && (
-            <div className="flex items-start justify-between gap-3 border-b border-amber-500/30 bg-amber-950/35 px-4 py-2 text-xs text-amber-100">
+          {settingsLoadNotice && (
+            <div className="flex items-start justify-between gap-3 border-b border-warning-border bg-warning-soft px-4 py-2 text-xs text-warning-text">
               <div className="flex min-w-0 items-start gap-2">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
+                <p className="min-w-0 break-words">{settingsLoadNotice}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => useSettingsStore.getState().openSettings()}
+                  className="rounded border border-warning-border bg-surface px-2 py-0.5 text-caption font-medium text-text hover:bg-control-hover"
+                >
+                  Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => useSettingsStore.getState().clearLoadNotice()}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+          {configNotice && (
+            <div className="flex items-start justify-between gap-3 border-b border-warning-border bg-warning-soft px-4 py-2 text-xs text-warning-text">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
                 <p className="min-w-0 break-words">{configNotice}</p>
               </div>
               <button
                 type="button"
                 onClick={() => useRepoConfigStore.getState().setNotice(null)}
-                className="shrink-0 rounded px-1.5 py-0.5 text-amber-200 hover:bg-amber-900/50 hover:text-white"
+                className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
               >
                 Dismiss
               </button>
             </div>
           )}
           {lastError && (
-            <div className="flex items-start justify-between gap-3 border-b border-rose-500/30 bg-rose-950/50 px-4 py-2 text-xs text-rose-100">
+            <div className="flex items-start justify-between gap-3 border-b border-danger-border bg-danger-soft px-4 py-2 text-xs text-danger-text">
               <div className="flex min-w-0 items-start gap-2">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-icon" />
                 <div className="min-w-0">
                   <p className="font-medium">{redactSensitiveText(lastError.message)}</p>
                   {lastError.command && (
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-rose-300/80">
+                    <p className="mt-0.5 truncate font-mono text-caption opacity-85">
                       $ {redactSensitiveText(lastError.command)}
                     </p>
                   )}
@@ -997,7 +1063,7 @@ export function App() {
                       else ui.setLastError(normalizeAppError(err));
                     });
                   }}
-                  className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-900/50 px-2 py-0.5 text-[11px] text-rose-100 hover:bg-rose-800/60"
+                  className="inline-flex items-center gap-1 rounded border border-danger-border bg-surface px-2 py-0.5 text-caption text-text hover:bg-control-hover"
                 >
                   <Copy className="h-3 w-3" />
                   Copy Error
@@ -1005,7 +1071,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => useUiStore.getState().setLastError(null)}
-                  className="rounded p-0.5 text-rose-300 hover:bg-rose-900/60 hover:text-white"
+                  className="rounded p-0.5 text-danger-text hover:bg-hover"
                   aria-label="Dismiss error"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1057,11 +1123,11 @@ export function App() {
               )}
               {historyWorkspace &&
                 historyWorkspace.repoId === currentRepo.repoId && (
-                  <div className="absolute inset-0 z-30 overflow-hidden bg-[var(--tine-bg)]">
+                  <div className="absolute inset-0 z-30 overflow-hidden bg-bg">
                     <Suspense
                       fallback={
-                        <div className="flex h-full items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-400">
-                          <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                        <div className="flex h-full items-center justify-center gap-2 bg-bg text-xs text-text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
                           Loading file history…
                         </div>
                       }
@@ -1086,6 +1152,7 @@ export function App() {
             onPathSubmit={handlePathSubmit}
             onOpenPath={handleOpenPath}
             onOpenManager={() => useUiStore.getState().setRepoManagerOpen(true)}
+            onOpenSettings={() => useSettingsStore.getState().openSettings()}
           />
         )}
       </div>
@@ -1139,7 +1206,7 @@ export function App() {
                 {pendingLeave.entries.length} repositories. None of them will be
                 closed unless you confirm:
               </p>
-              <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-amber-500/25 bg-amber-950/20 p-2 font-mono text-[11px] text-amber-100">
+              <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-warning-border bg-warning-soft p-2 font-mono text-caption text-warning-text">
                 {pendingLeave.entries.map((entry) => (
                   <li key={entry.repoId} className="break-all">
                     {entry.path}
@@ -1150,13 +1217,13 @@ export function App() {
           ) : (
             <p>
               {pendingLeave.purpose} will close the conflict editor for{" "}
-              <span className="break-all font-mono text-slate-100">
+              <span className="break-all font-mono text-text-strong">
                 {pendingLeave.path}
               </span>
               , and it has unsaved changes.
             </p>
           )}
-          <p className="text-[11px] text-slate-400">
+          <p className="text-caption text-text-muted">
             Save or copy your conflict resolution result before leaving this
             repository.
           </p>
@@ -1166,17 +1233,17 @@ export function App() {
       {notice && (
         <div
           role="status"
-          className={`fixed right-4 bottom-10 z-40 flex max-w-md items-center gap-2 rounded-md border bg-slate-900 px-3 py-2 text-xs shadow-xl ${
+          className={`fixed right-4 bottom-10 z-40 flex max-w-md items-center gap-2 rounded-md border bg-popover px-3 py-2 text-xs shadow-xl ${
             notice.tone === "warning"
-              ? "border-amber-500/50 text-amber-100"
-              : "border-emerald-500/40 text-emerald-100"
+              ? "border-warning-border text-warning-text"
+              : "border-success-border text-success-text"
           }`}
         >
           <span className="min-w-0">{notice.message}</span>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded p-0.5 text-text-muted hover:bg-hover hover:text-text-strong"
             aria-label="Dismiss notification"
           >
             <X className="h-3.5 w-3.5" />
@@ -1198,6 +1265,14 @@ export function App() {
           <RepoManagerDialog
             onClose={() => useUiStore.getState().setRepoManagerOpen(false)}
             onOpenPath={requestOpenPath}
+          />
+        </Suspense>
+      )}
+
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog
+            onClose={() => useSettingsStore.getState().closeSettings()}
           />
         </Suspense>
       )}
@@ -1228,14 +1303,14 @@ export function App() {
       <CommandLogDrawer />
 
       {/* Bottom status bar */}
-      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-slate-800 bg-slate-950 px-3 text-[11px] text-slate-400 select-none">
+      <footer className="flex min-h-6 shrink-0 items-center justify-between border-t border-border bg-chrome px-3 py-0.5 text-caption text-text-muted select-none">
         <div className="flex min-w-0 items-center gap-3">
           {currentRepo ? (
-            <span className="truncate font-mono text-slate-500">
+            <span className="truncate font-mono text-text-faint">
               {currentRepo.info.rootPath}
             </span>
           ) : (
-            <span className="text-slate-500">No repository open</span>
+            <span className="text-text-faint">No repository open</span>
           )}
         </div>
 
@@ -1243,7 +1318,7 @@ export function App() {
           {gitEnv && (
             <span
               className={
-                gitEnv.supported ? "text-slate-400" : "font-medium text-rose-400"
+                gitEnv.supported ? "text-text-muted" : "font-medium text-danger-text"
               }
               title={gitEnv.versionRaw}
             >
@@ -1256,8 +1331,8 @@ export function App() {
             onClick={() => useUiStore.getState().toggleCommandLog()}
             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition ${
               commandLogOpen
-                ? "bg-emerald-500/20 text-emerald-300"
-                : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                ? "bg-accent-soft text-accent-text"
+                : "text-text-muted hover:bg-hover hover:text-text-strong"
             }`}
           >
             <Terminal className="h-3 w-3" />

@@ -22,15 +22,33 @@ export type AppShortcutAction =
   | { type: "close-tab" }
   | { type: "activate-tab"; index: number }
   | { type: "quick-switcher" }
-  | { type: "open-repo" };
+  | { type: "open-repo" }
+  | { type: "open-settings" };
 
 function hasPrimaryModifier(event: ShortcutEventLike): boolean {
   return event.ctrlKey || event.metaKey;
 }
 
+export function isMacPlatform(
+  nav: Pick<Navigator, "platform" | "userAgent"> | undefined =
+    typeof navigator !== "undefined" ? navigator : undefined,
+): boolean {
+  if (!nav) return false;
+  const source = `${nav.platform ?? ""} ${nav.userAgent ?? ""}`;
+  return /mac|iphone|ipad|ipod/i.test(source);
+}
+
+export function formatPrimaryShortcut(
+  keyLabel: string,
+  mac = isMacPlatform(),
+): string {
+  return mac ? `⌘${keyLabel}` : `Ctrl+${keyLabel}`;
+}
+
 /**
- * Resolve Tine's global repository shortcuts while preserving focused editors,
- * open modal dialogs and the quick switcher's own keyboard handling.
+ * Resolve Tine's global application and repository shortcuts while preserving
+ * focused editors, open modal dialogs, context menus, IME composition, and
+ * the quick switcher's own keyboard handling.
  */
 export function matchAppShortcut(
   event: ShortcutEventLike,
@@ -47,6 +65,9 @@ export function matchAppShortcut(
     return event.shiftKey ? { type: "prev-tab" } : { type: "next-tab" };
   }
   if (event.shiftKey) return null;
+  if (key === "," || event.code === "Comma") {
+    return { type: "open-settings" };
+  }
   const lower = key.toLowerCase();
   if (lower === "k") return { type: "quick-switcher" };
   if (lower === "o") return { type: "open-repo" };
