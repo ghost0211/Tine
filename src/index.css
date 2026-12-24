@@ -1,23 +1,653 @@
 @import "tailwindcss";
 
-:root {
-  --tine-bg: #0b0f17;
-  --tine-surface: #111827;
-  --tine-panel: #0f1522;
-  --tine-border: #1e293b;
-  --tine-text: #e2e8f0;
-  --tine-muted: #94a3b8;
+:root,
+:root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* 8 high-contrast commit graph lane palette colors */
-  --tine-lane-0: #34d399; /* emerald */
-  --tine-lane-1: #38bdf8; /* sky */
-  --tine-lane-2: #a78bfa; /* violet */
-  --tine-lane-3: #fbbf24; /* amber */
-  --tine-lane-4: #fb7185; /* rose */
-  --tine-lane-5: #2dd4bf; /* teal */
-  --tine-lane-6: #818cf8; /* indigo */
-  --tine-lane-7: #f97316; /* orange */
+  /* Typography */
+  --tine-font-ui:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans",
+    Roboto, Helvetica, Arial, sans-serif;
+  --tine-font-code:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", "DejaVu Sans Mono", "Sarasa Mono SC", "PingFang SC",
+    "Microsoft YaHei", monospace;
+  --tine-ui-font-size: 13px;
+  --tine-code-font-size: 12px;
+  --tine-text-micro: clamp(9px, calc(var(--tine-ui-font-size) - 3px), 13px);
+  --tine-text-caption: clamp(10px, calc(var(--tine-ui-font-size) - 2px), 15px);
+  --tine-text-xs: calc(var(--tine-ui-font-size) - 1px);
+  --tine-text-sm: calc(var(--tine-ui-font-size) + 1px);
+  --tine-text-base: calc(var(--tine-ui-font-size) + 2px);
+  --tine-text-lg: calc(var(--tine-ui-font-size) + 4px);
+  --tine-text-xl: calc(var(--tine-ui-font-size) + 7px);
+
+  /* Surfaces & Layout */
+  --tine-bg: #0b0f17;
+  --tine-surface: #111827;
+  --tine-surface-subtle: #0e1420;
+  --tine-panel: #0f1522;
+  --tine-chrome: #090d14;
+  --tine-popover: #131c2e;
+  --tine-overlay: rgba(2, 6, 23, 0.72);
+
+  /* Borders & Dividers */
+  --tine-border: #233044;
+  --tine-border-subtle: #192334;
+  --tine-border-strong: #36465f;
+
+  /* Text Hierarchy (WCAG AA on dark surfaces) */
+  --tine-text-strong: #f8fafc;
+  --tine-text: #e2e8f0;
+  --tine-text-secondary: #cbd5e1;
+  --tine-text-muted: #94a3b8;
+  --tine-muted: #94a3b8;
+  --tine-text-faint: #7b8ea8;
+  --tine-text-disabled: #64748b;
+
+  /* Interactive States & Controls */
+  --tine-hover: rgba(148, 163, 184, 0.13);
+  --tine-active: rgba(148, 163, 184, 0.22);
+  --tine-selected: rgba(16, 185, 129, 0.16);
+  --tine-selected-border: rgba(52, 211, 153, 0.5);
+  --tine-selected-strong: #12332c;
+  --tine-focus-ring: #34d399;
+  --tine-input-bg: #0d1422;
+  --tine-input-border: #334155;
+  --tine-control-bg: #141e30;
+  --tine-control-hover: #1e2b42;
+  --tine-segment-active: #29374d;
+  --tine-selection-bg: rgba(16, 185, 129, 0.3);
+  --tine-selection-text: #ecfdf5;
+
+  /* Primary Accent */
+  --tine-accent: #10b981;
+  --tine-accent-hover: #34d399;
+  --tine-accent-fg: #041b13;
+  --tine-accent-soft: rgba(16, 185, 129, 0.16);
+  --tine-accent-border: rgba(52, 211, 153, 0.42);
+  --tine-accent-text: #6ee7b7;
+  --tine-accent-icon: #34d399;
+
+  /* Semantic Statuses */
+  --tine-success-solid: #10b981;
+  --tine-success-soft: rgba(16, 185, 129, 0.15);
+  --tine-success-border: rgba(52, 211, 153, 0.4);
+  --tine-success-text: #6ee7b7;
+  --tine-success-icon: #34d399;
+
+  --tine-warning-solid: #f59e0b;
+  --tine-warning-soft: rgba(245, 158, 11, 0.15);
+  --tine-warning-border: rgba(251, 191, 36, 0.42);
+  --tine-warning-text: #fde68a;
+  --tine-warning-icon: #fbbf24;
+
+  --tine-danger-solid: #e11d48;
+  --tine-danger-solid-hover: #f43f5e;
+  --tine-danger-fg: #ffffff;
+  --tine-danger-soft: rgba(244, 63, 94, 0.16);
+  --tine-danger-border: rgba(251, 113, 133, 0.44);
+  --tine-danger-text: #fecdd3;
+  --tine-danger-icon: #fb7185;
+
+  --tine-info-solid: #0ea5e9;
+  --tine-info-fg: #041926;
+  --tine-info-soft: rgba(56, 189, 248, 0.14);
+  --tine-info-border: rgba(56, 189, 248, 0.38);
+  --tine-info-text: #bae6fd;
+  --tine-info-icon: #38bdf8;
+
+  --tine-purple-solid: #8b5cf6;
+  --tine-purple-soft: rgba(167, 139, 250, 0.15);
+  --tine-purple-border: rgba(167, 139, 250, 0.4);
+  --tine-purple-text: #ddd6fe;
+  --tine-purple-icon: #a78bfa;
+
+  --tine-indigo-solid: #6366f1;
+  --tine-indigo-soft: rgba(129, 140, 248, 0.16);
+  --tine-indigo-border: rgba(129, 140, 248, 0.4);
+  --tine-indigo-text: #c7d2fe;
+  --tine-indigo-icon: #818cf8;
+
+  --tine-orange-solid: #f97316;
+  --tine-orange-soft: rgba(249, 115, 22, 0.16);
+  --tine-orange-border: rgba(251, 146, 60, 0.42);
+  --tine-orange-text: #fed7aa;
+  --tine-orange-icon: #fb923c;
+
+  /* Git Semantic Tokens */
+  --tine-git-added-bg: rgba(16, 185, 129, 0.2);
+  --tine-git-added-text: #6ee7b7;
+  --tine-git-added-border: rgba(52, 211, 153, 0.42);
+  --tine-git-modified-bg: rgba(245, 158, 11, 0.2);
+  --tine-git-modified-text: #fcd34d;
+  --tine-git-modified-border: rgba(251, 191, 36, 0.42);
+  --tine-git-deleted-bg: rgba(244, 63, 94, 0.2);
+  --tine-git-deleted-text: #fda4af;
+  --tine-git-deleted-border: rgba(251, 113, 133, 0.42);
+  --tine-git-renamed-bg: rgba(56, 189, 248, 0.18);
+  --tine-git-renamed-text: #7dd3fc;
+  --tine-git-renamed-border: rgba(56, 189, 248, 0.42);
+  --tine-git-copied-bg: rgba(129, 140, 248, 0.2);
+  --tine-git-copied-text: #c7d2fe;
+  --tine-git-copied-border: rgba(129, 140, 248, 0.42);
+  --tine-git-type-bg: rgba(167, 139, 250, 0.2);
+  --tine-git-type-text: #ddd6fe;
+  --tine-git-type-border: rgba(167, 139, 250, 0.42);
+  --tine-git-untracked-bg: rgba(148, 163, 184, 0.18);
+  --tine-git-untracked-text: #cbd5e1;
+  --tine-git-untracked-border: rgba(148, 163, 184, 0.36);
+  --tine-git-ignored-bg: rgba(100, 116, 139, 0.2);
+  --tine-git-ignored-text: #94a3b8;
+  --tine-git-ignored-border: rgba(100, 116, 139, 0.35);
+  --tine-git-conflicted-bg: rgba(244, 63, 94, 0.24);
+  --tine-git-conflicted-text: #fecdd3;
+  --tine-git-conflicted-border: rgba(251, 113, 133, 0.55);
+  --tine-git-staged-text: #6ee7b7;
+  --tine-git-unstaged-text: #fcd34d;
+
+  /* Diff & Code Views */
+  --tine-diff-add-bg: rgba(16, 185, 129, 0.13);
+  --tine-diff-add-text: #d1fae5;
+  --tine-diff-add-sign: #34d399;
+  --tine-diff-del-bg: rgba(244, 63, 94, 0.14);
+  --tine-diff-del-text: #ffe4e6;
+  --tine-diff-del-sign: #fb7185;
+  --tine-diff-context-text: #cbd5e1;
+  --tine-diff-hunk-bg: #10283a;
+  --tine-diff-hunk-text: #7dd3fc;
+  --tine-diff-empty-bg: rgba(9, 13, 20, 0.65);
+  --tine-diff-lineno: #7b8ea8;
+  --tine-diff-gutter-bg: #0f1522;
+  --tine-diff-selected-bg: rgba(56, 189, 248, 0.22);
+  --tine-diff-selected-ring: rgba(56, 189, 248, 0.65);
+
+  /* CodeMirror Editor */
+  --tine-editor-bg: #0b0f17;
+  --tine-editor-text: #e2e8f0;
+  --tine-editor-gutter-bg: #0f1522;
+  --tine-editor-gutter-text: #7b8ea8;
+  --tine-editor-gutter-border: #233044;
+  --tine-editor-active-gutter: #172033;
+  --tine-editor-active-gutter-text: #cbd5e1;
+  --tine-editor-active-line: rgba(30, 41, 59, 0.48);
+  --tine-editor-caret: #34d399;
+  --tine-editor-selection: rgba(56, 189, 248, 0.28);
+  --tine-editor-fold-bg: #1e293b;
+  --tine-editor-fold-text: #94a3b8;
+  --tine-editor-panel-bg: #0f1522;
+  --tine-editor-panel-border: #233044;
+  --tine-editor-search-match: rgba(251, 191, 36, 0.24);
+  --tine-editor-search-current: rgba(251, 191, 36, 0.5);
+  --tine-editor-tooltip-bg: #131c2e;
+  --tine-editor-tooltip-border: #36465f;
+  --tine-editor-conflict-block: rgba(244, 63, 94, 0.1);
+  --tine-editor-conflict-unresolved: rgba(244, 63, 94, 0.13);
+  --tine-editor-conflict-resolved: rgba(52, 211, 153, 0.12);
+  --tine-editor-conflict-active-bg: rgba(251, 191, 36, 0.2);
+  --tine-editor-conflict-active-ring: rgba(251, 191, 36, 0.45);
+  --tine-editor-pane-highlight-bg: rgba(56, 189, 248, 0.15);
+  --tine-editor-pane-highlight-stripe: rgba(56, 189, 248, 0.78);
+  --tine-editor-pane-base-bg: rgba(148, 163, 184, 0.13);
+  --tine-editor-pane-base-stripe: rgba(148, 163, 184, 0.62);
+
+  /* Blame Group Palettes (Dark) */
+  --tine-blame-0-bg: #121e1c;
+  --tine-blame-0-meta: #0f1917;
+  --tine-blame-0-stripe: #34d399;
+  --tine-blame-0-ring: rgba(52, 211, 153, 0.38);
+  --tine-blame-1-bg: #111c26;
+  --tine-blame-1-meta: #0d161f;
+  --tine-blame-1-stripe: #38bdf8;
+  --tine-blame-1-ring: rgba(56, 189, 248, 0.38);
+  --tine-blame-2-bg: #191828;
+  --tine-blame-2-meta: #13131f;
+  --tine-blame-2-stripe: #818cf8;
+  --tine-blame-2-ring: rgba(129, 140, 248, 0.38);
+  --tine-blame-3-bg: #231a12;
+  --tine-blame-3-meta: #1a130d;
+  --tine-blame-3-stripe: #f59e0b;
+  --tine-blame-3-ring: rgba(245, 158, 11, 0.38);
+  --tine-blame-4-bg: #241419;
+  --tine-blame-4-meta: #1b0f13;
+  --tine-blame-4-stripe: #fb7185;
+  --tine-blame-4-ring: rgba(251, 113, 133, 0.38);
+  --tine-blame-5-bg: #122224;
+  --tine-blame-5-meta: #0e1a1c;
+  --tine-blame-5-stripe: #2dd4bf;
+  --tine-blame-5-ring: rgba(45, 212, 191, 0.38);
+  --tine-blame-6-bg: #1c1a14;
+  --tine-blame-6-meta: #15140f;
+  --tine-blame-6-stripe: #eab308;
+  --tine-blame-6-ring: rgba(234, 179, 8, 0.38);
+  --tine-blame-7-bg: #191b27;
+  --tine-blame-7-meta: #12141d;
+  --tine-blame-7-stripe: #a78bfa;
+  --tine-blame-7-ring: rgba(167, 139, 250, 0.38);
+  --tine-blame-uncommitted-bg: #211a10;
+  --tine-blame-uncommitted-meta: #19140c;
+  --tine-blame-uncommitted-stripe: #f59e0b;
+  --tine-blame-uncommitted-ring: rgba(245, 158, 11, 0.42);
+  --tine-blame-selected-bg: #16352f;
+  --tine-blame-selected-meta: #12302a;
+
+  /* 8 high-contrast commit graph lane palette colors (Dark) */
+  --tine-lane-0: #34d399;
+  --tine-lane-1: #38bdf8;
+  --tine-lane-2: #a78bfa;
+  --tine-lane-3: #fbbf24;
+  --tine-lane-4: #fb7185;
+  --tine-lane-5: #2dd4bf;
+  --tine-lane-6: #818cf8;
+  --tine-lane-7: #f97316;
+
+  /* Scrollbars */
+  --tine-scrollbar-thumb: rgba(148, 163, 184, 0.25);
+  --tine-scrollbar-thumb-hover: rgba(148, 163, 184, 0.45);
+  --tine-tabs-scrollbar: rgba(100, 116, 139, 0.45);
+}
+
+/* Light theme (explicit) */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces & Layout (soft neutral light palette, clear panel hierarchy) */
+  --tine-bg: #f4f6f9;
+  --tine-surface: #ffffff;
+  --tine-surface-subtle: #eef2f6;
+  --tine-panel: #f8fafc;
+  --tine-chrome: #e9eef5;
+  --tine-popover: #ffffff;
+  --tine-overlay: rgba(15, 23, 42, 0.42);
+
+  /* Borders & Dividers */
+  --tine-border: #d0dae6;
+  --tine-border-subtle: #e1e7f0;
+  --tine-border-strong: #aebccb;
+
+  /* Text Hierarchy (WCAG AA >= 4.5:1 on light surfaces) */
+  --tine-text-strong: #0f172a;
+  --tine-text: #1e293b;
+  --tine-text-secondary: #334155;
+  --tine-text-muted: #475569;
+  --tine-muted: #475569;
+  --tine-text-faint: #55667b;
+  --tine-text-disabled: #8494a7;
+
+  /* Interactive States & Controls */
+  --tine-hover: rgba(15, 23, 42, 0.06);
+  --tine-active: rgba(15, 23, 42, 0.11);
+  --tine-selected: rgba(4, 120, 87, 0.12);
+  --tine-selected-border: rgba(4, 120, 87, 0.45);
+  --tine-selected-strong: #d3f1e5;
+  --tine-focus-ring: #059669;
+  --tine-input-bg: #ffffff;
+  --tine-input-border: #c2cedc;
+  --tine-control-bg: #ffffff;
+  --tine-control-hover: #edf2f7;
+  --tine-segment-active: #ffffff;
+  --tine-selection-bg: rgba(4, 120, 87, 0.2);
+  --tine-selection-text: #064e3b;
+
+  /* Primary Accent */
+  --tine-accent: #047857;
+  --tine-accent-hover: #065f46;
+  --tine-accent-fg: #ffffff;
+  --tine-accent-soft: rgba(4, 120, 87, 0.11);
+  --tine-accent-border: rgba(4, 120, 87, 0.36);
+  --tine-accent-text: #065f46;
+  --tine-accent-icon: #059669;
+
+  /* Semantic Statuses */
+  --tine-success-solid: #059669;
+  --tine-success-soft: rgba(5, 150, 105, 0.11);
+  --tine-success-border: rgba(5, 150, 105, 0.36);
+  --tine-success-text: #065f46;
+  --tine-success-icon: #059669;
+
+  --tine-warning-solid: #d97706;
+  --tine-warning-soft: rgba(217, 119, 6, 0.11);
+  --tine-warning-border: rgba(217, 119, 6, 0.38);
+  --tine-warning-text: #92400e;
+  --tine-warning-icon: #b45309;
+
+  --tine-danger-solid: #be123c;
+  --tine-danger-solid-hover: #9f1239;
+  --tine-danger-fg: #ffffff;
+  --tine-danger-soft: rgba(225, 29, 72, 0.1);
+  --tine-danger-border: rgba(225, 29, 72, 0.36);
+  --tine-danger-text: #9f1239;
+  --tine-danger-icon: #be123c;
+
+  --tine-info-solid: #0284c7;
+  --tine-info-fg: #ffffff;
+  --tine-info-soft: rgba(2, 132, 199, 0.1);
+  --tine-info-border: rgba(2, 132, 199, 0.35);
+  --tine-info-text: #075985;
+  --tine-info-icon: #0284c7;
+
+  --tine-purple-solid: #7c3aed;
+  --tine-purple-soft: rgba(124, 58, 237, 0.1);
+  --tine-purple-border: rgba(124, 58, 237, 0.34);
+  --tine-purple-text: #5b21b6;
+  --tine-purple-icon: #7c3aed;
+
+  --tine-indigo-solid: #4f46e5;
+  --tine-indigo-soft: rgba(79, 70, 229, 0.1);
+  --tine-indigo-border: rgba(79, 70, 229, 0.34);
+  --tine-indigo-text: #3730a3;
+  --tine-indigo-icon: #4f46e5;
+
+  --tine-orange-solid: #c2410c;
+  --tine-orange-soft: rgba(234, 88, 12, 0.1);
+  --tine-orange-border: rgba(234, 88, 12, 0.35);
+  --tine-orange-text: #9a3412;
+  --tine-orange-icon: #c2410c;
+
+  /* Git Semantic Tokens */
+  --tine-git-added-bg: rgba(5, 150, 105, 0.13);
+  --tine-git-added-text: #065f46;
+  --tine-git-added-border: rgba(5, 150, 105, 0.38);
+  --tine-git-modified-bg: rgba(217, 119, 6, 0.13);
+  --tine-git-modified-text: #92400e;
+  --tine-git-modified-border: rgba(217, 119, 6, 0.4);
+  --tine-git-deleted-bg: rgba(225, 29, 72, 0.12);
+  --tine-git-deleted-text: #9f1239;
+  --tine-git-deleted-border: rgba(225, 29, 72, 0.38);
+  --tine-git-renamed-bg: rgba(2, 132, 199, 0.12);
+  --tine-git-renamed-text: #075985;
+  --tine-git-renamed-border: rgba(2, 132, 199, 0.38);
+  --tine-git-copied-bg: rgba(79, 70, 229, 0.12);
+  --tine-git-copied-text: #3730a3;
+  --tine-git-copied-border: rgba(79, 70, 229, 0.38);
+  --tine-git-type-bg: rgba(124, 58, 237, 0.12);
+  --tine-git-type-text: #5b21b6;
+  --tine-git-type-border: rgba(124, 58, 237, 0.38);
+  --tine-git-untracked-bg: rgba(71, 85, 105, 0.1);
+  --tine-git-untracked-text: #334155;
+  --tine-git-untracked-border: rgba(71, 85, 105, 0.32);
+  --tine-git-ignored-bg: rgba(100, 116, 139, 0.1);
+  --tine-git-ignored-text: #55667b;
+  --tine-git-ignored-border: rgba(100, 116, 139, 0.28);
+  --tine-git-conflicted-bg: rgba(225, 29, 72, 0.16);
+  --tine-git-conflicted-text: #881337;
+  --tine-git-conflicted-border: rgba(225, 29, 72, 0.48);
+  --tine-git-staged-text: #065f46;
+  --tine-git-unstaged-text: #92400e;
+
+  /* Diff & Code Views */
+  --tine-diff-add-bg: #e6f6ee;
+  --tine-diff-add-text: #064e3b;
+  --tine-diff-add-sign: #047857;
+  --tine-diff-del-bg: #fdecef;
+  --tine-diff-del-text: #881337;
+  --tine-diff-del-sign: #be123c;
+  --tine-diff-context-text: #1e293b;
+  --tine-diff-hunk-bg: #e6f2fb;
+  --tine-diff-hunk-text: #0369a1;
+  --tine-diff-empty-bg: #edf1f6;
+  --tine-diff-lineno: #64748b;
+  --tine-diff-gutter-bg: #f1f5f9;
+  --tine-diff-selected-bg: rgba(2, 132, 199, 0.16);
+  --tine-diff-selected-ring: rgba(2, 132, 199, 0.55);
+
+  /* CodeMirror Editor */
+  --tine-editor-bg: #ffffff;
+  --tine-editor-text: #1e293b;
+  --tine-editor-gutter-bg: #f5f7fa;
+  --tine-editor-gutter-text: #55667b;
+  --tine-editor-gutter-border: #dce3ec;
+  --tine-editor-active-gutter: #e8eef6;
+  --tine-editor-active-gutter-text: #0f172a;
+  --tine-editor-active-line: rgba(15, 23, 42, 0.045);
+  --tine-editor-caret: #047857;
+  --tine-editor-selection: rgba(14, 165, 233, 0.22);
+  --tine-editor-fold-bg: #e2e8f0;
+  --tine-editor-fold-text: #334155;
+  --tine-editor-panel-bg: #f4f6f9;
+  --tine-editor-panel-border: #d0dae6;
+  --tine-editor-search-match: rgba(245, 158, 11, 0.26);
+  --tine-editor-search-current: rgba(217, 119, 6, 0.44);
+  --tine-editor-tooltip-bg: #ffffff;
+  --tine-editor-tooltip-border: #c2cedc;
+  --tine-editor-conflict-block: rgba(225, 29, 72, 0.07);
+  --tine-editor-conflict-unresolved: rgba(225, 29, 72, 0.11);
+  --tine-editor-conflict-resolved: rgba(5, 150, 105, 0.1);
+  --tine-editor-conflict-active-bg: rgba(217, 119, 6, 0.17);
+  --tine-editor-conflict-active-ring: rgba(217, 119, 6, 0.48);
+  --tine-editor-pane-highlight-bg: rgba(2, 132, 199, 0.12);
+  --tine-editor-pane-highlight-stripe: rgba(2, 132, 199, 0.72);
+  --tine-editor-pane-base-bg: rgba(71, 85, 105, 0.09);
+  --tine-editor-pane-base-stripe: rgba(71, 85, 105, 0.52);
+
+  /* Blame Group Palettes (Light) */
+  --tine-blame-0-bg: #eef8f3;
+  --tine-blame-0-meta: #e3f3eb;
+  --tine-blame-0-stripe: #059669;
+  --tine-blame-0-ring: rgba(5, 150, 105, 0.4);
+  --tine-blame-1-bg: #eef6fc;
+  --tine-blame-1-meta: #e2f0fa;
+  --tine-blame-1-stripe: #0284c7;
+  --tine-blame-1-ring: rgba(2, 132, 199, 0.4);
+  --tine-blame-2-bg: #f1f0fc;
+  --tine-blame-2-meta: #e6e5fa;
+  --tine-blame-2-stripe: #4f46e5;
+  --tine-blame-2-ring: rgba(79, 70, 229, 0.38);
+  --tine-blame-3-bg: #fcf5ea;
+  --tine-blame-3-meta: #f8ebd8;
+  --tine-blame-3-stripe: #b45309;
+  --tine-blame-3-ring: rgba(180, 83, 9, 0.38);
+  --tine-blame-4-bg: #fcf0f2;
+  --tine-blame-4-meta: #f8e3e7;
+  --tine-blame-4-stripe: #e11d48;
+  --tine-blame-4-ring: rgba(225, 29, 72, 0.38);
+  --tine-blame-5-bg: #edf7f7;
+  --tine-blame-5-meta: #e0f1f1;
+  --tine-blame-5-stripe: #0d9488;
+  --tine-blame-5-ring: rgba(13, 148, 136, 0.38);
+  --tine-blame-6-bg: #f9f6e8;
+  --tine-blame-6-meta: #f2edd5;
+  --tine-blame-6-stripe: #a16207;
+  --tine-blame-6-ring: rgba(161, 98, 7, 0.38);
+  --tine-blame-7-bg: #f4f0fc;
+  --tine-blame-7-meta: #eae4fa;
+  --tine-blame-7-stripe: #7c3aed;
+  --tine-blame-7-ring: rgba(124, 58, 237, 0.38);
+  --tine-blame-uncommitted-bg: #fbf3e4;
+  --tine-blame-uncommitted-meta: #f5e6cc;
+  --tine-blame-uncommitted-stripe: #b45309;
+  --tine-blame-uncommitted-ring: rgba(180, 83, 9, 0.45);
+  --tine-blame-selected-bg: #d4f0e4;
+  --tine-blame-selected-meta: #c2e8d8;
+
+  /* 8 high-contrast commit graph lane palette colors (Light, >= 3:1 on #f4f6f9) */
+  --tine-lane-0: #059669;
+  --tine-lane-1: #0284c7;
+  --tine-lane-2: #7c3aed;
+  --tine-lane-3: #b45309;
+  --tine-lane-4: #e11d48;
+  --tine-lane-5: #0d9488;
+  --tine-lane-6: #4f46e5;
+  --tine-lane-7: #c2410c;
+
+  /* Scrollbars */
+  --tine-scrollbar-thumb: rgba(71, 85, 105, 0.28);
+  --tine-scrollbar-thumb-hover: rgba(71, 85, 105, 0.48);
+  --tine-tabs-scrollbar: rgba(100, 116, 139, 0.42);
+}
+
+/* First-paint fallback before JS applies data-theme */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
+    --tine-bg: #f4f6f9;
+    --tine-surface: #ffffff;
+    --tine-surface-subtle: #eef2f6;
+    --tine-panel: #f8fafc;
+    --tine-chrome: #e9eef5;
+    --tine-popover: #ffffff;
+    --tine-border: #d0dae6;
+    --tine-border-subtle: #e1e7f0;
+    --tine-border-strong: #aebccb;
+    --tine-text-strong: #0f172a;
+    --tine-text: #1e293b;
+    --tine-text-secondary: #334155;
+    --tine-text-muted: #475569;
+    --tine-muted: #475569;
+    --tine-text-faint: #55667b;
+    --tine-text-disabled: #8494a7;
+  }
+}
+
+@theme inline {
+  /* Semantic Color Utilities */
+  --color-bg: var(--tine-bg);
+  --color-surface: var(--tine-surface);
+  --color-surface-subtle: var(--tine-surface-subtle);
+  --color-panel: var(--tine-panel);
+  --color-chrome: var(--tine-chrome);
+  --color-popover: var(--tine-popover);
+  --color-overlay: var(--tine-overlay);
+
+  --color-border: var(--tine-border);
+  --color-border-subtle: var(--tine-border-subtle);
+  --color-border-strong: var(--tine-border-strong);
+
+  --color-text-strong: var(--tine-text-strong);
+  --color-text: var(--tine-text);
+  --color-text-secondary: var(--tine-text-secondary);
+  --color-text-muted: var(--tine-text-muted);
+  --color-text-faint: var(--tine-text-faint);
+  --color-text-disabled: var(--tine-text-disabled);
+
+  --color-hover: var(--tine-hover);
+  --color-active: var(--tine-active);
+  --color-selected: var(--tine-selected);
+  --color-selected-border: var(--tine-selected-border);
+  --color-selected-strong: var(--tine-selected-strong);
+  --color-focus-ring: var(--tine-focus-ring);
+  --color-input-bg: var(--tine-input-bg);
+  --color-input-border: var(--tine-input-border);
+  --color-control-bg: var(--tine-control-bg);
+  --color-control-hover: var(--tine-control-hover);
+  --color-segment-active: var(--tine-segment-active);
+
+  --color-accent: var(--tine-accent);
+  --color-accent-hover: var(--tine-accent-hover);
+  --color-accent-fg: var(--tine-accent-fg);
+  --color-accent-soft: var(--tine-accent-soft);
+  --color-accent-border: var(--tine-accent-border);
+  --color-accent-text: var(--tine-accent-text);
+  --color-accent-icon: var(--tine-accent-icon);
+
+  --color-success-solid: var(--tine-success-solid);
+  --color-success-soft: var(--tine-success-soft);
+  --color-success-border: var(--tine-success-border);
+  --color-success-text: var(--tine-success-text);
+  --color-success-icon: var(--tine-success-icon);
+
+  --color-warning-solid: var(--tine-warning-solid);
+  --color-warning-soft: var(--tine-warning-soft);
+  --color-warning-border: var(--tine-warning-border);
+  --color-warning-text: var(--tine-warning-text);
+  --color-warning-icon: var(--tine-warning-icon);
+
+  --color-danger-solid: var(--tine-danger-solid);
+  --color-danger-solid-hover: var(--tine-danger-solid-hover);
+  --color-danger-fg: var(--tine-danger-fg);
+  --color-danger-soft: var(--tine-danger-soft);
+  --color-danger-border: var(--tine-danger-border);
+  --color-danger-text: var(--tine-danger-text);
+  --color-danger-icon: var(--tine-danger-icon);
+
+  --color-info-solid: var(--tine-info-solid);
+  --color-info-fg: var(--tine-info-fg);
+  --color-info-soft: var(--tine-info-soft);
+  --color-info-border: var(--tine-info-border);
+  --color-info-text: var(--tine-info-text);
+  --color-info-icon: var(--tine-info-icon);
+
+  --color-purple-solid: var(--tine-purple-solid);
+  --color-purple-soft: var(--tine-purple-soft);
+  --color-purple-border: var(--tine-purple-border);
+  --color-purple-text: var(--tine-purple-text);
+  --color-purple-icon: var(--tine-purple-icon);
+
+  --color-indigo-solid: var(--tine-indigo-solid);
+  --color-indigo-soft: var(--tine-indigo-soft);
+  --color-indigo-border: var(--tine-indigo-border);
+  --color-indigo-text: var(--tine-indigo-text);
+  --color-indigo-icon: var(--tine-indigo-icon);
+
+  --color-orange-solid: var(--tine-orange-solid);
+  --color-orange-soft: var(--tine-orange-soft);
+  --color-orange-border: var(--tine-orange-border);
+  --color-orange-text: var(--tine-orange-text);
+  --color-orange-icon: var(--tine-orange-icon);
+
+  --color-git-added-bg: var(--tine-git-added-bg);
+  --color-git-added-text: var(--tine-git-added-text);
+  --color-git-added-border: var(--tine-git-added-border);
+  --color-git-modified-bg: var(--tine-git-modified-bg);
+  --color-git-modified-text: var(--tine-git-modified-text);
+  --color-git-modified-border: var(--tine-git-modified-border);
+  --color-git-deleted-bg: var(--tine-git-deleted-bg);
+  --color-git-deleted-text: var(--tine-git-deleted-text);
+  --color-git-deleted-border: var(--tine-git-deleted-border);
+  --color-git-renamed-bg: var(--tine-git-renamed-bg);
+  --color-git-renamed-text: var(--tine-git-renamed-text);
+  --color-git-renamed-border: var(--tine-git-renamed-border);
+  --color-git-copied-bg: var(--tine-git-copied-bg);
+  --color-git-copied-text: var(--tine-git-copied-text);
+  --color-git-copied-border: var(--tine-git-copied-border);
+  --color-git-type-bg: var(--tine-git-type-bg);
+  --color-git-type-text: var(--tine-git-type-text);
+  --color-git-type-border: var(--tine-git-type-border);
+  --color-git-untracked-bg: var(--tine-git-untracked-bg);
+  --color-git-untracked-text: var(--tine-git-untracked-text);
+  --color-git-untracked-border: var(--tine-git-untracked-border);
+  --color-git-ignored-bg: var(--tine-git-ignored-bg);
+  --color-git-ignored-text: var(--tine-git-ignored-text);
+  --color-git-ignored-border: var(--tine-git-ignored-border);
+  --color-git-conflicted-bg: var(--tine-git-conflicted-bg);
+  --color-git-conflicted-text: var(--tine-git-conflicted-text);
+  --color-git-conflicted-border: var(--tine-git-conflicted-border);
+
+  --color-diff-add-bg: var(--tine-diff-add-bg);
+  --color-diff-add-text: var(--tine-diff-add-text);
+  --color-diff-add-sign: var(--tine-diff-add-sign);
+  --color-diff-del-bg: var(--tine-diff-del-bg);
+  --color-diff-del-text: var(--tine-diff-del-text);
+  --color-diff-del-sign: var(--tine-diff-del-sign);
+  --color-diff-context-text: var(--tine-diff-context-text);
+  --color-diff-hunk-bg: var(--tine-diff-hunk-bg);
+  --color-diff-hunk-text: var(--tine-diff-hunk-text);
+  --color-diff-empty-bg: var(--tine-diff-empty-bg);
+  --color-diff-lineno: var(--tine-diff-lineno);
+  --color-diff-gutter-bg: var(--tine-diff-gutter-bg);
+  --color-diff-selected-bg: var(--tine-diff-selected-bg);
+  --color-diff-selected-ring: var(--tine-diff-selected-ring);
+
+  /* Typography */
+  --font-sans: var(--tine-font-ui);
+  --font-mono: var(--tine-font-code);
+  --text-micro: var(--tine-text-micro);
+  --text-micro--line-height: 1.35;
+  --text-caption: var(--tine-text-caption);
+  --text-caption--line-height: 1.4;
+  --text-xs: var(--tine-text-xs);
+  --text-xs--line-height: 1.42;
+  --text-sm: var(--tine-text-sm);
+  --text-sm--line-height: 1.45;
+  --text-base: var(--tine-text-base);
+  --text-base--line-height: 1.5;
+  --text-lg: var(--tine-text-lg);
+  --text-lg--line-height: 1.4;
+  --text-xl: var(--tine-text-xl);
+  --text-xl--line-height: 1.35;
+  --text-code: var(--tine-code-font-size);
+  --text-code--line-height: 1.55;
 }
 
 html,
@@ -28,19 +658,36 @@ body,
   overflow: hidden;
   background-color: var(--tine-bg);
   color: var(--tine-text);
-  font-family:
-    "Inter",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font-family: var(--tine-font-ui);
+  font-size: var(--tine-ui-font-size);
+}
+
+::selection {
+  background-color: var(--tine-selection-bg);
+  color: var(--tine-selection-text);
+}
+
+/* Native controls & modal dialogs follow active theme */
+dialog::backdrop {
+  background-color: var(--tine-overlay);
+}
+
+select,
+option {
+  background-color: var(--tine-input-bg);
+  color: var(--tine-text);
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: var(--tine-accent);
 }
 
 /* Compact horizontal repository tab strip */
 .tine-tabs-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+  scrollbar-color: var(--tine-tabs-scrollbar) transparent;
 }
 
 .tine-tabs-scroll::-webkit-scrollbar {
@@ -58,10 +705,10 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: var(--tine-scrollbar-thumb);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: var(--tine-scrollbar-thumb-hover);
 }

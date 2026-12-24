@@ -71,61 +71,61 @@ export function lfsStatusMeta(status: LfsFileStatus): {
       return {
         label: "Checked out",
         shortLabel: "OK",
-        className: "border-emerald-500/35 bg-emerald-500/12 text-emerald-300",
+        className: "border-success-border bg-success-soft text-success-text",
       };
     case "pointerOnly":
       return {
         label: "Pointer (cached)",
         shortLabel: "PTR",
-        className: "border-sky-500/35 bg-sky-500/12 text-sky-300",
+        className: "border-info-border bg-info-soft text-info-text",
       };
     case "missingObject":
       return {
         label: "Missing object",
         shortLabel: "MISS",
-        className: "border-amber-500/40 bg-amber-500/12 text-amber-300",
+        className: "border-warning-border bg-warning-soft text-warning-text",
       };
     case "modified":
       return {
         label: "Modified",
         shortLabel: "MOD",
-        className: "border-amber-500/45 bg-amber-500/18 text-amber-200",
+        className: "border-warning-border bg-warning-soft text-warning-text",
       };
     case "deleted":
       return {
         label: "Deleted",
         shortLabel: "DEL",
-        className: "border-rose-500/40 bg-rose-500/12 text-rose-300",
+        className: "border-danger-border bg-danger-soft text-danger-text",
       };
     case "stagedNew":
       return {
         label: "Staged (new)",
         shortLabel: "NEW",
-        className: "border-emerald-500/35 bg-emerald-500/15 text-emerald-200",
+        className: "border-success-border bg-success-soft text-success-text",
       };
     case "untrackedNew":
       return {
         label: "Untracked",
         shortLabel: "UNT",
-        className: "border-slate-600 bg-slate-800/80 text-slate-300",
+        className: "border-git-untracked-border bg-git-untracked-bg text-git-untracked-text",
       };
     case "conflicted":
       return {
         label: "Conflicted",
         shortLabel: "CNF",
-        className: "border-rose-500/50 bg-rose-500/20 text-rose-200",
+        className: "border-git-conflicted-border bg-git-conflicted-bg text-git-conflicted-text",
       };
     case "invalidPointer":
       return {
         label: "Invalid pointer",
         shortLabel: "ERR",
-        className: "border-rose-500/50 bg-rose-500/20 text-rose-200",
+        className: "border-danger-border bg-danger-soft text-danger-text",
       };
     default:
       return {
         label: "Unknown",
         shortLabel: "?",
-        className: "border-slate-600 bg-slate-800 text-slate-400",
+        className: "border-border bg-surface-subtle text-text-muted",
       };
   }
 }

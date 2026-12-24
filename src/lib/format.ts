@@ -40,21 +40,21 @@ export function formatExactDate(epochSeconds: number): string {
 export function statusBadgeMeta(kind: FileChangeKind): { label: string; className: string } {
   switch (kind) {
     case "added":
-      return { label: "A", className: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" };
+      return { label: "A", className: "bg-git-added-bg text-git-added-text border-git-added-border" };
     case "modified":
-      return { label: "M", className: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+      return { label: "M", className: "bg-git-modified-bg text-git-modified-text border-git-modified-border" };
     case "deleted":
-      return { label: "D", className: "bg-rose-500/20 text-rose-300 border-rose-500/40" };
+      return { label: "D", className: "bg-git-deleted-bg text-git-deleted-text border-git-deleted-border" };
     case "renamed":
-      return { label: "R", className: "bg-sky-500/20 text-sky-300 border-sky-500/40" };
+      return { label: "R", className: "bg-git-renamed-bg text-git-renamed-text border-git-renamed-border" };
     case "copied":
-      return { label: "C", className: "bg-indigo-500/20 text-indigo-300 border-indigo-500/40" };
+      return { label: "C", className: "bg-git-copied-bg text-git-copied-text border-git-copied-border" };
     case "typeChanged":
-      return { label: "T", className: "bg-violet-500/20 text-violet-300 border-violet-500/40" };
+      return { label: "T", className: "bg-git-type-bg text-git-type-text border-git-type-border" };
     case "untracked":
-      return { label: "?", className: "bg-slate-500/20 text-slate-300 border-slate-500/40" };
+      return { label: "?", className: "bg-git-untracked-bg text-git-untracked-text border-git-untracked-border" };
     default:
-      return { label: "·", className: "bg-slate-700/40 text-slate-400 border-slate-700" };
+      return { label: "·", className: "bg-git-ignored-bg text-git-ignored-text border-git-ignored-border" };
   }
 }
 
