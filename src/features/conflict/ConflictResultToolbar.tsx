@@ -52,7 +52,7 @@ interface ConflictResultToolbarProps {
 }
 
 const actionButton =
-  "inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-slate-500 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35";
+  "inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-35";
 
 export function ConflictResultToolbar({
   mapping,
@@ -106,17 +106,17 @@ export function ConflictResultToolbar({
         : "Manual mapping";
 
   return (
-    <div className="shrink-0 border-b border-slate-800 bg-[var(--tine-panel)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11px]">
+    <div className="shrink-0 border-b border-border bg-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-caption">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-semibold tracking-wide text-emerald-300 uppercase">
+          <span className="font-semibold tracking-wide text-accent-text uppercase">
             Result
           </span>
           <span
-            className={`hidden xl:inline rounded border px-1.5 py-0.5 text-[10px] ${
+            className={`hidden xl:inline rounded border px-1.5 py-0.5 text-micro ${
               mapping === "manual"
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
-                : "border-slate-700 bg-slate-900 text-slate-300"
+                ? "border-warning-border bg-warning-soft text-warning-text"
+                : "border-border-strong bg-surface text-text-secondary"
             }`}
             title={
               mapping === "manual"
@@ -126,11 +126,11 @@ export function ConflictResultToolbar({
           >
             {mappingLabel}
           </span>
-          <span className="hidden rounded border border-slate-800 bg-slate-900/60 px-1.5 py-0.5 text-[10px] text-slate-400 xl:inline">
+          <span className="hidden rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-micro text-text-muted xl:inline">
             {eolLabel}
             {bom ? " · BOM" : ""}
           </span>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-caption text-text-muted">
             {activeBlock
               ? `Block ${activeBlockNumber}/${activeBlockCount} · ${
                   activeStatus === "resolved" ? "resolved" : "unresolved"
@@ -176,7 +176,7 @@ export function ConflictResultToolbar({
             onClick={onToggleBase}
             className={`${actionButton} ${
               showBase
-                ? "border-slate-500 bg-slate-800 text-white"
+                ? "border-selected-border bg-selected text-text-strong"
                 : ""
             }`}
             title={
@@ -193,7 +193,7 @@ export function ConflictResultToolbar({
             disabled={disabled}
             onClick={onToggleSyncScroll}
             className={`${actionButton} ${
-              syncScroll ? "border-emerald-500/40 text-emerald-200" : ""
+              syncScroll ? "border-accent-border bg-accent-soft text-accent-text" : ""
             }`}
             title={
               syncScroll
@@ -207,12 +207,12 @@ export function ConflictResultToolbar({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 xl:gap-1.5 border-t border-slate-800/80 px-2 xl:px-3 py-1.5 max-xl:[&_button]:px-1.5 max-xl:[&>button>svg]:hidden">
+      <div className="flex flex-wrap items-center gap-1 xl:gap-1.5 border-t border-border-subtle px-2 xl:px-3 py-1.5 max-xl:[&_button]:px-1.5 max-xl:[&>button>svg]:hidden">
         <button
           type="button"
           disabled={blockDisabled}
           onClick={() => activeBlock && onAccept("ours")}
-          className={`${actionButton} border-sky-500/40 text-sky-100 hover:bg-sky-500/15`}
+          className={`${actionButton} border-info-border bg-info-soft text-info-text hover:bg-hover`}
           title="Accept Ours for the active conflict block"
         >
           <span className="hidden xl:inline">Accept</span> Ours
@@ -221,7 +221,7 @@ export function ConflictResultToolbar({
           type="button"
           disabled={blockDisabled}
           onClick={() => activeBlock && onAccept("theirs")}
-          className={`${actionButton} border-violet-500/40 text-violet-100 hover:bg-violet-500/15`}
+          className={`${actionButton} border-purple-border bg-purple-soft text-purple-text hover:bg-hover`}
           title="Accept Theirs for the active conflict block"
         >
           <span className="hidden xl:inline">Accept</span> Theirs
@@ -265,7 +265,7 @@ export function ConflictResultToolbar({
           onClick={() => onMarkResolved(activeStatus !== "resolved")}
           className={`${actionButton} ${
             activeStatus === "resolved"
-              ? "border-emerald-500/40 text-emerald-200"
+              ? "border-success-border bg-success-soft text-success-text"
               : ""
           }`}
           title={
@@ -294,7 +294,7 @@ export function ConflictResultToolbar({
               type="button"
               disabled={disabled}
               onClick={() => setMenuOpen((open) => !open)}
-              className={`${actionButton} border-slate-600 bg-slate-800/80`}
+              className={`${actionButton} bg-surface-subtle`}
               title="Batch and whole-file actions"
             >
               <ArrowDownAZ className="h-3.5 w-3.5" />
@@ -303,8 +303,8 @@ export function ConflictResultToolbar({
               <ChevronDown className="h-3 w-3" />
             </button>
             {menuOpen && (
-              <div className="absolute bottom-full right-0 z-30 mb-1 max-h-[38vh] w-80 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950 py-1 text-[11px] shadow-2xl">
-                <p className="px-3 pt-1.5 pb-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              <div className="absolute bottom-full right-0 z-30 mb-1 max-h-[38vh] w-80 overflow-y-auto rounded-lg border border-border-strong bg-popover py-1 text-caption text-text shadow-2xl">
+                <p className="px-3 pt-1.5 pb-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
                   All conflict blocks in editor
                 </p>
                 <button
@@ -314,12 +314,12 @@ export function ConflictResultToolbar({
                     setMenuOpen(false);
                     onAcceptAll("ours");
                   }}
-                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
                 >
-                  <Replace className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <Replace className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
                   <span>
                     Accept All Ours
-                    <span className="block text-[10px] text-slate-500">
+                    <span className="block text-micro text-text-faint">
                       Replaces conflict blocks only; keeps auto-merged clean
                       content.
                     </span>
@@ -332,19 +332,19 @@ export function ConflictResultToolbar({
                     setMenuOpen(false);
                     onAcceptAll("theirs");
                   }}
-                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
                 >
-                  <Replace className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-400" />
+                  <Replace className="mt-0.5 h-3.5 w-3.5 shrink-0 text-purple-icon" />
                   <span>
                     Accept All Theirs
-                    <span className="block text-[10px] text-slate-500">
+                    <span className="block text-micro text-text-faint">
                       Replaces conflict blocks only; keeps auto-merged clean
                       content.
                     </span>
                   </span>
                 </button>
-                <div className="my-1 h-px bg-slate-800" />
-                <p className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+                <div className="my-1 h-px bg-border" />
+                <p className="px-3 pt-1 pb-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
                   Whole file (staged & resolved)
                 </p>
                 <button
@@ -354,12 +354,12 @@ export function ConflictResultToolbar({
                     setMenuOpen(false);
                     onWholeFile("ours");
                   }}
-                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
                 >
-                  <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
                   <span>
                     Use Ours — whole file
-                    <span className="block text-[10px] text-slate-500">
+                    <span className="block text-micro text-text-faint">
                       Replaces the entire file & marks resolved (no auto-merge
                       content preserved).
                     </span>
@@ -372,17 +372,17 @@ export function ConflictResultToolbar({
                     setMenuOpen(false);
                     onWholeFile("theirs");
                   }}
-                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
                 >
-                  <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-400" />
+                  <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-purple-icon" />
                   <span>
                     Use Theirs — whole file
-                    <span className="block text-[10px] text-slate-500">
+                    <span className="block text-micro text-text-faint">
                       Replaces the entire file & marks resolved.
                     </span>
                   </span>
                 </button>
-                <div className="my-1 h-px bg-slate-800" />
+                <div className="my-1 h-px bg-border" />
                 <button
                   type="button"
                   disabled={disabled || !canResetToMerge}
@@ -390,12 +390,12 @@ export function ConflictResultToolbar({
                     setMenuOpen(false);
                     onResetToMerge();
                   }}
-                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+                  className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
                 >
-                  <Eraser className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <Eraser className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                   <span>
                     Reset to Merge
-                    <span className="block text-[10px] text-slate-500">
+                    <span className="block text-micro text-text-faint">
                       Regenerates conflict blocks from Git stages; working tree
                       is unchanged until Save.
                     </span>

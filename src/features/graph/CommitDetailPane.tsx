@@ -166,43 +166,43 @@ export function CommitDetailPane({
   }, [fileMenu, headOid, oid, repoId]);
 
   return (
-    <div className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-slate-700/80 bg-[var(--tine-panel)]">
+    <div className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-border-strong bg-panel">
       {/* Commit metadata header */}
-      <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-slate-800 px-4 py-2.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-2.5 text-xs">
         {isLoading && !detail ? (
-          <div className="flex items-center gap-2 text-slate-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+          <div className="flex items-center gap-2 text-text-muted">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
             Loading commit details...
           </div>
         ) : error ? (
-          <div className="text-rose-300">
+          <div className="text-danger-text">
             Failed to load commit details: {String((error as { message?: string }).message ?? error)}
           </div>
         ) : detail ? (
           <div className="min-w-[200px] flex-1">
             <div className="flex items-center gap-2">
               {detail.parents.length > 1 ? (
-                <GitMerge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <GitMerge className="h-3.5 w-3.5 shrink-0 text-info-icon" />
               ) : (
-                <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
               )}
-              <h3 className="truncate text-sm font-semibold text-slate-100">
+              <h3 className="truncate text-sm font-semibold text-text-strong">
                 {detail.subject || "(no commit message)"}
               </h3>
             </div>
             {detail.body && (
-              <pre className="mt-1 max-h-16 overflow-y-auto font-sans text-[11px] whitespace-pre-wrap text-slate-300">
+              <pre className="mt-1 max-h-16 overflow-y-auto font-sans text-caption whitespace-pre-wrap text-text-secondary">
                 {detail.body}
               </pre>
             )}
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-slate-400">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-caption text-text-muted">
               <span>
                 {detail.authorName}{" "}
-                <span className="text-slate-500">&lt;{detail.authorEmail}&gt;</span>
+                <span className="text-text-faint">&lt;{detail.authorEmail}&gt;</span>
               </span>
               <span>{formatExactDate(detail.commitTime)}</span>
               {detail.parents.length > 0 && (
-                <span className="font-mono text-slate-500">
+                <span className="font-mono text-text-faint">
                   parents: {detail.parents.map((p) => p.slice(0, 7)).join(", ")}
                 </span>
               )}
@@ -214,29 +214,29 @@ export function CommitDetailPane({
           <button
             type="button"
             onClick={() => onCherryPick(oid)}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-emerald-500/50 hover:text-white"
+            className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption font-medium text-text hover:border-accent-border hover:bg-control-hover hover:text-text-strong"
             title="Cherry-pick this commit onto the current branch"
           >
-            <Undo2 className="h-3 w-3 text-emerald-400" />
+            <Undo2 className="h-3 w-3 text-accent-icon" />
             Cherry-pick...
           </button>
           <button
             type="button"
             onClick={() => onRevert(oid)}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-rose-500/50 hover:text-white"
+            className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption font-medium text-text hover:border-danger-border hover:bg-control-hover hover:text-text-strong"
             title="Create a commit that reverses this commit"
           >
-            <RotateCcw className="h-3 w-3 text-rose-400" />
+            <RotateCcw className="h-3 w-3 text-danger-icon" />
             Revert...
           </button>
           {onCreateWorktree && (
             <button
               type="button"
               onClick={() => onCreateWorktree(oid)}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-white"
+              className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption font-medium text-text hover:border-info-border hover:bg-control-hover hover:text-text-strong"
               title="Create a linked worktree starting at this commit"
             >
-              <FolderGit2 className="h-3 w-3 text-sky-400" />
+              <FolderGit2 className="h-3 w-3 text-info-icon" />
               Worktree...
             </button>
           )}
@@ -249,7 +249,7 @@ export function CommitDetailPane({
                   .setRepoError(repoId, normalizeAppError(err)),
               )
             }
-            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-control-bg px-2 py-1 font-mono text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
             title="Copy full commit SHA"
           >
             <Copy className="h-3 w-3" />
@@ -258,7 +258,7 @@ export function CommitDetailPane({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
             aria-label="Close commit details"
           >
             <X className="h-3.5 w-3.5" />
@@ -268,8 +268,8 @@ export function CommitDetailPane({
 
       {/* Changed files + Diff split */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex w-72 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-900/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+        <div className="flex w-72 shrink-0 flex-col border-r border-border bg-panel">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface-subtle px-3 py-1.5 text-caption font-semibold tracking-wide text-text-muted uppercase">
             <span>Changed Files ({detail?.files.length ?? 0})</span>
             {selectedFile && (
               <span className="flex items-center gap-0.5 normal-case">
@@ -280,7 +280,7 @@ export function CommitDetailPane({
                   }
                   title="Open File History at this commit"
                   aria-label="Open File History at this commit"
-                  className="rounded border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:border-slate-600 hover:text-white"
+                  className="rounded border border-border bg-control-bg p-1 text-text-muted hover:border-border-strong hover:text-text-strong"
                 >
                   <HistoryIcon className="h-3 w-3" />
                 </button>
@@ -292,7 +292,7 @@ export function CommitDetailPane({
                   }
                   title={blameAccess?.reason ?? "Blame this file version"}
                   aria-label="Blame this file version"
-                  className="rounded border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:border-slate-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded border border-border bg-control-bg p-1 text-text-muted hover:border-border-strong hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <User className="h-3 w-3" />
                 </button>
@@ -301,9 +301,9 @@ export function CommitDetailPane({
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {detail && detail.files.length === 0 ? (
-              <div className="p-3 text-xs text-slate-500 italic">No changed files</div>
+              <div className="p-3 text-xs text-text-faint italic">No changed files</div>
             ) : (
-              <ul className="divide-y divide-slate-800/40">
+              <ul className="divide-y divide-border-subtle">
                 {(detail?.files ?? []).map((file) => {
                   const badge = statusBadgeMeta(file.status);
                   const active = file.path === selectedPath;
@@ -323,31 +323,31 @@ export function CommitDetailPane({
                       }}
                       className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
                         active
-                          ? "bg-emerald-500/15 text-white"
-                          : "text-slate-300 hover:bg-slate-800/60"
+                          ? "bg-selected text-text-strong"
+                          : "text-text-secondary hover:bg-hover"
                       }`}
                     >
                       <span
-                        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-micro font-bold ${badge.className}`}
                       >
                         {badge.label}
                       </span>
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-text-faint" />
                       <span
-                        className="min-w-0 flex-1 truncate font-mono text-[11px]"
+                        className="min-w-0 flex-1 truncate font-mono text-caption"
                         title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
                       >
                         {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
                       </span>
                       {file.isBinary ? (
-                        <span className="shrink-0 font-mono text-[10px] text-slate-500">bin</span>
+                        <span className="shrink-0 font-mono text-micro text-text-faint">bin</span>
                       ) : (
-                        <span className="flex shrink-0 items-center gap-1 font-mono text-[10px]">
+                        <span className="flex shrink-0 items-center gap-1 font-mono text-micro">
                           {file.additions ? (
-                            <span className="text-emerald-400">+{file.additions}</span>
+                            <span className="text-diff-add-sign">+{file.additions}</span>
                           ) : null}
                           {file.deletions ? (
-                            <span className="text-rose-400">-{file.deletions}</span>
+                            <span className="text-diff-del-sign">-{file.deletions}</span>
                           ) : null}
                         </span>
                       )}

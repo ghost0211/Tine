@@ -160,7 +160,7 @@ function RepoTabContextMenu({
   };
 
   const itemClass =
-    "flex w-full items-center gap-2 px-3 py-2 text-left outline-none hover:bg-slate-800 focus:bg-slate-800 focus:ring-1 focus:ring-emerald-500/60 focus:ring-inset disabled:cursor-not-allowed disabled:opacity-40";
+    "flex w-full items-center gap-2 px-3 py-2 text-left outline-none hover:bg-hover focus:bg-hover focus:ring-1 focus:ring-focus-ring focus:ring-inset disabled:cursor-not-allowed disabled:opacity-40";
 
   return (
     <div
@@ -168,15 +168,15 @@ function RepoTabContextMenu({
       role="menu"
       aria-label={`Repository tab ${repo.info.name} actions`}
       style={{ left: position.left, top: position.top }}
-      className="fixed z-[70] w-64 overflow-hidden rounded-lg border border-slate-700 bg-[var(--tine-panel)] py-1 text-xs text-slate-200 shadow-2xl"
+      className="fixed z-[70] w-64 overflow-hidden rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(event) => event.preventDefault()}
     >
-      <div className="border-b border-slate-800 px-3 py-2">
-        <div className="truncate font-medium text-slate-100">
+      <div className="border-b border-border px-3 py-2">
+        <div className="truncate font-medium text-text-strong">
           {repo.info.name}
         </div>
         <div
-          className="mt-0.5 truncate font-mono text-[10px] text-slate-500"
+          className="mt-0.5 truncate font-mono text-micro text-text-faint"
           title={repo.info.rootPath}
         >
           {repo.info.rootPath}
@@ -188,7 +188,7 @@ function RepoTabContextMenu({
         onClick={() => run(() => onCloseTab(repo.repoId))}
         className={itemClass}
       >
-        <X className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <X className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         Close
       </button>
       <button
@@ -200,7 +200,7 @@ function RepoTabContextMenu({
         }
         className={itemClass}
       >
-        <X className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <X className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         Close Others
       </button>
       <button
@@ -214,10 +214,10 @@ function RepoTabContextMenu({
         }
         className={itemClass}
       >
-        <X className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <X className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         Close Tabs to the Right
       </button>
-      <div className="my-1 border-t border-slate-800" />
+      <div className="my-1 border-t border-border" />
       <button
         type="button"
         role="menuitem"
@@ -228,7 +228,7 @@ function RepoTabContextMenu({
         }
         className={itemClass}
       >
-        <Copy className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <Copy className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         Copy Repository Path
       </button>
       <button
@@ -246,7 +246,7 @@ function RepoTabContextMenu({
         }
         className={itemClass}
       >
-        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-info-icon" />
         Reveal in File Manager
       </button>
       {onOpenNetworkSettings && (
@@ -256,7 +256,7 @@ function RepoTabContextMenu({
           onClick={() => run(() => onOpenNetworkSettings(repo.repoId))}
           className={itemClass}
         >
-          <Network className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+          <Network className="h-3.5 w-3.5 shrink-0 text-info-icon" />
           Network / Proxy Settings…
         </button>
       )}
@@ -269,9 +269,9 @@ function RepoTabContextMenu({
         className={itemClass}
       >
         {favorite ? (
-          <StarOff className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <StarOff className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
         ) : (
-          <Star className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <Star className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
         )}
         {favorite ? "Remove from Favorites" : "Add to Favorites"}
       </button>
@@ -400,7 +400,7 @@ export function RepoTabBar({
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <div className="mr-1 hidden shrink-0 items-center gap-2 px-1.5 sm:flex">
         <img src="/tine-icon.svg" alt="Tine" className="h-5 w-5" />
-        <span className="hidden text-sm font-semibold tracking-tight text-white md:inline">
+        <span className="hidden text-sm font-semibold tracking-tight text-text-strong md:inline">
           Tine
         </span>
       </div>
@@ -411,7 +411,7 @@ export function RepoTabBar({
           onClick={() => scrollTabs(-1)}
           aria-label="Scroll repository tabs left"
           title="Scroll tabs left"
-          className="hidden shrink-0 rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200 lg:inline-flex"
+          className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong lg:inline-flex"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </button>
@@ -503,39 +503,39 @@ export function RepoTabBar({
                 event.stopPropagation();
                 setMenu({ repoId: repo.repoId, x: event.clientX, y: event.clientY });
               }}
-              className={`group relative flex h-8 max-w-[230px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition ${
+              className={`group relative flex min-h-8 max-w-[230px] min-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
                 active
-                  ? "border-slate-600 bg-slate-800/95 font-medium text-white shadow-sm"
-                  : "border-transparent bg-slate-900/40 text-slate-400 hover:border-slate-800 hover:bg-slate-900 hover:text-slate-200"
+                  ? "border-border-strong bg-surface font-medium text-text-strong shadow-xs"
+                  : "border-transparent bg-transparent text-text-muted hover:border-border hover:bg-hover hover:text-text-strong"
               } ${dragging ? "opacity-45" : ""} ${
-                dragOver ? "ring-1 ring-sky-400/80 ring-offset-1 ring-offset-slate-950" : ""
+                dragOver ? "ring-1 ring-info-icon ring-offset-1 ring-offset-chrome" : ""
               }`}
             >
               <FolderGit2
-                className={`h-3.5 w-3.5 shrink-0 ${active ? "text-emerald-400" : "text-slate-500"}`}
+                className={`h-3.5 w-3.5 shrink-0 ${active ? "text-accent-icon" : "text-text-faint"}`}
               />
               <span className="min-w-0 max-w-[120px] truncate">
                 {repo.info.name}
               </span>
               {parent && (
-                <span className="inline max-w-[64px] shrink truncate text-[10px] text-slate-500">
+                <span className="inline max-w-[64px] shrink truncate text-micro text-text-faint">
                   {parent}
                 </span>
               )}
-              <span className="hidden max-w-[72px] shrink truncate text-[10px] text-slate-500 lg:inline">
+              <span className="hidden max-w-[72px] shrink truncate text-micro text-text-faint lg:inline">
                 {branch}
               </span>
               <span className="ml-auto flex shrink-0 items-center gap-1">
                 {taskLabel && (
                   <Loader2
-                    className="h-3 w-3 animate-spin text-sky-400"
+                    className="h-3 w-3 animate-spin text-info-icon"
                     aria-label={taskLabel}
                   />
                 )}
                 {operation && (
                   <span
                     aria-label={`${operation.kind} operation`}
-                    className="rounded bg-amber-500/20 px-1 py-0.5 text-[8px] font-bold tracking-wide text-amber-200"
+                    className="rounded bg-warning-soft px-1 py-0.5 text-[8px] font-bold tracking-wide text-warning-text"
                   >
                     {operationShortLabel(operation.kind)}
                   </span>
@@ -543,7 +543,7 @@ export function RepoTabBar({
                 {conflictCount > 0 && (
                   <span
                     aria-label={`${conflictCount} conflicts`}
-                    className="inline-flex min-w-[14px] items-center justify-center rounded-full bg-rose-500/80 px-1 text-[9px] font-bold text-white"
+                    className="inline-flex min-w-[14px] items-center justify-center rounded-full bg-danger-solid px-1 text-[9px] font-bold text-danger-fg"
                   >
                     {conflictCount}
                   </span>
@@ -552,12 +552,12 @@ export function RepoTabBar({
                   <span
                     aria-label={`${changesCount} uncommitted changes`}
                     title={`${changesCount} uncommitted change(s)`}
-                    className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                    className="h-1.5 w-1.5 rounded-full bg-warning-icon"
                   />
                 )}
                 {error && (
                   <AlertTriangle
-                    className="h-3 w-3 text-rose-400"
+                    className="h-3 w-3 text-danger-icon"
                     aria-label="Repository error"
                   />
                 )}
@@ -568,7 +568,7 @@ export function RepoTabBar({
                   event.stopPropagation();
                   onCloseTab(repo.repoId);
                 }}
-                className="ml-0.5 shrink-0 rounded p-0.5 text-slate-500 opacity-70 hover:bg-slate-700 hover:text-white group-hover:opacity-100"
+                className="ml-0.5 shrink-0 rounded p-0.5 text-text-faint opacity-70 hover:bg-active hover:text-text-strong group-hover:opacity-100"
                 aria-label={`Close ${repo.info.name}`}
                 title="Close repository tab"
               >
@@ -585,7 +585,7 @@ export function RepoTabBar({
           onClick={() => scrollTabs(1)}
           aria-label="Scroll repository tabs right"
           title="Scroll tabs right"
-          className="hidden shrink-0 rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200 lg:inline-flex"
+          className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong lg:inline-flex"
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
@@ -594,7 +594,7 @@ export function RepoTabBar({
       <button
         type="button"
         onClick={onOpenAnother}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-900 hover:text-slate-100"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
         title="Open Git Repository (Ctrl+O)"
         aria-label="Open Git Repository"
       >
@@ -603,7 +603,7 @@ export function RepoTabBar({
       <button
         type="button"
         onClick={onOpenQuickSwitcher}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-900 hover:text-slate-100"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
         title="Quick repository switcher (Ctrl+K)"
         aria-label="Quick repository switcher"
       >

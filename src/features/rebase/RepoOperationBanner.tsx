@@ -130,49 +130,49 @@ export function RepoOperationBanner({
       role="status"
       className={`flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-2 text-xs ${
         isConflict
-          ? "border-rose-500/40 bg-rose-950/55 text-rose-100"
-          : "border-amber-500/35 bg-amber-950/35 text-amber-100"
+          ? "border-danger-border bg-danger-soft text-danger-text"
+          : "border-warning-border bg-warning-soft text-warning-text"
       }`}
     >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         {isConflict ? (
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-icon" />
         ) : (
-          <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
         )}
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-white">
+            <span className="font-semibold text-text-strong">
               {operation.kind === "rebase"
                 ? progress
                 : `${operationTitle(operation.kind, operation.interactive)} in progress`}
             </span>
             {operation.kind === "rebase" && operation.headBranch && (
-              <span className="rounded border border-slate-600/70 bg-slate-900/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+              <span className="rounded border border-border-strong bg-surface/80 px-1.5 py-0.5 font-mono text-micro text-text">
                 {operation.headBranch}
               </span>
             )}
             {reason && (
               <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                className={`rounded px-1.5 py-0.5 text-micro font-semibold ${
                   isConflict
-                    ? "bg-rose-500/25 text-rose-100"
-                    : "bg-amber-500/20 text-amber-100"
+                    ? "border border-danger-border bg-danger-soft text-danger-text"
+                    : "border border-warning-border bg-warning-soft text-warning-text"
                 }`}
               >
                 {reason}
               </span>
             )}
             {operation.stoppedShortOid && (
-              <span className="truncate font-mono text-[11px] text-slate-300">
+              <span className="truncate font-mono text-caption text-text-secondary">
                 {operation.stoppedShortOid}
                 {operation.stoppedSubject ? ` · ${operation.stoppedSubject}` : ""}
               </span>
             )}
             {operation.progressCurrent !== null && operation.progressTotal !== null && (
-              <span className="h-1.5 w-24 overflow-hidden rounded bg-slate-800">
+              <span className="h-1.5 w-24 overflow-hidden rounded bg-surface-subtle">
                 <span
-                  className="block h-full bg-emerald-400"
+                  className="block h-full bg-accent"
                   style={{
                     width: `${Math.min(
                       100,
@@ -187,7 +187,7 @@ export function RepoOperationBanner({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[11px] opacity-90">
+          <p className="mt-0.5 text-caption opacity-90">
             {pauseReasonText(operation, effectiveConflicts)}
           </p>
         </div>
@@ -198,7 +198,7 @@ export function RepoOperationBanner({
           <button
             type="button"
             onClick={onOpenChanges}
-            className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-900/50 px-2 py-1 text-[11px] font-medium text-rose-100 hover:bg-rose-800/60"
+            className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2 py-1 text-caption font-medium text-danger-text hover:bg-hover"
           >
             <FileDiff className="h-3.5 w-3.5" />
             Open Local Changes
@@ -214,7 +214,7 @@ export function RepoOperationBanner({
                 ? "Resolve and stage all conflicts before continuing"
                 : "Continue operation"
             }
-            className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-400"
+            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {busy === "continue" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -230,7 +230,7 @@ export function RepoOperationBanner({
             disabled={busy !== null}
             onClick={() => setConfirmation("skip")}
             title="Skip the current commit"
-            className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1 text-caption font-medium text-text hover:bg-control-hover disabled:opacity-50"
           >
             {busy === "skip" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -243,7 +243,7 @@ export function RepoOperationBanner({
         {actions.abort &&
           (confirmation ? (
             <>
-              <span className="text-rose-200">
+              <span className="text-danger-text">
                 {confirmation === "skip"
                   ? "Skipping discards changes for this step."
                   : "Aborting can discard conflict resolutions."}
@@ -252,7 +252,7 @@ export function RepoOperationBanner({
                 type="button"
                 disabled={busy !== null}
                 onClick={() => setConfirmation(null)}
-                className="rounded-md border border-slate-600 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                className="rounded-md border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:bg-control-hover disabled:opacity-50"
               >
                 Keep Going
               </button>
@@ -260,7 +260,7 @@ export function RepoOperationBanner({
                 type="button"
                 disabled={busy !== null}
                 onClick={() => requestAction(confirmation)}
-                className="inline-flex items-center gap-1 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-danger-solid px-2.5 py-1 text-caption font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:opacity-50"
               >
                 {busy === "abort" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {confirmation === "abort" ? "Confirm Abort" : "Confirm Skip"}
@@ -272,7 +272,7 @@ export function RepoOperationBanner({
               disabled={busy !== null}
               onClick={() => setConfirmation("abort")}
               title="Abort operation"
-              className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-950/35 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-900/50 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1 text-caption font-medium text-danger-text hover:bg-hover disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" />
               Abort

@@ -56,7 +56,7 @@ interface CommitOperationDialogProps {
 }
 
 const primaryButton =
-  "inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500";
+  "inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled";
 
 export function CommitOperationDialog({
   repoId,
@@ -265,7 +265,7 @@ export function CommitOperationDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-overlay p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !submitting) onClose();
@@ -277,27 +277,27 @@ export function CommitOperationDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="commit-operation-title"
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] text-xs text-slate-200 shadow-2xl outline-none"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl outline-none"
       >
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
             <h2
               id="commit-operation-title"
-              className="flex items-center gap-2 text-sm font-semibold text-white"
+              className="flex items-center gap-2 text-sm font-semibold text-text-strong"
             >
               {kind === "cherryPick" ? (
-                <GitCommitHorizontal className="h-4 w-4 shrink-0 text-emerald-400" />
+                <GitCommitHorizontal className="h-4 w-4 shrink-0 text-accent-icon" />
               ) : (
-                <RotateCcw className="h-4 w-4 shrink-0 text-rose-400" />
+                <RotateCcw className="h-4 w-4 shrink-0 text-danger-icon" />
               )}
               {label} commit
               {preview && (
-                <span className="font-mono text-[11px] font-normal text-slate-400">
+                <span className="font-mono text-caption font-normal text-text-muted">
                   {preview.sourceShortOid}
                 </span>
               )}
             </h2>
-            <p className="mt-1 text-[11px] text-slate-400">
+            <p className="mt-1 text-caption text-text-muted">
               {kind === "cherryPick"
                 ? "Apply the selected commit's changes as a new commit on the current branch."
                 : "Create a new commit that reverses the selected commit's changes."}
@@ -308,7 +308,7 @@ export function CommitOperationDialog({
             disabled={submitting}
             onClick={onClose}
             aria-label={`Close ${label} dialog`}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -316,18 +316,18 @@ export function CommitOperationDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {previewLoading && !preview ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <div className="flex items-center justify-center gap-2 py-10 text-xs text-text-muted">
+              <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
               Loading commit details...
             </div>
           ) : previewError ? (
             <div className="space-y-3 py-4">
               <div
                 role="alert"
-                className="rounded-md border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-rose-100"
+                className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-danger-text"
               >
                 <p className="font-medium">Unable to preview this commit</p>
-                <p className="mt-0.5 text-[11px]">{previewError}</p>
+                <p className="mt-0.5 text-caption">{previewError}</p>
               </div>
               <div className="flex justify-center">
                 <button
@@ -347,7 +347,7 @@ export function CommitOperationDialog({
                   label="Target branch"
                   value={
                     preview.targetBranch ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-200">
+                      <span className="inline-flex items-center gap-1 text-accent-text">
                         <GitBranch className="h-3 w-3" />
                         {preview.targetBranch}
                       </span>
@@ -388,18 +388,18 @@ export function CommitOperationDialog({
                 />
               </div>
 
-              <div className="rounded-md border border-slate-800 bg-slate-900/60 p-3">
+              <div className="rounded-md border border-border bg-surface p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                    <div className="text-micro font-semibold tracking-wider text-text-faint uppercase">
                       Source commit
                     </div>
-                    <p className="mt-1 text-sm font-medium break-words text-slate-100">
+                    <p className="mt-1 text-sm font-medium break-words text-text-strong">
                       {preview.sourceSubject || "(no commit message)"}
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-400">
+                    <p className="mt-1 text-caption text-text-muted">
                       {preview.sourceAuthorName}{" "}
-                      <span className="text-slate-500">
+                      <span className="text-text-faint">
                         &lt;{preview.sourceAuthorEmail}&gt;
                       </span>
                     </p>
@@ -408,16 +408,16 @@ export function CommitOperationDialog({
                     type="button"
                     onClick={handleCopySha}
                     title="Copy full commit SHA"
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 font-mono text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
                   >
                     <Copy className="h-3 w-3" />
                     {preview.sourceShortOid}
                   </button>
                 </div>
-                <div className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-500">
+                <div className="mt-2 flex items-center gap-1.5 text-micro text-text-faint">
                   <span className="shrink-0">Full SHA</span>
                   <code
-                    className="min-w-0 flex-1 break-all font-mono text-slate-400"
+                    className="min-w-0 flex-1 break-all font-mono text-text-muted"
                     title={preview.sourceOid}
                   >
                     {preview.sourceOid}
@@ -426,12 +426,12 @@ export function CommitOperationDialog({
               </div>
 
               {isMerge && (
-                <fieldset className="rounded-md border border-amber-500/35 bg-amber-950/25 p-3">
-                  <legend className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-amber-100">
-                    <GitMerge className="h-3.5 w-3.5 text-amber-400" />
+                <fieldset className="rounded-md border border-warning-border bg-warning-soft p-3">
+                  <legend className="flex items-center gap-1.5 px-1 text-caption font-semibold text-warning-text">
+                    <GitMerge className="h-3.5 w-3.5 text-warning-icon" />
                     Mainline Parent
                   </legend>
-                  <p className="text-[11px] leading-5 text-amber-100/85">
+                  <p className="text-caption leading-5 text-warning-text">
                     This is a merge commit with {preview.parents.length} parents. Git needs
                     to know which parent is the mainline:{" "}
                     {kind === "cherryPick"
@@ -450,8 +450,8 @@ export function CommitOperationDialog({
                           key={parent.number}
                           className={`flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 transition ${
                             selected
-                              ? "border-emerald-500/60 bg-emerald-500/10"
-                              : "border-slate-700/80 bg-slate-900/60 hover:border-slate-600"
+                              ? "border-selected-border bg-selected"
+                              : "border-border bg-surface hover:border-border-strong"
                           }`}
                         >
                           <input
@@ -461,26 +461,26 @@ export function CommitOperationDialog({
                             checked={selected}
                             disabled={busy}
                             onChange={() => void loadPreview(parent.number, preview)}
-                            className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                            className="mt-0.5 h-3.5 w-3.5 accent-accent"
                           />
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold text-slate-100">
+                              <span className="font-semibold text-text-strong">
                                 Parent {parent.number}
                               </span>
-                              <span className="font-mono text-[11px] text-slate-400">
+                              <span className="font-mono text-caption text-text-muted">
                                 {parent.shortOid}
                               </span>
                               {parent.refs.map((ref) => (
                                 <span
                                   key={ref.fullName}
-                                  className="rounded border border-slate-600/80 bg-slate-800 px-1 py-0.5 text-[10px] text-slate-300"
+                                  className="rounded border border-border-strong bg-surface-subtle px-1 py-0.5 text-micro text-text-secondary"
                                 >
                                   {ref.name}
                                 </span>
                               ))}
                             </span>
-                            <span className="mt-0.5 block truncate text-[11px] text-slate-300">
+                            <span className="mt-0.5 block truncate text-caption text-text-secondary">
                               {parent.subject || "(no commit message)"}
                             </span>
                           </span>
@@ -489,13 +489,13 @@ export function CommitOperationDialog({
                     })}
                   </div>
                   {!mainlineParent && (
-                    <p className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-200">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <p className="mt-2 flex items-center gap-1.5 text-caption text-warning-text">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
                       Select a mainline parent to continue.
                     </p>
                   )}
                   {kind === "revert" && (
-                    <p className="mt-2 rounded border border-rose-500/35 bg-rose-950/35 px-2.5 py-2 text-[11px] leading-5 text-rose-100">
+                    <p className="mt-2 rounded border border-danger-border bg-danger-soft px-2.5 py-2 text-caption leading-5 text-danger-text">
                       Reverting a merge commit can affect future merges of the same
                       branch: Git records a revert against the selected mainline parent
                       and may reapply the reverted changes when the branch is merged
@@ -506,43 +506,43 @@ export function CommitOperationDialog({
               )}
 
               {(!isMerge || mainlineParent !== null) && !previewLoading && (
-                <div className="rounded-md border border-slate-800 bg-slate-900/60 p-3">
+                <div className="rounded-md border border-border bg-surface p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium text-slate-200">
-                      <FileText className="h-3.5 w-3.5 text-slate-400" />
+                    <span className="flex items-center gap-1.5 font-medium text-text">
+                      <FileText className="h-3.5 w-3.5 text-text-muted" />
                       {preview.changedFiles.length} changed file
                       {preview.changedFiles.length === 1 ? "" : "s"}
                     </span>
-                    <span className="font-mono text-[11px]">
+                    <span className="font-mono text-caption">
                       {preview.changedFiles.length > 0 ? (
                         <>
-                          <span className="text-emerald-400">+{preview.additions}</span>{" "}
-                          <span className="text-rose-400">-{preview.deletions}</span>
+                          <span className="text-diff-add-sign">+{preview.additions}</span>{" "}
+                          <span className="text-diff-del-sign">-{preview.deletions}</span>
                         </>
                       ) : (
-                        <span className="text-slate-500">No changes</span>
+                        <span className="text-text-faint">No changes</span>
                       )}
                     </span>
                   </div>
                   {preview.changedFiles.length > 0 && (
-                    <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-slate-800 pt-2">
+                    <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-border pt-2">
                       {preview.changedFiles.map((file) => (
                         <li
                           key={`${file.path}-${file.origPath ?? ""}`}
-                          className="flex items-center gap-2 text-[11px]"
+                          className="flex items-center gap-2 text-caption"
                         >
-                          <span className="min-w-0 flex-1 truncate font-mono text-slate-300">
+                          <span className="min-w-0 flex-1 truncate font-mono text-text-secondary">
                             {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
                           </span>
                           {file.isBinary ? (
-                            <span className="text-[10px] text-slate-500">binary</span>
+                            <span className="text-micro text-text-faint">binary</span>
                           ) : (
-                            <span className="shrink-0 font-mono text-[10px]">
+                            <span className="shrink-0 font-mono text-micro">
                               {file.additions !== null && (
-                                <span className="text-emerald-400">+{file.additions}</span>
+                                <span className="text-diff-add-sign">+{file.additions}</span>
                               )}{" "}
                               {file.deletions !== null && (
-                                <span className="text-rose-400">-{file.deletions}</span>
+                                <span className="text-diff-del-sign">-{file.deletions}</span>
                               )}
                             </span>
                           )}
@@ -554,27 +554,27 @@ export function CommitOperationDialog({
               )}
 
               {preview.isRoot && (
-                <p className="flex items-start gap-2 rounded-md border border-slate-700/80 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
-                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <p className="flex items-start gap-2 rounded-md border border-border bg-surface px-3 py-2 text-caption text-text-secondary">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
                   This is a root commit with no parents, so no mainline parent is
                   required.
                 </p>
               )}
 
               {kind === "cherryPick" && preview.supportsRecordSource && (
-                <label className="flex cursor-pointer items-start gap-2 rounded-md border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-200">
+                <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-surface px-3 py-2 text-caption text-text">
                   <input
                     type="checkbox"
                     checked={recordSource}
                     disabled={submitting}
                     onChange={(event) => setRecordSource(event.target.checked)}
-                    className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                    className="mt-0.5 h-3.5 w-3.5 accent-accent"
                   />
                   <span>
-                    <span className="font-medium text-slate-100">
+                    <span className="font-medium text-text-strong">
                       Record source commit in message (-x)
                     </span>
-                    <span className="mt-0.5 block text-slate-400">
+                    <span className="mt-0.5 block text-text-muted">
                       Appends “(cherry picked from commit{" "}
                       <span className="font-mono">{preview.sourceOid.slice(0, 7)}</span>…)” to
                       the new commit message.
@@ -583,11 +583,11 @@ export function CommitOperationDialog({
                 </label>
               )}
 
-              <div className="rounded-md border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] leading-5 text-slate-300">
+              <div className="rounded-md border border-border bg-surface px-3 py-2 text-caption leading-5 text-text-secondary">
                 {kind === "cherryPick" ? (
                   <p>
                     A new commit will be created on{" "}
-                    <span className="font-semibold text-slate-100">
+                    <span className="font-semibold text-text-strong">
                       {preview.targetBranch ?? "the current branch"}
                     </span>{" "}
                     above <span className="font-mono">{preview.targetHeadShortOid ?? "HEAD"}</span>.
@@ -597,7 +597,7 @@ export function CommitOperationDialog({
                 ) : (
                   <p>
                     A new reverse commit will be created on{" "}
-                    <span className="font-semibold text-slate-100">
+                    <span className="font-semibold text-text-strong">
                       {preview.targetBranch ?? "the current branch"}
                     </span>{" "}
                     above <span className="font-mono">{preview.targetHeadShortOid ?? "HEAD"}</span>.
@@ -610,17 +610,17 @@ export function CommitOperationDialog({
               {localError && (
                 <div
                   role="alert"
-                  className={`rounded-md border px-3 py-2 text-[11px] ${
+                  className={`rounded-md border px-3 py-2 text-caption ${
                     localError.view.kind === "stalePreview" ||
                     localError.view.kind === "blocked"
-                      ? "border-amber-500/40 bg-amber-950/35 text-amber-100"
-                      : "border-rose-500/40 bg-rose-950/40 text-rose-100"
+                      ? "border-warning-border bg-warning-soft text-warning-text"
+                      : "border-danger-border bg-danger-soft text-danger-text"
                   }`}
                 >
                   <p className="font-semibold">{localError.view.title}</p>
                   <p className="mt-0.5">{localError.view.message}</p>
                   {localError.error.command && (
-                    <p className="mt-1 truncate font-mono text-[10px] opacity-80">
+                    <p className="mt-1 truncate font-mono text-micro opacity-80">
                       $ {localError.error.command}
                     </p>
                   )}
@@ -630,16 +630,16 @@ export function CommitOperationDialog({
               {blockers.length > 0 && (
                 <div
                   role="alert"
-                  className="rounded-md border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-100"
+                  className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text"
                 >
-                  <p className="flex items-center gap-1.5 font-semibold text-amber-200">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <p className="flex items-center gap-1.5 font-semibold text-warning-text">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
                     This operation is currently blocked
                   </p>
                   <ul className="mt-1 space-y-0.5">
                     {blockers.map((blocker) => (
                       <li key={`${blocker.code}-${blocker.message}`} className="flex gap-1.5">
-                        <ChevronRight className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                        <ChevronRight className="mt-0.5 h-3 w-3 shrink-0 text-warning-icon" />
                         <span>{blocker.message}</span>
                       </li>
                     ))}
@@ -650,21 +650,21 @@ export function CommitOperationDialog({
           ) : null}
         </div>
 
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/70 px-4 py-3">
-          <div className="min-w-0 flex-1 text-[11px]">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-chrome px-4 py-3">
+          <div className="min-w-0 flex-1 text-caption">
             {previewLoading ? (
-              <span className="inline-flex items-center gap-1.5 text-slate-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+              <span className="inline-flex items-center gap-1.5 text-text-muted">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
                 Checking repository state...
               </span>
             ) : !hasPreview ? (
-              <span className="text-slate-500">No commit preview available.</span>
+              <span className="text-text-faint">No commit preview available.</span>
             ) : blockers.length > 0 ? (
-              <span className="text-amber-300">Resolve the items above to continue.</span>
+              <span className="text-warning-text">Resolve the items above to continue.</span>
             ) : (
-              <span className="text-slate-400">
+              <span className="text-text-muted">
                 Ready to {kind === "cherryPick" ? "cherry-pick" : "revert"} onto{" "}
-                <span className="font-mono text-slate-300">
+                <span className="font-mono text-text-secondary">
                   {preview?.targetBranch ?? "current branch"}
                 </span>
                 .
@@ -709,9 +709,9 @@ function InfoCell({
   value: ReactNode;
 }) {
   return (
-    <div className="min-w-0 rounded-md border border-slate-800 bg-slate-900/60 px-2.5 py-1.5">
-      <div className="text-[10px] tracking-wide text-slate-500 uppercase">{label}</div>
-      <div className="mt-0.5 truncate text-[11px] font-medium text-slate-200">{value}</div>
+    <div className="min-w-0 rounded-md border border-border bg-surface px-2.5 py-1.5">
+      <div className="text-micro tracking-wide text-text-faint uppercase">{label}</div>
+      <div className="mt-0.5 truncate text-caption font-medium text-text">{value}</div>
     </div>
   );
 }

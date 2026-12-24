@@ -57,23 +57,23 @@ function ActionButton({
         if (disabled) return;
         onClick();
       }}
-      className={`flex w-full items-start gap-2 px-3 py-1.5 text-left outline-none focus:bg-slate-800 focus:ring-1 focus:ring-emerald-500/60 focus:ring-inset ${
+      className={`flex w-full items-start gap-2 px-3 py-1.5 text-left outline-none focus:bg-hover focus:ring-1 focus:ring-focus-ring focus:ring-inset ${
         disabled
-          ? "cursor-not-allowed text-slate-600"
-          : "hover:bg-slate-800"
+          ? "cursor-not-allowed text-text-disabled"
+          : "hover:bg-hover"
       }`}
     >
-      <span className={`mt-0.5 shrink-0 ${disabled ? "text-slate-700" : "text-emerald-400"}`}>
+      <span className={`mt-0.5 shrink-0 ${disabled ? "text-text-disabled" : "text-accent-icon"}`}>
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-medium text-slate-100">
+        <span className={`block text-caption font-medium ${disabled ? "text-text-disabled" : "text-text-strong"}`}>
           {busy ? "Resolving previous revision..." : label}
         </span>
         {(disabled ? disabledReason : description) && (
           <span
-            className={`mt-0.5 block text-[10px] leading-4 ${
-              disabled ? "text-slate-600" : "text-slate-500"
+            className={`mt-0.5 block text-micro leading-4 ${
+              disabled ? "text-text-disabled" : "text-text-faint"
             }`}
           >
             {disabled ? disabledReason : description}
@@ -165,45 +165,45 @@ export function BlameCommitPopover({
       role="menu"
       aria-label="Blame line actions"
       style={{ left: position.left, top: position.top }}
-      className="fixed z-[80] w-80 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border border-slate-700 bg-[var(--tine-panel)] py-1 text-xs text-slate-200 shadow-2xl"
+      className="fixed z-[80] w-80 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(event) => event.preventDefault()}
     >
       {uncommitted ? (
-        <div className="border-b border-slate-800 px-3 py-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+        <div className="border-b border-border px-3 py-2">
+          <div className="flex items-center gap-1.5 text-caption font-semibold text-warning-text">
             <User className="h-3.5 w-3.5" />
             Uncommitted Changes
           </div>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="mt-1 text-caption text-text-muted">
             This line is not part of any commit. Author, SHA and commit time are
             intentionally not shown.
           </p>
-          <div className="mt-1.5 space-y-0.5 font-mono text-[10px] text-slate-400">
+          <div className="mt-1.5 space-y-0.5 font-mono text-micro text-text-muted">
             <div className="break-all">Path: {row.origin?.path ?? ""}</div>
             <div>Original line: {row.line.originalLineNo}</div>
             <div>Current line: {row.line.finalLineNo}</div>
           </div>
         </div>
       ) : (
-        <div className="border-b border-slate-800 px-3 py-2">
-          <div className="break-all font-mono text-[10px] text-emerald-300">
+        <div className="border-b border-border px-3 py-2">
+          <div className="break-all font-mono text-micro text-accent-text">
             {commit!.oid}
           </div>
-          <div className="mt-0.5 text-[12px] font-medium text-slate-100">
+          <div className="mt-0.5 text-xs font-medium text-text-strong">
             {commit!.summary || "(no commit message)"}
           </div>
-          <div className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+          <div className="mt-1 space-y-0.5 text-caption text-text-muted">
             <div className="break-all">
               {commit!.authorName}{" "}
-              <span className="text-slate-500">&lt;{commit!.authorEmail}&gt;</span>
+              <span className="text-text-faint">&lt;{commit!.authorEmail}&gt;</span>
             </div>
             <div title={formatBlameDateTime(commit!.authorTime)}>
               {formatBlameDateTime(commit!.authorTime)}
             </div>
-            <div className="break-all font-mono text-[10px] text-slate-500">
+            <div className="break-all font-mono text-micro text-text-faint">
               Path at commit: {row.origin?.path ?? ""}
             </div>
-            <div className="font-mono text-[10px] text-slate-500">
+            <div className="font-mono text-micro text-text-faint">
               Original line: {row.line.originalLineNo} · Current line:{" "}
               {row.line.finalLineNo}
             </div>
@@ -211,7 +211,7 @@ export function BlameCommitPopover({
         </div>
       )}
 
-      <div className="border-b border-slate-800">
+      <div className="border-b border-border">
         <ActionButton
           icon={<Copy className="h-3.5 w-3.5" />}
           label="Copy Line"
@@ -226,7 +226,7 @@ export function BlameCommitPopover({
           onClick={() => onCopySha(commit!.oid)}
         />
       </div>
-      <div className="border-b border-slate-800">
+      <div className="border-b border-border">
         <ActionButton
           icon={<ExternalLink className="h-3.5 w-3.5" />}
           label="Show Commit"
@@ -269,7 +269,7 @@ export function BlameCommitPopover({
           />
         )}
       </div>
-      <div className="px-3 py-1.5 font-mono text-[10px] text-slate-500">
+      <div className="px-3 py-1.5 font-mono text-micro text-text-faint">
         Line {row.line.finalLineNo}
         {row.line.eol === "\r\n" ? " · CRLF" : row.line.eol === "" ? " · no trailing newline" : ""}
       </div>

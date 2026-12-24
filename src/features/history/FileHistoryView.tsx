@@ -308,14 +308,14 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Workspace header */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-1.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-panel px-3 py-1.5 text-xs">
         <button
           type="button"
           onClick={closeHistoryWorkspace}
           title={`Back to ${workspace.source.view === "graph" ? "Commit History" : "Local Changes"}`}
-          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200 hover:border-slate-600 hover:text-white"
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-text hover:bg-control-hover hover:text-text-strong"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
@@ -325,7 +325,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
           onClick={() => setCollapsed((value) => !value)}
           title={collapsed ? "Show File History panel" : "Collapse File History panel"}
           aria-label={collapsed ? "Show File History panel" : "Collapse File History panel"}
-          className="shrink-0 rounded border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:border-slate-600 hover:text-white"
+          className="shrink-0 rounded border border-border bg-control-bg p-1 text-text-muted hover:border-border-strong hover:text-text-strong"
         >
           {collapsed ? (
             <PanelLeftOpen className="h-3.5 w-3.5" />
@@ -335,26 +335,26 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <HistoryIcon className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <HistoryIcon className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
             <span
-              className="truncate font-mono text-[12px] font-medium text-slate-100"
+              className="truncate font-mono text-xs font-medium text-text-strong"
               title={workspace.displayPath}
             >
               {workspace.displayPath}
             </span>
             {workspace.renameNotice && (
               <span
-                className="hidden min-w-0 truncate rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200 md:inline"
+                className="hidden min-w-0 truncate rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text md:inline"
                 title={workspace.renameNotice}
               >
                 {workspace.renameNotice}
               </span>
             )}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-micro text-text-faint">
             <span>
               {workspace.fromHead && headOid === workspace.start.oid ? "History from HEAD" : "History at commit"}{" "}
-              <span className="font-mono text-slate-400">
+              <span className="font-mono text-text-muted">
                 {workspace.start.oid.slice(0, 7)}
               </span>
             </span>
@@ -367,7 +367,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
               </span>
             )}
             {workspace.worktreeDirty && (
-              <span className="text-amber-300">
+              <span className="text-warning-text">
                 Working tree has uncommitted changes (not part of committed history)
               </span>
             )}
@@ -378,7 +378,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
             type="button"
             onClick={() => switchHistoryToHead(repoId)}
             title="Start file history from current HEAD (same path)"
-            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-emerald-500/50 hover:text-white"
+            className="shrink-0 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:border-accent-border hover:text-text-strong"
           >
             History from HEAD
           </button>
@@ -391,11 +391,11 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
           <>
             <div
               style={{ width: leftWidth }}
-              className="flex min-h-0 shrink-0 flex-col border-r border-slate-800"
+              className="flex min-h-0 shrink-0 flex-col border-r border-border"
             >
-              <div className="flex shrink-0 items-center justify-between border-b border-slate-800/70 bg-slate-900/40 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+              <div className="flex shrink-0 items-center justify-between border-b border-border bg-surface-subtle px-2.5 py-1 text-caption font-semibold tracking-wide text-text-muted uppercase">
                 <span>File History</span>
-                <span className="font-mono text-[10px] font-normal normal-case text-slate-500">
+                <span className="font-mono text-micro font-normal normal-case text-text-faint">
                   {entries.length.toLocaleString()}
                   {hasNextPage ? "+" : ""}
                 </span>
@@ -432,7 +432,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
               aria-label="Resize File History panel"
               onPointerDown={startResize}
               title="Drag to resize File History panel"
-              className="w-1 shrink-0 cursor-col-resize bg-slate-800/50 transition-colors hover:bg-emerald-500/40"
+              className="w-1 shrink-0 cursor-col-resize bg-border-subtle transition-colors hover:bg-accent"
             />
           </>
         )}
@@ -481,7 +481,7 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
             </div>
           )}
           {selectedEntry && workspace.activeTab !== "blame" && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800/70 bg-slate-950/40 px-3 py-0.5 text-[10px] text-slate-600">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-chrome px-3 py-0.5 text-micro text-text-faint">
               <span className="truncate font-mono" title={historyEntryPathLabel(selectedEntry)}>
                 {historyEntryPathLabel(selectedEntry)}
               </span>

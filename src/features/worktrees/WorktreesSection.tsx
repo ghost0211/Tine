@@ -76,24 +76,24 @@ function WorktreeStatusDot({ entry }: { entry: WorktreeEntry }) {
     return (
       <AlertTriangle
         size={12}
-        className="shrink-0 text-rose-400"
+        className="shrink-0 text-danger-icon"
         aria-label="Worktree issue"
       />
     );
   }
   if (entry.hasConflicts) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-rose-400" title="Conflicts" />;
+    return <span className="h-2 w-2 shrink-0 rounded-full bg-danger-solid" title="Conflicts" />;
   }
   if (entry.isDirty || entry.operationInProgress) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title="Uncommitted changes" />;
+    return <span className="h-2 w-2 shrink-0 rounded-full bg-warning-solid" title="Uncommitted changes" />;
   }
   if (entry.isBare) {
-    return <span className="h-2 w-2 shrink-0 rounded-full border border-sky-400" title="Bare" />;
+    return <span className="h-2 w-2 shrink-0 rounded-full border border-info-icon" title="Bare" />;
   }
   if (entry.isCurrent) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" title="Current worktree" />;
+    return <span className="h-2 w-2 shrink-0 rounded-full bg-success-solid" title="Current worktree" />;
   }
-  return <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400/80" title="Clean" />;
+  return <span className="h-2 w-2 shrink-0 rounded-full bg-info-solid/80" title="Clean" />;
 }
 
 const MENU_MARGIN = 8;
@@ -201,7 +201,7 @@ function WorktreeContextMenu({
   }, []);
 
   const itemClass =
-    "flex w-full items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-slate-800 focus:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40";
+    "flex w-full items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-hover focus:bg-hover disabled:cursor-not-allowed disabled:opacity-40";
   const run = (fn: () => void) => {
     fn();
     onClose();
@@ -213,19 +213,19 @@ function WorktreeContextMenu({
       role="menu"
       aria-label={`Worktree ${worktreeFolderName(entry.path)} actions`}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-[70] w-60 overflow-hidden rounded-lg border border-slate-700 bg-[var(--tine-panel)] py-1 text-xs text-slate-200 shadow-2xl"
+      className="fixed z-[70] w-60 overflow-hidden rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="border-b border-slate-800 px-3 py-1.5">
-        <div className="truncate font-medium text-slate-100">
+      <div className="border-b border-border px-3 py-1.5">
+        <div className="truncate font-medium text-text-strong">
           {worktreePrimaryLabel(entry)}
         </div>
-        <div className="truncate font-mono text-[10px] text-slate-500" title={entry.path}>
+        <div className="truncate font-mono text-micro text-text-faint" title={entry.path}>
           {entry.path}
         </div>
       </div>
       <button type="button" role="menuitem" onClick={() => run(onDetails)} className={itemClass}>
-        <Info className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+        <Info className="h-3.5 w-3.5 shrink-0 text-info-icon" />
         View Details…
       </button>
       <button
@@ -236,7 +236,7 @@ function WorktreeContextMenu({
         onClick={() => run(onOpenInTab)}
         className={itemClass}
       >
-        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
         {entry.isOpenInTine && !entry.isCurrent ? "Switch to Tab" : "Open in New Tab"}
       </button>
       {entry.headOid && !entry.isCorrupt && (
@@ -246,11 +246,11 @@ function WorktreeContextMenu({
           onClick={() => run(onCreateFromHere)}
           className={itemClass}
         >
-          <Plus className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+          <Plus className="h-3.5 w-3.5 shrink-0 text-info-icon" />
           Create Worktree from HEAD…
         </button>
       )}
-      <div className="my-1 border-t border-slate-800" />
+      <div className="my-1 border-t border-border" />
       {!entry.isLocked ? (
         <button
           type="button"
@@ -260,7 +260,7 @@ function WorktreeContextMenu({
           onClick={() => run(onLock)}
           className={itemClass}
         >
-          <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <Lock className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
           Lock…
         </button>
       ) : (
@@ -272,7 +272,7 @@ function WorktreeContextMenu({
           onClick={() => run(onUnlock)}
           className={itemClass}
         >
-          <Unlock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <Unlock className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
           Unlock…
         </button>
       )}
@@ -284,7 +284,7 @@ function WorktreeContextMenu({
         onClick={() => run(onMove)}
         className={itemClass}
       >
-        <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         Move…
       </button>
       <button
@@ -295,12 +295,12 @@ function WorktreeContextMenu({
         onClick={() => run(onRemove)}
         className={itemClass}
       >
-        <Trash2 className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+        <Trash2 className="h-3.5 w-3.5 shrink-0 text-danger-icon" />
         Remove…
       </button>
-      <div className="my-1 border-t border-slate-800" />
+      <div className="my-1 border-t border-border" />
       <button type="button" role="menuitem" onClick={() => run(onCopyPath)} className={itemClass}>
-        <Copy className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <Copy className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         Copy Path
       </button>
       <button
@@ -310,7 +310,7 @@ function WorktreeContextMenu({
         onClick={() => run(onReveal)}
         className={itemClass}
       >
-        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-info-icon" />
         Reveal in File Manager
       </button>
     </div>
@@ -421,16 +421,16 @@ export function WorktreesSection({
 
   return (
     <section className="mb-2">
-      <div className="flex items-center px-2 text-slate-400">
+      <div className="flex items-center px-2 text-text-muted">
         <button
           type="button"
           onClick={() => onToggle(!expanded)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           <span className="truncate">Worktrees</span>
-          <span className="ml-auto mr-1 text-[10px] font-normal text-slate-500">
+          <span className="ml-auto mr-1 text-micro font-normal text-text-faint">
             {worktrees.length}
           </span>
         </button>
@@ -446,13 +446,13 @@ export function WorktreesSection({
             onToggle(true);
             setShowPrune(true);
           }}
-          className={`relative rounded p-1 hover:bg-slate-800 ${
-            staleCount > 0 ? "text-rose-300 hover:text-rose-200" : "hover:text-amber-300"
+          className={`relative rounded p-1 hover:bg-hover ${
+            staleCount > 0 ? "text-danger-text" : "hover:text-warning-text"
           }`}
         >
           <Trash2 size={12} />
           {staleCount > 0 && (
-            <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-rose-400" />
+            <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-danger-solid" />
           )}
         </button>
         <button
@@ -460,9 +460,9 @@ export function WorktreesSection({
           title="Refresh worktrees"
           aria-label="Refresh worktrees"
           onClick={onRefresh}
-          className="rounded p-1 hover:bg-slate-800 hover:text-white"
+          className="rounded p-1 hover:bg-hover hover:text-text-strong"
         >
-          <RefreshCw size={12} className={isFetching ? "animate-spin text-emerald-400" : ""} />
+          <RefreshCw size={12} className={isFetching ? "animate-spin text-accent-icon" : ""} />
         </button>
         <button
           type="button"
@@ -473,7 +473,7 @@ export function WorktreesSection({
             setCreateInitial(null);
             setShowCreate(true);
           }}
-          className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300"
+          className="rounded p-1 hover:bg-hover hover:text-accent-text"
         >
           <Plus size={14} />
         </button>
@@ -482,13 +482,13 @@ export function WorktreesSection({
       {expanded && (
         <ul className="space-y-0.5 px-1.5">
           {isLoading && worktrees.length === 0 ? (
-            <li className="px-3 py-1 text-[11px] text-slate-500">Loading worktrees…</li>
+            <li className="px-3 py-1 text-caption text-text-faint">Loading worktrees…</li>
           ) : error ? (
-            <li className="px-3 py-1 text-[11px] text-rose-300">
+            <li className="px-3 py-1 text-caption text-danger-text">
               Unable to load worktrees. Press F5 to retry.
             </li>
           ) : worktrees.length === 0 ? (
-            <li className="px-3 py-1 text-[11px] text-slate-500 italic">None</li>
+            <li className="px-3 py-1 text-caption text-text-faint italic">None</li>
           ) : (
             worktrees.map((entry) => {
               const label = worktreePrimaryLabel(entry);
@@ -506,35 +506,35 @@ export function WorktreesSection({
                   onDoubleClick={() => {
                     if (entry.actions.openInTab.enabled) void openWorktree(entry);
                   }}
-                  className={`group flex items-center gap-1.5 rounded px-2 py-1 text-xs focus-within:bg-slate-800 hover:bg-slate-800 ${
+                  className={`group flex items-center gap-1.5 rounded px-2 py-1 text-xs focus-within:bg-hover hover:bg-hover ${
                     entry.isCurrent
-                      ? "bg-emerald-500/15 text-emerald-200"
-                      : "text-slate-300"
+                      ? "bg-selected text-accent-text"
+                      : "text-text-secondary"
                   }`}
                 >
                   <WorktreeStatusDot entry={entry} />
                   <button
                     type="button"
                     onClick={() => setDetailPath(entry.path)}
-                    className="min-w-0 flex-1 text-left hover:text-white"
+                    className="min-w-0 flex-1 text-left hover:text-text-strong"
                   >
                     <div className="flex min-w-0 items-center gap-1">
                       <span className="truncate font-medium">{label}</span>
                       {entry.isLocked && (
-                        <Lock size={10} className="shrink-0 text-amber-400" aria-label="Locked" />
+                        <Lock size={10} className="shrink-0 text-warning-icon" aria-label="Locked" />
                       )}
                       {entry.isMain && (
-                        <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[8px] font-semibold text-sky-300 uppercase">
+                        <span className="shrink-0 rounded bg-info-soft px-1 text-[8px] font-semibold text-info-text uppercase">
                           Main
                         </span>
                       )}
                       {!entry.isCurrent && entry.isOpenInTine && (
-                        <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[8px] font-semibold text-emerald-300 uppercase">
+                        <span className="shrink-0 rounded bg-accent-soft px-1 text-[8px] font-semibold text-accent-text uppercase">
                           Open
                         </span>
                       )}
                     </div>
-                    <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-slate-500">
+                    <div className="flex min-w-0 items-center gap-1.5 text-micro text-text-faint">
                       <FolderGit2 size={10} className="shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{folder}</span>
                       {entry.headOid && (
@@ -551,7 +551,7 @@ export function WorktreesSection({
                         title={entry.isOpenInTine ? "Switch to tab" : "Open in new tab"}
                         aria-label={`Open worktree ${folder}`}
                         onClick={() => void openWorktree(entry)}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-emerald-300"
+                        className="rounded p-1 text-text-muted hover:bg-active hover:text-accent-text"
                       >
                         <ExternalLink size={12} />
                       </button>
@@ -561,7 +561,7 @@ export function WorktreesSection({
                       title="Worktree details"
                       aria-label={`Inspect worktree ${folder}`}
                       onClick={() => setDetailPath(entry.path)}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-white"
+                      className="rounded p-1 text-text-muted hover:bg-active hover:text-text-strong"
                     >
                       <Info size={12} />
                     </button>

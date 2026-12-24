@@ -153,30 +153,30 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="rebase-plan-title"
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-2xl"
       >
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-800 px-4 py-3">
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-3">
           <div className="min-w-0">
-            <h2 id="rebase-plan-title" className="text-sm font-semibold text-white">
+            <h2 id="rebase-plan-title" className="text-sm font-semibold text-text-strong">
               Interactive Rebase Plan
             </h2>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-              <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-200">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-muted">
+              <span className="rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 font-medium text-accent-text">
                 Branch: {plan.headBranch}
               </span>
               <span>
                 Base:{" "}
-                <span className="font-mono text-slate-300">{plan.baseShortOid}</span>{" "}
-                <span className="text-slate-300">{plan.baseSubject || "(no subject)"}</span>
+                <span className="font-mono text-text-secondary">{plan.baseShortOid}</span>{" "}
+                <span className="text-text-secondary">{plan.baseSubject || "(no subject)"}</span>
               </span>
               <span>
                 Rewriting{" "}
-                <span className="font-medium text-slate-200">{entries.length}</span>{" "}
+                <span className="font-medium text-text">{entries.length}</span>{" "}
                 commit{entries.length === 1 ? "" : "s"} after base
               </span>
             </div>
@@ -186,15 +186,15 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
             onClick={() => void handleCancel()}
             disabled={busy}
             aria-label="Cancel rebase plan"
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-100">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <div className="mb-3 flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
             <p>
               Rewriting history creates new commit IDs after{" "}
               <span className="font-mono">{plan.baseShortOid}</span>. Commits already pushed
@@ -206,7 +206,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
           {localError && (
             <div
               role="alert"
-              className="mb-3 rounded-md border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-100"
+              className="mb-3 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text"
             >
               {localError}
             </div>
@@ -214,9 +214,9 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
 
           {!confirming ? (
             <>
-              <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+              <div className="mb-2 flex items-center justify-between text-caption text-text-muted">
                 <span>
-                  Drag rows or use <kbd className="rounded bg-slate-800 px-1">Alt+↑/↓</kbd>{" "}
+                  Drag rows or use <kbd className="rounded bg-surface-subtle px-1">Alt+↑/↓</kbd>{" "}
                   to reorder. Git executes the plan from top to bottom; the top commit is
                   applied first.
                 </span>
@@ -227,7 +227,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
               </div>
 
               {entries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-700 py-10 text-xs text-slate-500">
+                <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong py-10 text-xs text-text-faint">
                   <p>No commits are included in this rebase range.</p>
                 </div>
               ) : (
@@ -251,22 +251,22 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                         onDrop={(event) => handleDrop(event, index)}
                         onDragEnd={handleDragEnd}
                         onKeyDown={(event) => handleRowKeyDown(event, index)}
-                        className={`group flex items-center gap-2 rounded-md border border-l-4 border-slate-800 bg-slate-900/70 px-2.5 py-2 text-xs transition focus:outline-none focus:ring-1 focus:ring-sky-500/70 ${
+                        className={`group flex items-center gap-2 rounded-md border border-l-4 border-border bg-surface px-2.5 py-2 text-xs transition focus:outline-none focus:ring-1 focus:ring-focus-ring ${
                           meta.rowAccentClass
-                        } ${entry.action === "drop" ? "bg-rose-950/25" : ""} ${
-                          invalidLeading ? "border-rose-500/70 ring-1 ring-rose-500/50" : ""
+                        } ${entry.action === "drop" ? "bg-danger-soft" : ""} ${
+                          invalidLeading ? "border-danger-border ring-1 ring-danger-border" : ""
                         } ${dragging ? "opacity-50" : ""} ${
-                          dropTarget ? "ring-1 ring-sky-400/70" : ""
+                          dropTarget ? "ring-1 ring-info-solid" : ""
                         }`}
                       >
                         <span
-                          className="cursor-grab text-slate-600 group-hover:text-slate-300"
+                          className="cursor-grab text-text-faint group-hover:text-text-secondary"
                           title="Drag to reorder"
                           aria-hidden="true"
                         >
                           <GripVertical className="h-4 w-4" />
                         </span>
-                        <span className="w-5 shrink-0 text-right font-mono text-[10px] text-slate-500">
+                        <span className="w-5 shrink-0 text-right font-mono text-micro text-text-faint">
                           {index + 1}
                         </span>
 
@@ -279,49 +279,48 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                               event.target.value as RebaseTodoAction,
                             )
                           }
-                          className={`w-24 shrink-0 appearance-none rounded border px-1.5 py-1 font-mono text-[11px] font-semibold outline-none focus:ring-1 focus:ring-sky-400 ${meta.badgeClass}`}
+                          className={`w-24 shrink-0 appearance-none rounded border px-1.5 py-1 font-mono text-caption font-semibold outline-none focus:ring-1 focus:ring-focus-ring ${meta.badgeClass}`}
                         >
                           {REBASE_ACTIONS.map((action) => (
                             <option
                               key={action}
                               value={action}
-                              className="bg-slate-900 text-slate-100"
                             >
                               {REBASE_ACTION_META[action].shortLabel}
                             </option>
                           ))}
                         </select>
 
-                        <span className="w-16 shrink-0 font-mono text-[11px] text-slate-500">
+                        <span className="w-16 shrink-0 font-mono text-caption text-text-faint">
                           {entry.shortOid}
                         </span>
 
                         <div className="min-w-0 flex-1">
                           <div
-                            className={`truncate text-slate-100 ${
+                            className={`truncate text-text ${
                               entry.action === "drop"
-                                ? "text-rose-200/80 line-through"
+                                ? "text-danger-text/80 line-through"
                                 : ""
                             }`}
                             title={entry.subject}
                           >
                             {entry.subject || "(no commit message)"}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
-                            <span className="text-slate-500">{meta.description}</span>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-micro">
+                            <span className="text-text-faint">{meta.description}</span>
                             {(entry.action === "reword" || entry.action === "squash") && (
-                              <span className="text-sky-300/80">
+                              <span className="text-info-text">
                                 Message editor opens when Git reaches this step
                               </span>
                             )}
                             {entry.action === "drop" && (
-                              <span className="inline-flex items-center gap-1 font-medium text-rose-300">
+                              <span className="inline-flex items-center gap-1 font-medium text-danger-text">
                                 <AlertTriangle className="h-3 w-3" />
                                 Commit will be removed
                               </span>
                             )}
                             {invalidLeading && (
-                              <span className="font-medium text-rose-300">
+                              <span className="font-medium text-danger-text">
                                 First kept commit cannot be squash/fixup
                               </span>
                             )}
@@ -335,7 +334,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                             onClick={() => move(index, index - 1)}
                             title="Move up (Alt+↑)"
                             aria-label={`Move ${entry.shortOid} up`}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-white disabled:opacity-30"
+                            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-30"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -345,7 +344,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                             onClick={() => move(index, index + 1)}
                             title="Move down (Alt+↓)"
                             aria-label={`Move ${entry.shortOid} down`}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-white disabled:opacity-30"
+                            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-30"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -358,48 +357,48 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
             </>
           ) : (
             <div className="space-y-3">
-              <h3 className="text-xs font-semibold tracking-wide text-slate-200 uppercase">
+              <h3 className="text-xs font-semibold tracking-wide text-text uppercase">
                 Confirm History Rewrite
               </h3>
               <div className="grid grid-cols-3 gap-2 text-xs">
-                <div className="rounded-md border border-slate-800 bg-slate-900/70 p-2.5">
-                  <div className="text-[10px] text-slate-500 uppercase">Branch</div>
-                  <div className="mt-0.5 truncate font-medium text-slate-100">
+                <div className="rounded-md border border-border bg-surface p-2.5">
+                  <div className="text-micro text-text-faint uppercase">Branch</div>
+                  <div className="mt-0.5 truncate font-medium text-text">
                     {plan.headBranch}
                   </div>
                 </div>
-                <div className="rounded-md border border-slate-800 bg-slate-900/70 p-2.5">
-                  <div className="text-[10px] text-slate-500 uppercase">Base commit</div>
-                  <div className="mt-0.5 truncate font-mono text-slate-100">
+                <div className="rounded-md border border-border bg-surface p-2.5">
+                  <div className="text-micro text-text-faint uppercase">Base commit</div>
+                  <div className="mt-0.5 truncate font-mono text-text">
                     {plan.baseShortOid}{" "}
-                    <span className="font-sans text-slate-400">
+                    <span className="font-sans text-text-muted">
                       {plan.baseSubject}
                     </span>
                   </div>
                 </div>
-                <div className="rounded-md border border-slate-800 bg-slate-900/70 p-2.5">
-                  <div className="text-[10px] text-slate-500 uppercase">Resulting commits</div>
-                  <div className="mt-0.5 font-medium text-slate-100">
+                <div className="rounded-md border border-border bg-surface p-2.5">
+                  <div className="text-micro text-text-faint uppercase">Resulting commits</div>
+                  <div className="mt-0.5 font-medium text-text">
                     {validation.keptCount} kept · {validation.droppedCount} dropped
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-md border border-slate-800 bg-slate-900/60 p-3 text-[11px] text-slate-300">
-                <p className="mb-1 font-semibold text-slate-200">Planned actions</p>
-                <p className="font-mono text-slate-400">
+              <div className="rounded-md border border-border bg-surface p-3 text-caption text-text-secondary">
+                <p className="mb-1 font-semibold text-text">Planned actions</p>
+                <p className="font-mono text-text-muted">
                   {REBASE_ACTIONS.map(
                     (action) => `${counts[action]} ${REBASE_ACTION_META[action].shortLabel}`,
                   ).join(" · ")}
                 </p>
                 {counts.edit > 0 && (
-                  <p className="mt-1.5 text-violet-200">
+                  <p className="mt-1.5 text-purple-text">
                     {counts.edit} edit pause{counts.edit === 1 ? "" : "s"} will stop the
                     rebase so you can amend before continuing.
                   </p>
                 )}
                 {(counts.reword > 0 || counts.squash > 0) && (
-                  <p className="mt-1 text-sky-200">
+                  <p className="mt-1 text-info-text">
                     The built-in commit message editor will open for reword and squash
                     steps.
                   </p>
@@ -407,13 +406,13 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
               </div>
 
               {droppedEntries.length > 0 && (
-                <div className="rounded-md border border-rose-500/40 bg-rose-950/35 p-3 text-[11px] text-rose-100">
-                  <p className="flex items-center gap-1.5 font-semibold text-rose-200">
+                <div className="rounded-md border border-danger-border bg-danger-soft p-3 text-caption text-danger-text">
+                  <p className="flex items-center gap-1.5 font-semibold text-danger-text">
                     <AlertTriangle className="h-3.5 w-3.5" />
                     {droppedEntries.length} commit
                     {droppedEntries.length === 1 ? "" : "s"} will be dropped
                   </p>
-                  <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] text-rose-200/90">
+                  <ul className="mt-1.5 space-y-0.5 font-mono text-caption text-danger-text/90">
                     {droppedEntries.map((entry) => (
                       <li key={entry.oid} className="truncate">
                         {entry.shortOid} {entry.subject}
@@ -424,7 +423,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
               )}
 
               {!validation.valid && (
-                <div className="rounded-md border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-100">
+                <div className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text">
                   {validation.errors.map((error) => (
                     <p key={error}>{error}</p>
                   ))}
@@ -434,23 +433,23 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
               {validation.warnings.map((warning) => (
                 <div
                   key={warning}
-                  className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-100"
+                  className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text"
                 >
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                   <span>{warning}</span>
                 </div>
               ))}
 
-              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-200 select-none">
+              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-surface p-3 text-xs text-text select-none">
                 <input
                   type="checkbox"
                   checked={confirmed}
                   onChange={(event) => setConfirmed(event.target.checked)}
-                  className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                  className="mt-0.5 h-3.5 w-3.5 accent-accent"
                 />
                 <span>
                   I understand this rewrites the history of{" "}
-                  <span className="font-semibold text-white">{plan.headBranch}</span>{" "}
+                  <span className="font-semibold text-text-strong">{plan.headBranch}</span>{" "}
                   after <span className="font-mono">{plan.baseShortOid}</span>. Tine
                   will not force-push automatically.
                 </span>
@@ -459,18 +458,18 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
           )}
         </div>
 
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/70 px-4 py-3">
-          <div className="min-w-0 text-[11px]">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-chrome px-4 py-3">
+          <div className="min-w-0 text-caption">
             {validation.errors.length > 0 ? (
-              <span className="text-rose-300">{validation.errors.join(" ")}</span>
+              <span className="text-danger-text">{validation.errors.join(" ")}</span>
             ) : validation.droppedCount > 0 ? (
-              <span className="inline-flex items-center gap-1 text-amber-300">
+              <span className="inline-flex items-center gap-1 text-warning-text">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 {validation.droppedCount} commit
                 {validation.droppedCount === 1 ? "" : "s"} will be dropped
               </span>
             ) : (
-              <span className="text-slate-400">
+              <span className="text-text-muted">
                 Plan ready · {entries.length} commit{entries.length === 1 ? "" : "s"}
               </span>
             )}
@@ -480,7 +479,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
               type="button"
               disabled={busy}
               onClick={() => void handleCancel()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover disabled:opacity-50"
             >
               {cancelling && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Cancel
@@ -494,7 +493,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                     setConfirming(false);
                     setConfirmed(false);
                   }}
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                  className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover disabled:opacity-50"
                 >
                   Back to Plan
                 </button>
@@ -502,7 +501,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                   type="button"
                   disabled={!validation.valid || !confirmed || busy}
                   onClick={() => void handleSubmit()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-danger-solid px-3.5 py-1.5 text-xs font-semibold text-danger-fg transition hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
                 >
                   {submitting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -520,7 +519,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                   setConfirming(true);
                   setConfirmed(false);
                 }}
-                className="rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                className="rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
               >
                 Review & Start...
               </button>

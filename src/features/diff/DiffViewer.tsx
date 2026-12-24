@@ -13,8 +13,14 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { statusBadgeMeta } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
+import {
+  diffHunkRowHeight,
+  diffLineNumberWidth,
+  diffLineRowHeight,
+} from "@/lib/layoutMetrics";
 import { formatLfsBytes, formatLfsSizeDelta, formatShortLfsOid } from "@/lib/lfsModel";
 import type { DiffLine, DiffTarget, FileDiff } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import { usePatchControls } from "./usePatchControls";
 import { buildSplitRows, buildUnifiedRows } from "./diffRows";
@@ -50,26 +56,26 @@ function formatBytes(bytes: number): string {
 function lineBgClass(kind: DiffLine["kind"]): string {
   switch (kind) {
     case "addition":
-      return "bg-emerald-500/12 text-emerald-100";
+      return "bg-diff-add-bg text-diff-add-text";
     case "deletion":
-      return "bg-rose-500/12 text-rose-100";
+      return "bg-diff-del-bg text-diff-del-text";
     case "noNewline":
-      return "bg-slate-900/80 text-slate-500 italic";
+      return "bg-surface-subtle text-text-faint italic";
     default:
-      return "text-slate-300";
+      return "text-diff-context-text";
   }
 }
 
 function lineSign(kind: DiffLine["kind"]): { char: string; cls: string } {
   switch (kind) {
     case "addition":
-      return { char: "+", cls: "text-emerald-400" };
+      return { char: "+", cls: "text-diff-add-sign" };
     case "deletion":
-      return { char: "-", cls: "text-rose-400" };
+      return { char: "-", cls: "text-diff-del-sign" };
     case "noNewline":
-      return { char: "\\", cls: "text-slate-600" };
+      return { char: "\\", cls: "text-diff-lineno" };
     default:
-      return { char: " ", cls: "text-slate-600" };
+      return { char: " ", cls: "text-diff-lineno" };
   }
 }
 
@@ -94,6 +100,13 @@ export function DiffViewer({
   const diffViewMode = useUiStore(
     (s) => s.workspaces[repoId]?.diffViewMode ?? "unified",
   );
+  const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
+  const uiFontSize = useSettingsStore((s) => s.appearance.uiFontSize);
+  const lineHeight = diffLineRowHeight(codeFontSize);
+  const hunkHeight = diffHunkRowHeight(codeFontSize, uiFontSize);
+  const unifiedGutterWidth = diffLineNumberWidth(codeFontSize, false);
+  const splitGutterWidth = diffLineNumberWidth(codeFontSize, true);
+
   const setDiffViewMode = (mode: "unified" | "split") =>
     useUiStore.getState().updateWorkspace(repoId, { diffViewMode: mode });
 
@@ -147,14 +160,19 @@ export function DiffViewer({
   const virtualizer = useVirtualizer({
     count: activeRows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (idx) => (activeRows[idx]?.kind === "hunk" ? 28 : 21),
+    estimateSize: (idx) =>
+      activeRows[idx]?.kind === "hunk" ? hunkHeight : lineHeight,
     overscan: 24,
   });
 
+  useEffect(() => {
+    virtualizer.measure();
+  }, [lineHeight, hunkHeight, virtualizer]);
+
   if (!target && !history) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-500">
-        <FileCode2 className="h-8 w-8 text-slate-700" />
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-xs text-text-faint">
+        <FileCode2 className="h-8 w-8 text-text-disabled" />
         <p>{emptyMessage}</p>
       </div>
     );
@@ -167,34 +185,35 @@ export function DiffViewer({
 
   const badge = diff ? statusBadgeMeta(diff.status) : null;
   const hasFileActions = Boolean(onOpenFileHistory || onOpenBlame);
+  const lineNumFontSize = `${Math.max(10, codeFontSize - 1)}px`;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Diff file header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-1.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-panel px-3 py-1.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {badge && (
             <span
-              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-micro font-bold ${badge.className}`}
             >
               {badge.label}
             </span>
           )}
           <span
-            className="truncate font-mono text-[12px] text-slate-200"
+            className="truncate font-mono text-xs text-text"
             title={displayPath}
           >
             {displayPath}
           </span>
           {diff && !diff.isBinary && !diff.isTruncated && (
-            <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
-              <span className="text-emerald-400">+{diff.additions}</span>
-              <span className="text-rose-400">-{diff.deletions}</span>
+            <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption">
+              <span className="text-diff-add-sign">+{diff.additions}</span>
+              <span className="text-diff-del-sign">-{diff.deletions}</span>
             </span>
           )}
           {history?.comparisonLabel && (
             <span
-              className="hidden min-w-0 truncate rounded border border-slate-700/70 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400 sm:inline"
+              className="hidden min-w-0 truncate rounded border border-border bg-surface px-1.5 py-0.5 text-micro text-text-muted sm:inline"
               title={history.comparisonLabel}
             >
               {history.comparisonLabel}
@@ -204,7 +223,7 @@ export function DiffViewer({
 
         <div className="flex shrink-0 items-center gap-1.5">
           {hasFileActions && (
-            <div className="flex items-center gap-0.5 rounded border border-slate-700/80 bg-slate-900 p-0.5">
+            <div className="flex items-center gap-0.5 rounded border border-border bg-surface-subtle p-0.5">
               {onOpenFileHistory && (
                 <button
                   type="button"
@@ -212,7 +231,7 @@ export function DiffViewer({
                   disabled={Boolean(historyDisabledReason)}
                   title={historyDisabledReason ?? "Open File History"}
                   aria-label="Open File History"
-                  className="rounded p-1 text-slate-300 transition hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                  className="rounded p-1 text-text-secondary transition hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <HistoryIcon className="h-3.5 w-3.5" />
                 </button>
@@ -224,21 +243,21 @@ export function DiffViewer({
                   disabled={Boolean(blameDisabledReason)}
                   title={blameDisabledReason ?? "Blame this file"}
                   aria-label="Blame this file"
-                  className="rounded p-1 text-slate-300 transition hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                  className="rounded p-1 text-text-secondary transition hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <User className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
           )}
-          <div className="flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900 p-0.5 text-[11px]">
+          <div className="flex items-center gap-1 rounded border border-border bg-surface-subtle p-0.5 text-caption">
             <button
               type="button"
               onClick={() => setDiffViewMode("unified")}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
                 diffViewMode === "unified"
-                  ? "bg-slate-700 font-medium text-white"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-segment-active font-medium text-text-strong shadow-xs"
+                  : "text-text-muted hover:text-text-strong"
               }`}
               title="Unified diff view"
             >
@@ -250,8 +269,8 @@ export function DiffViewer({
               onClick={() => setDiffViewMode("split")}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
                 diffViewMode === "split"
-                  ? "bg-slate-700 font-medium text-white"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-segment-active font-medium text-text-strong shadow-xs"
+                  : "text-text-muted hover:text-text-strong"
               }`}
               title="Side-by-side diff view"
             >
@@ -272,21 +291,21 @@ export function DiffViewer({
         !diff.patchId &&
         !diff.isTruncated &&
         diff.hunks.length > 0 && (
-          <p className="px-3 py-1 text-[11px] text-slate-400">
+          <p className="px-3 py-1 text-caption text-text-muted">
             Line actions are unavailable for this file. Use the file list instead.
           </p>
         )}
 
       {/* LFS pointer metadata card */}
       {diff?.lfsDiff && (
-        <div className="shrink-0 border-b border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px]">
+        <div className="shrink-0 border-b border-info-border bg-info-soft px-3 py-2 text-caption">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+              <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro font-semibold text-info-text">
                 Git LFS Pointer Diff
               </span>
               {diff.lfsDiff.sizeDelta !== null && (
-                <span className="font-mono text-slate-300">
+                <span className="font-mono text-text-secondary">
                   Delta: {formatLfsSizeDelta(diff.lfsDiff.sizeDelta)}
                 </span>
               )}
@@ -295,8 +314,8 @@ export function DiffViewer({
                   <span
                     className={
                       diff.lfsDiff.currentCached
-                        ? "text-emerald-300"
-                        : "text-amber-300"
+                        ? "text-success-text"
+                        : "text-warning-text"
                     }
                   >
                     {diff.lfsDiff.currentCached
@@ -310,29 +329,29 @@ export function DiffViewer({
               onClick={() =>
                 setRawLfsDiffForKey((prev) => (prev === keyStr ? null : keyStr))
               }
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+              className="rounded border border-border-strong bg-control-bg px-2 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
               {showRawLfsDiff ? "Hide Raw Pointer Diff" : "Show Raw Pointer Diff"}
             </button>
           </div>
-          <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 font-mono text-[10px] sm:grid-cols-2">
+          <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 font-mono text-micro sm:grid-cols-2">
             <div>
-              <dt className="text-slate-500">Previous</dt>
-              <dd className="text-slate-300">
+              <dt className="text-text-faint">Previous</dt>
+              <dd className="text-text-secondary">
                 {formatShortLfsOid(diff.lfsDiff.previousOid, 16)} ·{" "}
                 {formatLfsBytes(diff.lfsDiff.previousSize)}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-500">Current</dt>
-              <dd className="text-emerald-200">
+              <dt className="text-text-faint">Current</dt>
+              <dd className="text-success-text">
                 {formatShortLfsOid(diff.lfsDiff.currentOid, 16)} ·{" "}
                 {formatLfsBytes(diff.lfsDiff.currentSize)}
               </dd>
             </div>
           </dl>
           {diff.lfsDiff.note && (
-            <p className="mt-1 text-[10px] text-amber-200">{diff.lfsDiff.note}</p>
+            <p className="mt-1 text-micro text-warning-text">{diff.lfsDiff.note}</p>
           )}
         </div>
       )}
@@ -340,36 +359,37 @@ export function DiffViewer({
       {/* Diff body */}
       <div
         ref={scrollRef}
+        style={{ fontSize: "var(--tine-code-font-size)" }}
         className={
           diff?.lfsDiff && !showRawLfsDiff
             ? "hidden"
-            : "min-h-0 flex-1 overflow-auto font-mono text-[12px]"
+            : "min-h-0 flex-1 overflow-auto font-mono"
         }
       >
         {isLoading ? (
-          <div className="flex h-full items-center justify-center gap-2 font-sans text-xs text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+          <div className="flex h-full items-center justify-center gap-2 font-sans text-xs text-text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
             Loading diff...
           </div>
         ) : error ? (
-          <div className="p-4 font-sans text-xs text-rose-300">
+          <div className="p-4 font-sans text-xs text-danger-text">
             Failed to load diff:{" "}
             {String((error as { message?: string }).message ?? error)}
           </div>
         ) : !diff ? null : diff.isBinary ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 font-sans text-xs text-slate-400">
-            <FileWarning className="h-8 w-8 text-slate-600" />
-            <p className="font-medium text-slate-200">Binary file</p>
-            <p className="text-slate-500">
+          <div className="flex h-full flex-col items-center justify-center gap-2 font-sans text-xs text-text-muted">
+            <FileWarning className="h-8 w-8 text-text-disabled" />
+            <p className="font-medium text-text">Binary file</p>
+            <p className="text-text-faint">
               {diff.totalBytes > 0
                 ? `Size: ${formatBytes(diff.totalBytes)} · Preview unavailable`
                 : "Binary file differs — text preview unavailable"}
             </p>
           </div>
         ) : diff.isTruncated && activeRows.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 font-sans text-xs text-slate-400">
-            <AlertTriangle className="h-8 w-8 text-amber-400" />
-            <p className="font-medium text-slate-200">
+          <div className="flex h-full flex-col items-center justify-center gap-3 font-sans text-xs text-text-muted">
+            <AlertTriangle className="h-8 w-8 text-warning-icon" />
+            <p className="font-medium text-text">
               Large diff ({formatBytes(diff.totalBytes)}) folded to keep the UI
               responsive
             </p>
@@ -377,16 +397,16 @@ export function DiffViewer({
               type="button"
               onClick={loadFull}
               disabled={history?.forceLarge}
-              className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-strong hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {history?.forceLarge ? "Loaded at safety limit" : "Load Full Diff Anyway"}
             </button>
           </div>
         ) : activeRows.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1.5 font-sans text-xs text-slate-500">
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 font-sans text-xs text-text-faint">
             <p>No textual line changes.</p>
             {diff.rawHeaders.length > 0 && (
-              <pre className="mt-1 max-w-xl overflow-x-auto rounded border border-slate-800 bg-slate-900/70 p-2 font-mono text-[11px] text-slate-400">
+              <pre className="mt-1 max-w-xl overflow-x-auto rounded border border-border bg-surface-subtle p-2 font-mono text-caption text-text-muted">
                 {diff.rawHeaders.join("\n")}
               </pre>
             )}
@@ -412,8 +432,9 @@ export function DiffViewer({
                       width: "100%",
                       height: `${vRow.size}px`,
                       transform: `translateY(${vRow.start}px)`,
+                      fontSize: lineNumFontSize,
                     }}
-                    className="flex items-center border-y border-slate-800/90 bg-sky-950/35 px-3 text-[11px] text-sky-300/90 select-none"
+                    className="flex items-center border-y border-border bg-diff-hunk-bg px-3 text-diff-hunk-text select-none"
                   >
                     <span className="mr-auto truncate">{item.header}</span>
                     {!history && patch.hunk(item.hunkIndex)}
@@ -433,15 +454,22 @@ export function DiffViewer({
                       left: 0,
                       width: "100%",
                       height: `${vRow.size}px`,
+                      lineHeight: `${lineHeight}px`,
                       transform: `translateY(${vRow.start}px)`,
                     }}
-                    className={`flex items-center leading-[21px] ${lineBgClass(line.kind)} ${patch.selected(item.hunkIndex, item.lineIndex) ? "ring-1 ring-inset ring-sky-400/60 bg-sky-500/20" : ""}`}
+                    className={`flex items-center ${lineBgClass(line.kind)} ${patch.selected(item.hunkIndex, item.lineIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""}`}
                   >
                     {!history && patch.gutter(item.hunkIndex, item.lineIndex, line)}
-                    <span className="w-11 shrink-0 pr-2 text-right text-[11px] text-slate-600 select-none">
+                    <span
+                      style={{ width: unifiedGutterWidth, fontSize: lineNumFontSize }}
+                      className="shrink-0 pr-2 text-right text-diff-lineno select-none"
+                    >
                       {line.oldLineNo ?? ""}
                     </span>
-                    <span className="w-11 shrink-0 border-r border-slate-800/70 pr-2 text-right text-[11px] text-slate-600 select-none">
+                    <span
+                      style={{ width: unifiedGutterWidth, fontSize: lineNumFontSize }}
+                      className="shrink-0 border-r border-border-subtle pr-2 text-right text-diff-lineno select-none"
+                    >
                       {line.newLineNo ?? ""}
                     </span>
                     <span className={`w-5 shrink-0 text-center select-none ${sign.cls}`}>
@@ -464,20 +492,27 @@ export function DiffViewer({
                     left: 0,
                     width: "100%",
                     height: `${vRow.size}px`,
+                    lineHeight: `${lineHeight}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
-                  className="grid grid-cols-2 leading-[21px]"
+                  className="grid grid-cols-2"
                 >
                   <div
-                    className={`flex min-w-0 items-center border-r border-slate-800 ${
-                      left ? lineBgClass(left.kind) : "bg-slate-950/60"
-                    } ${patch.selected(item.hunkIndex, item.leftIndex) ? "ring-1 ring-inset ring-sky-400/60 bg-sky-500/20" : ""}`}
+                    className={`flex min-w-0 items-center border-r border-border ${
+                      left ? lineBgClass(left.kind) : "bg-diff-empty-bg"
+                    } ${patch.selected(item.hunkIndex, item.leftIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""}`}
                   >
                     {!history && patch.gutter(item.hunkIndex, item.leftIndex, left)}
-                    <span className="w-10 shrink-0 border-r border-slate-800/60 pr-2 text-right text-[11px] text-slate-600 select-none">
+                    <span
+                      style={{ width: splitGutterWidth, fontSize: lineNumFontSize }}
+                      className="shrink-0 border-r border-border-subtle pr-2 text-right text-diff-lineno select-none"
+                    >
                       {left?.oldLineNo ?? ""}
                     </span>
-                    <span className="w-4 shrink-0 text-center text-[11px] select-none">
+                    <span
+                      style={{ fontSize: lineNumFontSize }}
+                      className="w-4 shrink-0 text-center select-none"
+                    >
                       {left ? (
                         <span className={lineSign(left.kind).cls}>
                           {lineSign(left.kind).char}
@@ -491,14 +526,20 @@ export function DiffViewer({
 
                   <div
                     className={`flex min-w-0 items-center ${
-                      right ? lineBgClass(right.kind) : "bg-slate-950/60"
-                    } ${patch.selected(item.hunkIndex, item.rightIndex) ? "ring-1 ring-inset ring-sky-400/60 bg-sky-500/20" : ""}`}
+                      right ? lineBgClass(right.kind) : "bg-diff-empty-bg"
+                    } ${patch.selected(item.hunkIndex, item.rightIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""}`}
                   >
                     {!history && patch.gutter(item.hunkIndex, item.rightIndex, right)}
-                    <span className="w-10 shrink-0 border-r border-slate-800/60 pr-2 text-right text-[11px] text-slate-600 select-none">
+                    <span
+                      style={{ width: splitGutterWidth, fontSize: lineNumFontSize }}
+                      className="shrink-0 border-r border-border-subtle pr-2 text-right text-diff-lineno select-none"
+                    >
                       {right?.newLineNo ?? ""}
                     </span>
-                    <span className="w-4 shrink-0 text-center text-[11px] select-none">
+                    <span
+                      style={{ fontSize: lineNumFontSize }}
+                      className="w-4 shrink-0 text-center select-none"
+                    >
                       {right ? (
                         <span className={lineSign(right.kind).cls}>
                           {lineSign(right.kind).char}
@@ -517,7 +558,7 @@ export function DiffViewer({
       </div>
 
       {diff?.isTruncated && activeRows.length > 0 && (
-        <div className="flex shrink-0 items-center justify-between border-t border-amber-500/30 bg-amber-950/30 px-3 py-1.5 font-sans text-xs text-amber-200">
+        <div className="flex shrink-0 items-center justify-between border-t border-warning-border bg-warning-soft px-3 py-1.5 font-sans text-xs text-warning-text">
           <span>
             {history
               ? "Historical diff is truncated at the configured safety limit."
@@ -527,7 +568,7 @@ export function DiffViewer({
             type="button"
             onClick={loadFull}
             disabled={history?.forceLarge}
-            className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded border border-warning-border bg-surface px-2 py-0.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {history?.forceLarge ? "Loaded" : "Load Full Diff"}
           </button>

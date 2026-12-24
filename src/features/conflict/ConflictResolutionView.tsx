@@ -173,34 +173,34 @@ export function ConflictResolutionView({
   const deleteView = isDeleteConflict(file.conflictKind);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-2">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-panel px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
             title="Back to Local Changes"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Conflicts
           </button>
           <span
-            className="truncate font-mono text-xs text-slate-100"
+            className="truncate font-mono text-xs text-text-strong"
             title={file.path}
           >
             {file.path}
           </span>
-          <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-200">
+          <span className="shrink-0 rounded border border-danger-border bg-danger-soft px-1.5 py-0.5 text-micro font-medium text-danger-text">
             {conflictLabel(file.conflictKind)}
           </span>
-          <span className="hidden shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 sm:inline">
+          <span className="hidden shrink-0 rounded border border-border-strong bg-surface px-1.5 py-0.5 text-micro text-text-secondary sm:inline">
             {file.sources.operationLabel}
           </span>
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+        <div className="flex items-center gap-2 text-caption text-text-muted">
           {busyAction && (
-            <span className="inline-flex items-center gap-1 text-emerald-300">
+            <span className="inline-flex items-center gap-1 text-accent-text">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Working…
             </span>
@@ -209,13 +209,13 @@ export function ConflictResolutionView({
       </div>
 
       {notice && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-amber-500/30 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-100">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+        <div className="flex shrink-0 items-start gap-2 border-b border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
           <span className="min-w-0 flex-1">{notice}</span>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="shrink-0 rounded px-1 text-amber-200 hover:bg-amber-900/50"
+            className="shrink-0 rounded px-1 text-warning-text hover:bg-hover"
           >
             Dismiss
           </button>
@@ -223,20 +223,20 @@ export function ConflictResolutionView({
       )}
 
       {file.lfsMeta && (
-        <div className="shrink-0 border-b border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px]">
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
+        <div className="shrink-0 border-b border-info-border bg-info-soft px-3 py-2 text-caption">
+          <p className="mb-1 text-micro font-semibold uppercase tracking-wide text-info-text">
             Git LFS Conflict Metadata (Whole-File Actions Only)
           </p>
-          <dl className="grid grid-cols-1 gap-1 font-mono text-[10px] sm:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-1 font-mono text-micro sm:grid-cols-3">
             {[file.lfsMeta.base, file.lfsMeta.ours, file.lfsMeta.theirs].map(
               (stage) =>
                 stage && (
                   <div
                     key={stage.label}
-                    className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1"
+                    className="rounded border border-border bg-surface px-2 py-1"
                   >
-                    <dt className="text-slate-400">{stage.label}</dt>
-                    <dd className="text-slate-200">
+                    <dt className="text-text-muted">{stage.label}</dt>
+                    <dd className="text-text">
                       {formatShortLfsOid(stage.oid, 12)} · {formatLfsBytes(stage.size)}
                       {stage.cached === true
                         ? " (cached)"
@@ -302,10 +302,10 @@ export function ConflictResolutionView({
             This removes the working tree file (if present) and resolves the
             conflict as a deletion in the Git index:
           </p>
-          <p className="break-all rounded bg-slate-900 p-2 font-mono text-slate-100">
+          <p className="break-all rounded border border-border bg-surface p-2 font-mono text-text-strong">
             {file.path}
           </p>
-          <p className="text-[11px] text-rose-200">
+          <p className="text-caption text-danger-text">
             This affects only this conflict file. Other conflicted files keep
             their current state.
           </p>
@@ -337,7 +337,7 @@ export function ConflictResolutionView({
           }
         >
           <p>{unresolvedDialog.message}</p>
-          <p className="text-[11px] text-amber-100">
+          <p className="text-caption text-warning-text">
             Only continue if you have reviewed the full working tree file.
           </p>
         </ConflictDialog>

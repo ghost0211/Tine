@@ -31,7 +31,7 @@ import {
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 
 const fieldClass =
-  "mt-1 block w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500 disabled:opacity-50";
+  "mt-1 block w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring disabled:opacity-50";
 
 function ModalFrame({
   title,
@@ -72,17 +72,17 @@ function ModalFrame({
           onClose();
         }
       }}
-      className={`m-auto ${widthClass} overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] p-0 text-xs text-slate-200 shadow-2xl backdrop:bg-black/65`}
+      className={`m-auto ${widthClass} overflow-hidden rounded-xl border border-border-strong bg-panel p-0 text-xs text-text shadow-2xl`}
     >
       <div className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-sm font-semibold text-white">
+            <h2 id={titleId} className="text-sm font-semibold text-text-strong">
               {title}
             </h2>
             {subtitle && (
               <p
-                className="mt-0.5 truncate font-mono text-[11px] text-slate-400"
+                className="mt-0.5 truncate font-mono text-caption text-text-muted"
                 title={subtitle}
               >
                 {subtitle}
@@ -94,13 +94,13 @@ function ModalFrame({
             disabled={busy}
             aria-label="Close dialog"
             onClick={onClose}
-            className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="shrink-0 rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">{children}</div>
-        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-4 py-2.5">
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-2.5">
           {footer}
         </footer>
       </div>
@@ -347,7 +347,7 @@ export function CreateWorktreeDialog({
               type="button"
               disabled={stopping}
               onClick={cancelCreate}
-              className="mr-auto rounded-md border border-amber-500/40 bg-amber-950/35 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-900/40 disabled:opacity-50"
+              className="mr-auto rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs text-warning-text hover:bg-hover disabled:opacity-50"
             >
               {stopping ? "Cancelling…" : "Cancel Operation"}
             </button>
@@ -356,7 +356,7 @@ export function CreateWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Cancel
           </button>
@@ -364,7 +364,7 @@ export function CreateWorktreeDialog({
             type="button"
             disabled={!canSubmit}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             Create Worktree
@@ -387,10 +387,10 @@ export function CreateWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={() => handleModeChange(tab.id)}
-            className={`rounded-md border px-2 py-1.5 text-[11px] font-medium transition ${
+            className={`rounded-md border px-2 py-1.5 text-caption font-medium transition ${
               mode === tab.id
-                ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-200"
-                : "border-slate-700 bg-slate-900/60 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                ? "border-selected-border bg-selected text-accent-text"
+                : "border-border bg-surface text-text-muted hover:border-border-strong hover:text-text"
             }`}
           >
             {tab.label}
@@ -401,7 +401,7 @@ export function CreateWorktreeDialog({
       {/* Mode-specific fields */}
       {mode === "existingBranch" && (
         <label className="block">
-          <span className="text-[11px] font-medium text-slate-300">Local branch</span>
+          <span className="text-caption font-medium text-text-secondary">Local branch</span>
           <select
             disabled={busy}
             value={branchName}
@@ -425,7 +425,7 @@ export function CreateWorktreeDialog({
       {mode === "newBranch" && (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="block">
-            <span className="text-[11px] font-medium text-slate-300">New branch name</span>
+            <span className="text-caption font-medium text-text-secondary">New branch name</span>
             <input
               type="text"
               disabled={busy}
@@ -441,7 +441,7 @@ export function CreateWorktreeDialog({
             />
           </label>
           <label className="block">
-            <span className="text-[11px] font-medium text-slate-300">Start point</span>
+            <span className="text-caption font-medium text-text-secondary">Start point</span>
             <input
               type="text"
               list="tine-wt-startpoints"
@@ -460,7 +460,7 @@ export function CreateWorktreeDialog({
       {mode === "trackRemoteBranch" && (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="block">
-            <span className="text-[11px] font-medium text-slate-300">Remote tracking branch</span>
+            <span className="text-caption font-medium text-text-secondary">Remote tracking branch</span>
             <select
               disabled={busy}
               value={startPoint}
@@ -482,7 +482,7 @@ export function CreateWorktreeDialog({
             </select>
           </label>
           <label className="block">
-            <span className="text-[11px] font-medium text-slate-300">Local branch name</span>
+            <span className="text-caption font-medium text-text-secondary">Local branch name</span>
             <input
               type="text"
               disabled={busy}
@@ -499,7 +499,7 @@ export function CreateWorktreeDialog({
 
       {mode === "detached" && (
         <label className="block">
-          <span className="text-[11px] font-medium text-slate-300">
+          <span className="text-caption font-medium text-text-secondary">
             Start commit / tag / branch
           </span>
           <input
@@ -532,14 +532,14 @@ export function CreateWorktreeDialog({
       {/* Target directory */}
       <div>
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor="wt-target-path" className="text-[11px] font-medium text-slate-300">
+          <label htmlFor="wt-target-path" className="text-caption font-medium text-text-secondary">
             Target directory path
           </label>
           <button
             type="button"
             disabled={busy}
             onClick={() => void applySuggested()}
-            className="text-[10px] text-sky-300 hover:text-sky-200 disabled:opacity-40"
+            className="text-micro text-info-text hover:underline disabled:opacity-40"
           >
             Suggest path
           </button>
@@ -558,13 +558,13 @@ export function CreateWorktreeDialog({
             placeholder="/path/to/repo-feature"
             spellCheck={false}
             autoComplete="off"
-            className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500 disabled:opacity-50"
+            className="min-w-0 flex-1 rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring disabled:opacity-50"
           />
           <button
             type="button"
             disabled={busy}
             onClick={() => void browse()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-xs text-text hover:bg-control-hover disabled:opacity-40"
           >
             <FolderOpen className="h-3.5 w-3.5" />
             Browse…
@@ -573,20 +573,20 @@ export function CreateWorktreeDialog({
       </div>
 
       {/* Preview */}
-      <div className="rounded-md border border-slate-800 bg-slate-900/50 p-2.5 text-[11px]">
+      <div className="rounded-md border border-border bg-surface p-2.5 text-caption">
         <div className="mb-1 flex items-center justify-between">
-          <span className="font-semibold tracking-wide text-slate-300 uppercase">Preview</span>
-          {previewLoading && <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />}
+          <span className="font-semibold tracking-wide text-text-secondary uppercase">Preview</span>
+          {previewLoading && <Loader2 className="h-3 w-3 animate-spin text-accent-icon" />}
         </div>
-        <dl className="space-y-1 text-slate-300">
+        <dl className="space-y-1 text-text-secondary">
           <div className="flex gap-2">
-            <dt className="w-24 shrink-0 text-slate-500">Path</dt>
+            <dt className="w-24 shrink-0 text-text-faint">Path</dt>
             <dd className="min-w-0 break-all font-mono">
               {preview?.resolvedPath || targetPath.trim() || "—"}
             </dd>
           </div>
           <div className="flex gap-2">
-            <dt className="w-24 shrink-0 text-slate-500">Branch</dt>
+            <dt className="w-24 shrink-0 text-text-faint">Branch</dt>
             <dd className="min-w-0 break-all font-mono">
               {mode === "detached"
                 ? "(detached HEAD)"
@@ -594,7 +594,7 @@ export function CreateWorktreeDialog({
             </dd>
           </div>
           <div className="flex gap-2">
-            <dt className="w-24 shrink-0 text-slate-500">Start commit</dt>
+            <dt className="w-24 shrink-0 text-text-faint">Start commit</dt>
             <dd className="min-w-0 break-words font-mono">
               {preview?.resolvedStartShortOid
                 ? `${preview.resolvedStartShortOid}${preview.resolvedStartSubject ? ` · ${preview.resolvedStartSubject}` : ""}`
@@ -603,7 +603,7 @@ export function CreateWorktreeDialog({
           </div>
           {preview?.resolvedUpstream && (
             <div className="flex gap-2">
-              <dt className="w-24 shrink-0 text-slate-500">Upstream</dt>
+              <dt className="w-24 shrink-0 text-text-faint">Upstream</dt>
               <dd className="min-w-0 break-all font-mono">{preview.resolvedUpstream}</dd>
             </div>
           )}
@@ -611,10 +611,10 @@ export function CreateWorktreeDialog({
       </div>
 
       {preview && preview.warnings.length > 0 && (
-        <div className="space-y-1 rounded-md border border-amber-500/35 bg-amber-950/25 p-2.5 text-[11px] text-amber-100">
+        <div className="space-y-1 rounded-md border border-warning-border bg-warning-soft p-2.5 text-caption text-warning-text">
           {preview.warnings.map((w) => (
             <div key={w} className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
               <span className="break-words">{w}</span>
             </div>
           ))}
@@ -622,10 +622,10 @@ export function CreateWorktreeDialog({
       )}
 
       {displayErrors.length > 0 && (
-        <div className="space-y-1 rounded-md border border-rose-500/35 bg-rose-950/30 p-2.5 text-[11px] text-rose-200">
+        <div className="space-y-1 rounded-md border border-danger-border bg-danger-soft p-2.5 text-caption text-danger-text">
           {displayErrors.map((msg) => (
             <div key={msg} className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
               <span className="break-words">{msg}</span>
             </div>
           ))}
@@ -635,24 +635,24 @@ export function CreateWorktreeDialog({
       {error && (
         <div
           role="alert"
-          className="rounded-md border border-rose-500/45 bg-rose-950/40 p-2.5 text-[11px] text-rose-100"
+          className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-caption text-danger-text"
         >
           <p className="font-semibold">Create worktree failed</p>
           <p className="mt-1 break-words">{error}</p>
         </div>
       )}
 
-      <label className="flex items-center gap-2 text-[11px] text-slate-300">
+      <label className="flex items-center gap-2 text-caption text-text-secondary">
         <input
           type="checkbox"
           disabled={busy}
           checked={openAfterCreate}
           onChange={(e) => setOpenAfterCreate(e.target.checked)}
-          className="accent-emerald-400"
+          className="accent-accent"
         />
         Open the new worktree in a separate tab after creating
       </label>
-      <p className="text-[10px] text-slate-500">
+      <p className="text-micro text-text-faint">
         Never uses --force or -B. Existing branches and non-empty target directories are protected.
       </p>
     </ModalFrame>
@@ -705,7 +705,7 @@ export function LockWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Cancel
           </button>
@@ -713,7 +713,7 @@ export function LockWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs font-semibold text-warning-text hover:bg-hover disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}
             Lock Worktree
@@ -721,11 +721,11 @@ export function LockWorktreeDialog({
         </>
       }
     >
-      <p className="text-[11px] leading-5 text-slate-300">
+      <p className="text-caption leading-5 text-text-secondary">
         Locking prevents Git from pruning, moving, or removing this linked worktree (for example, while it is stored on a removable drive or network share).
       </p>
       <label className="block">
-        <span className="text-[11px] font-medium text-slate-300">Reason (optional)</span>
+        <span className="text-caption font-medium text-text-secondary">Reason (optional)</span>
         <input
           type="text"
           disabled={busy}
@@ -737,7 +737,7 @@ export function LockWorktreeDialog({
         />
       </label>
       {error && (
-        <div role="alert" className="rounded-md border border-rose-500/40 bg-rose-950/35 p-2.5 text-[11px] text-rose-200 break-words">
+        <div role="alert" className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-caption text-danger-text break-words">
           {error}
         </div>
       )}
@@ -785,7 +785,7 @@ export function UnlockWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Cancel
           </button>
@@ -793,7 +793,7 @@ export function UnlockWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs font-semibold text-warning-text hover:bg-hover disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Unlock className="h-3.5 w-3.5" />}
             Unlock Worktree
@@ -801,17 +801,17 @@ export function UnlockWorktreeDialog({
         </>
       }
     >
-      <p className="text-[11px] leading-5 text-slate-300">
+      <p className="text-caption leading-5 text-text-secondary">
         Unlocking allows this worktree to be moved, removed, or pruned when stale.
       </p>
-      <div className="rounded-md border border-slate-800 bg-slate-900/60 p-2.5 text-[11px]">
-        <span className="text-slate-400">Current lock reason: </span>
-        <span className="break-words text-slate-100">
+      <div className="rounded-md border border-border bg-surface p-2.5 text-caption">
+        <span className="text-text-muted">Current lock reason: </span>
+        <span className="break-words text-text-strong">
           {detail.entry.lockReason ?? "(none recorded)"}
         </span>
       </div>
       {error && (
-        <div role="alert" className="rounded-md border border-rose-500/40 bg-rose-950/35 p-2.5 text-[11px] text-rose-200 break-words">
+        <div role="alert" className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-caption text-danger-text break-words">
           {error}
         </div>
       )}
@@ -879,23 +879,23 @@ export function MoveWorktreeDialog({
           <button
             type="button"
             onClick={() => onCompleted(partialResult)}
-            className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-300"
+            className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover"
           >
             Done
           </button>
         }
       >
-        <div className="rounded-md border border-amber-500/40 bg-amber-950/30 p-3 text-[11px] text-amber-100">
+        <div className="rounded-md border border-warning-border bg-warning-soft p-3 text-caption text-warning-text">
           <p className="font-semibold">
             Git successfully moved the worktree, but Tine could not update saved settings.
           </p>
           <p className="mt-1 break-words">{partialResult.message}</p>
           {partialResult.configMigrationError && (
-            <p className="mt-1 break-words font-mono text-[10px] text-amber-200/80">
+            <p className="mt-1 break-words font-mono text-micro opacity-85">
               {partialResult.configMigrationError}
             </p>
           )}
-          <p className="mt-2 text-amber-200/90">
+          <p className="mt-2 opacity-90">
             Re-open the moved path and double-check favorites, groups, and per-worktree proxy settings.
           </p>
         </div>
@@ -915,7 +915,7 @@ export function MoveWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Cancel
           </button>
@@ -923,7 +923,7 @@ export function MoveWorktreeDialog({
             type="button"
             disabled={busy || !targetPath.trim() || detail.moveBlockers.length > 0}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-sky-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-md border border-info-border bg-info-soft px-3 py-1.5 text-xs font-semibold text-info-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45"
           >
             {busy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -935,13 +935,13 @@ export function MoveWorktreeDialog({
         </>
       }
     >
-      <div className="space-y-2 text-[11px]">
-        <div className="rounded-md border border-slate-800 bg-slate-900/50 p-2.5">
-          <p className="text-[10px] font-medium text-slate-400 uppercase">Current Path</p>
-          <p className="mt-0.5 break-all font-mono text-slate-100">{detail.entry.path}</p>
+      <div className="space-y-2 text-caption">
+        <div className="rounded-md border border-border bg-surface p-2.5">
+          <p className="text-micro font-medium text-text-muted uppercase">Current Path</p>
+          <p className="mt-0.5 break-all font-mono text-text-strong">{detail.entry.path}</p>
         </div>
         <div>
-          <label htmlFor="wt-move-target" className="text-[11px] font-medium text-slate-300">
+          <label htmlFor="wt-move-target" className="text-caption font-medium text-text-secondary">
             New Destination Path
           </label>
           <div className="mt-1 flex gap-1.5">
@@ -952,29 +952,29 @@ export function MoveWorktreeDialog({
               value={targetPath}
               onChange={(e) => setTargetPath(e.target.value)}
               spellCheck={false}
-              className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-50"
+              className="min-w-0 flex-1 rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text outline-none focus:border-focus-ring disabled:opacity-50"
             />
             <button
               type="button"
               disabled={busy}
               onClick={() => void browse()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-xs text-text hover:bg-control-hover"
             >
               <FolderOpen className="h-3.5 w-3.5" />
               Browse…
             </button>
           </div>
         </div>
-        <p className="leading-5 text-slate-400">
+        <p className="leading-5 text-text-muted">
           Browse selects the parent folder. Enter a new folder name if needed. Tine moves the worktree and updates saved paths while preserving existing destination settings.
         </p>
         {detail.moveBlockers.length > 0 && (
-          <div className="rounded-md border border-rose-500/40 bg-rose-950/30 p-2.5 text-rose-200">
+          <div className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-danger-text">
             {detail.moveBlockers.join(" ")}
           </div>
         )}
         {error && (
-          <div role="alert" className="rounded-md border border-rose-500/40 bg-rose-950/35 p-2.5 text-rose-200 break-words">
+          <div role="alert" className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-danger-text break-words">
             {error}
           </div>
         )}
@@ -1026,7 +1026,7 @@ export function RemoveWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Cancel
           </button>
@@ -1034,7 +1034,7 @@ export function RemoveWorktreeDialog({
             type="button"
             disabled={busy || blocked}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-md bg-danger-solid px-3 py-1.5 text-xs font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
             Remove Worktree
@@ -1042,15 +1042,15 @@ export function RemoveWorktreeDialog({
         </>
       }
     >
-      <div className="space-y-2.5 text-[11px]">
-        <div className="rounded-md border border-slate-800 bg-slate-900/50 p-2.5 space-y-1">
+      <div className="space-y-2.5 text-caption">
+        <div className="rounded-md border border-border bg-surface p-2.5 space-y-1">
           <div>
-            <span className="text-slate-400">Path to remove: </span>
-            <span className="break-all font-mono text-slate-100">{detail.entry.path}</span>
+            <span className="text-text-muted">Path to remove: </span>
+            <span className="break-all font-mono text-text-strong">{detail.entry.path}</span>
           </div>
           <div>
-            <span className="text-slate-400">Branch / HEAD: </span>
-            <span className="break-all font-mono text-slate-100">
+            <span className="text-text-muted">Branch / HEAD: </span>
+            <span className="break-all font-mono text-text-strong">
               {detail.entry.headBranch ??
                 (detail.entry.isDetached
                   ? `Detached @ ${formatWorktreeOid(detail.entry.headOid)}`
@@ -1059,15 +1059,15 @@ export function RemoveWorktreeDialog({
           </div>
           {detail.entry.headOid && (
             <div>
-              <span className="text-slate-400">Commit SHA: </span>
-              <span className="break-all font-mono text-slate-200">{detail.entry.headOid}</span>
+              <span className="text-text-muted">Commit SHA: </span>
+              <span className="break-all font-mono text-text">{detail.entry.headOid}</span>
             </div>
           )}
         </div>
 
-        <div className="rounded-md border border-amber-500/35 bg-amber-950/25 p-2.5 text-amber-100 space-y-1">
+        <div className="rounded-md border border-warning-border bg-warning-soft p-2.5 text-warning-text space-y-1">
           <p className="font-medium">What will change:</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-amber-100/90">
+          <ul className="list-disc space-y-0.5 pl-4 opacity-90">
             <li>The checked-out working tree directory and its worktree Git metadata will be deleted via <code className="font-mono">git worktree remove</code>.</li>
             <li>
               {detail.entry.headBranch
@@ -1079,7 +1079,7 @@ export function RemoveWorktreeDialog({
         </div>
 
         {blocked && (
-          <div className="rounded-md border border-rose-500/45 bg-rose-950/35 p-2.5 text-rose-200 space-y-1">
+          <div className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-danger-text space-y-1">
             <p className="flex items-center gap-1.5 font-semibold">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
               Removal is blocked for safety
@@ -1093,7 +1093,7 @@ export function RemoveWorktreeDialog({
         )}
 
         {error && (
-          <div role="alert" className="rounded-md border border-rose-500/45 bg-rose-950/40 p-2.5 text-rose-200 break-words">
+          <div role="alert" className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-danger-text break-words">
             {error}
           </div>
         )}
@@ -1167,7 +1167,7 @@ export function PruneWorktreesDialog({
             type="button"
             disabled={busy || loading}
             onClick={() => void loadPreview(expireNow)}
-            className="mr-auto inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            className="mr-auto inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-xs text-text hover:bg-control-hover disabled:opacity-40"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
             Refresh Preview
@@ -1176,7 +1176,7 @@ export function PruneWorktreesDialog({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Cancel
           </button>
@@ -1184,7 +1184,7 @@ export function PruneWorktreesDialog({
             type="button"
             disabled={busy || loading || !preview || preview.candidates.length === 0}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-md bg-danger-solid px-3 py-1.5 text-xs font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
             Prune {preview?.candidates.length ?? 0} Record(s)
@@ -1192,62 +1192,62 @@ export function PruneWorktreesDialog({
         </>
       }
     >
-      <div className="space-y-3 text-[11px]">
-        <label className="flex items-start gap-2 rounded-md border border-slate-800 bg-slate-900/50 p-2.5">
+      <div className="space-y-3 text-caption">
+        <label className="flex items-start gap-2 rounded-md border border-border bg-surface p-2.5">
           <input
             type="checkbox"
             disabled={busy || loading}
             checked={expireNow}
             onChange={(e) => setExpireNow(e.target.checked)}
-            className="mt-0.5 accent-amber-400"
+            className="mt-0.5 accent-accent"
           />
           <span>
-            <span className="block font-medium text-slate-200">
+            <span className="block font-medium text-text">
               Expire immediately (<code className="font-mono">--expire now</code>)
             </span>
-            <span className="block text-[10px] text-slate-400">
+            <span className="block text-micro text-text-muted">
               When unchecked, Git uses its configured expiry policy (default 3.months.ago). Enabling this includes recently deleted unlocked worktrees.
             </span>
           </span>
         </label>
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+          <div className="flex items-center justify-center gap-2 py-8 text-text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
             Running dry-run preview…
           </div>
         ) : preview ? (
           <>
-            <p className="text-[10px] text-slate-400">
-              Policy: <span className="font-mono text-slate-200">{preview.effectiveExpireLabel}</span>
+            <p className="text-micro text-text-muted">
+              Policy: <span className="font-mono text-text">{preview.effectiveExpireLabel}</span>
             </p>
             {preview.warnings.map((w) => (
               <div
                 key={w}
-                className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/25 p-2.5 text-amber-100"
+                className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft p-2.5 text-warning-text"
               >
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                 <span className="break-words">{w}</span>
               </div>
             ))}
 
             <section>
-              <h3 className="mb-1.5 text-[10px] font-semibold tracking-wide text-slate-300 uppercase">
+              <h3 className="mb-1.5 text-micro font-semibold tracking-wide text-text-secondary uppercase">
                 Records to prune ({preview.candidates.length})
               </h3>
               {preview.candidates.length === 0 ? (
-                <div className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900/40 p-3 text-slate-400">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                <div className="flex items-center gap-2 rounded-md border border-border bg-surface p-3 text-text-muted">
+                  <CheckCircle2 className="h-4 w-4 text-success-icon" />
                   No stale worktree records match the current expiry policy.
                 </div>
               ) : (
-                <ul className="max-h-40 space-y-1.5 overflow-y-auto rounded-md border border-rose-500/30 bg-rose-950/20 p-2">
+                <ul className="max-h-40 space-y-1.5 overflow-y-auto rounded-md border border-danger-border bg-danger-soft p-2">
                   {preview.candidates.map((c, idx) => (
-                    <li key={`${c.adminDir ?? c.rawLine}-${idx}`} className="rounded border border-slate-800/80 bg-slate-950/60 p-2">
-                      <p className="break-all font-mono text-slate-100">
+                    <li key={`${c.adminDir ?? c.rawLine}-${idx}`} className="rounded border border-border bg-surface p-2">
+                      <p className="break-all font-mono text-text-strong">
                         {c.worktreePath ?? c.adminDir ?? c.rawLine}
                       </p>
-                      <p className="mt-0.5 break-words text-[10px] text-rose-200/85">
+                      <p className="mt-0.5 break-words text-micro text-danger-text">
                         {c.adminDir ? `${c.adminDir} · ` : ""}
                         {c.reason}
                       </p>
@@ -1259,16 +1259,16 @@ export function PruneWorktreesDialog({
 
             {preview.protectedEntries.length > 0 && (
               <section>
-                <h3 className="mb-1.5 text-[10px] font-semibold tracking-wide text-slate-300 uppercase">
+                <h3 className="mb-1.5 text-micro font-semibold tracking-wide text-text-secondary uppercase">
                   Protected / Not pruned ({preview.protectedEntries.length})
                 </h3>
-                <ul className="max-h-32 space-y-1.5 overflow-y-auto rounded-md border border-slate-800 bg-slate-900/40 p-2">
+                <ul className="max-h-32 space-y-1.5 overflow-y-auto rounded-md border border-border bg-surface p-2">
                   {preview.protectedEntries.map((p, idx) => (
-                    <li key={`${p.worktreePath ?? p.rawLine}-${idx}`} className="rounded border border-slate-800 bg-slate-950/50 p-2">
-                      <p className="break-all font-mono text-slate-200">
+                    <li key={`${p.worktreePath ?? p.rawLine}-${idx}`} className="rounded border border-border-subtle bg-surface-subtle p-2">
+                      <p className="break-all font-mono text-text">
                         {p.worktreePath ?? p.adminDir ?? p.rawLine}
                       </p>
-                      <p className="mt-0.5 break-words text-[10px] text-amber-200/85">
+                      <p className="mt-0.5 break-words text-micro text-warning-text">
                         {p.isLocked ? "Locked · " : ""}
                         {p.isMissing ? "Missing · " : ""}
                         {p.isInaccessible ? "Inaccessible · " : ""}
@@ -1284,7 +1284,7 @@ export function PruneWorktreesDialog({
         ) : null}
 
         {error && (
-          <div role="alert" className="rounded-md border border-rose-500/45 bg-rose-950/40 p-2.5 text-rose-200 break-words">
+          <div role="alert" className="rounded-md border border-danger-border bg-danger-soft p-2.5 text-danger-text break-words">
             {error}
           </div>
         )}

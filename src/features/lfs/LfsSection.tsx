@@ -92,33 +92,36 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
 
   const dotClass =
     summary.tone === "emerald"
-      ? "bg-emerald-400"
+      ? "bg-success-solid"
       : summary.tone === "amber"
-        ? "bg-amber-400"
+        ? "bg-warning-solid"
         : summary.tone === "rose"
-          ? "bg-rose-400"
-          : "bg-slate-500";
+          ? "bg-danger-solid"
+          : "bg-text-faint";
 
   const rulesCount = rulesQuery.data?.rules.filter((r) => !r.isExcluded).length ?? 0;
   const filesCount = filesQuery.data?.totalCount ?? 0;
   const missingCount = filesQuery.data?.missingCacheCount ?? 0;
 
   return (
-    <section className="mb-2 border-t border-slate-800/70 pt-1">
-      <div className="flex items-center px-2 text-slate-400">
+    <section className="mb-2 border-t border-border-subtle pt-1">
+      <div className="flex items-center px-2 text-text-muted">
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="truncate">Git LFS</span>
+          {expanded ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
+          <span className="shrink-0 whitespace-nowrap">Git LFS</span>
           <span
-            className={`ml-auto mr-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
+            className={`ml-auto mr-1 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
             title={summary.title}
           />
-          <span className="mr-1 text-[10px] font-normal text-slate-500">
+          <span
+            className="mr-1 min-w-0 truncate whitespace-nowrap text-micro font-normal text-text-faint"
+            title={summary.title}
+          >
             {env?.repoUsesLfs ? filesCount : summary.label}
           </span>
         </button>
@@ -127,9 +130,9 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
           onClick={() => void recheck()}
           title="Re-detect Git LFS environment"
           aria-label="Re-detect Git LFS environment"
-          className="rounded p-1 hover:bg-slate-800 hover:text-white"
+          className="rounded p-1 hover:bg-hover hover:text-text-strong"
         >
-          <RefreshCw size={12} className={envQuery.isFetching ? "animate-spin" : ""} />
+          <RefreshCw size={12} className={envQuery.isFetching ? "animate-spin text-accent-icon" : ""} />
         </button>
         <button
           type="button"
@@ -143,24 +146,24 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
                 : "Track Pattern with Git LFS"
           }
           aria-label="Track Pattern with Git LFS"
-          className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+          className="rounded p-1 hover:bg-hover hover:text-accent-text disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus size={14} />
         </button>
       </div>
 
       {expanded && (
-        <div className="space-y-1 px-2 pb-1 text-xs text-slate-300">
+        <div className="space-y-1 px-2 pb-1 text-xs text-text-secondary">
           <button
             type="button"
             onClick={() => openManager(env?.repoUsesLfs ? "files" : "overview")}
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-slate-800 hover:text-white"
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-caption hover:bg-hover hover:text-text-strong"
             title={summary.title}
           >
-            <HardDrive size={13} className="shrink-0 text-slate-400" />
+            <HardDrive size={13} className="shrink-0 text-text-muted" />
             <span className="min-w-0 flex-1 truncate">{summary.label}</span>
             {env?.repoUsesLfs && (
-              <span className="shrink-0 text-[10px] text-slate-500">
+              <span className="shrink-0 text-micro text-text-faint">
                 {rulesCount} {rulesCount === 1 ? "rule" : "rules"}
               </span>
             )}
@@ -170,9 +173,9 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
             <button
               type="button"
               onClick={() => openManager("files")}
-              className="flex w-full items-center gap-1.5 rounded border border-amber-500/25 bg-amber-950/20 px-2 py-1 text-left text-[10px] text-amber-200 hover:bg-amber-950/40"
+              className="flex w-full items-center gap-1.5 rounded border border-warning-border bg-warning-soft px-2 py-1 text-left text-micro text-warning-text hover:bg-hover"
             >
-              <Download size={11} className="shrink-0 text-amber-300" />
+              <Download size={11} className="shrink-0 text-warning-icon" />
               <span className="truncate">
                 {missingCount} object{missingCount === 1 ? "" : "s"} missing locally
               </span>
@@ -183,9 +186,9 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
             <button
               type="button"
               onClick={() => openManager("overview")}
-              className="flex w-full items-center gap-1.5 rounded border border-rose-500/30 bg-rose-950/25 px-2 py-1 text-left text-[10px] text-rose-200 hover:bg-rose-950/40"
+              className="flex w-full items-center gap-1.5 rounded border border-danger-border bg-danger-soft px-2 py-1 text-left text-micro text-danger-text hover:bg-hover"
             >
-              <AlertTriangle size={11} className="shrink-0 text-rose-300" />
+              <AlertTriangle size={11} className="shrink-0 text-danger-icon" />
               <span className="truncate">Install Git LFS for full support</span>
             </button>
           )}
@@ -193,7 +196,7 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
           <button
             type="button"
             onClick={() => openManager("overview")}
-            className="w-full rounded border border-slate-800 bg-slate-900/70 px-2 py-1 text-center text-[11px] text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
+            className="w-full rounded border border-border bg-control-bg px-2 py-1 text-center text-caption text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
           >
             Manage Git LFS…
           </button>

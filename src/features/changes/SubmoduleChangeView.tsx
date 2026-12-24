@@ -67,14 +67,14 @@ export function SubmoduleChangeView({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-4 py-2 text-xs">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-panel px-4 py-2 text-xs">
         <div className="flex min-w-0 items-center gap-2">
-          <FolderGit2 className="h-4 w-4 shrink-0 text-sky-400" />
-          <span className="truncate font-mono font-semibold text-slate-100" title={entry.path}>
+          <FolderGit2 className="h-4 w-4 shrink-0 text-info-icon" />
+          <span className="truncate font-mono font-semibold text-text-strong" title={entry.path}>
             Submodule: {entry.path}
           </span>
-          <span className="shrink-0 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-200">
+          <span className="shrink-0 rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
             gitlink 160000
           </span>
         </div>
@@ -87,7 +87,7 @@ export function SubmoduleChangeView({
               "Open submodule in a new repository tab"
             }
             onClick={() => void openSubmoduleTab()}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1 text-caption text-text-strong hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ExternalLink className="h-3 w-3" />
             Open in New Tab
@@ -97,7 +97,7 @@ export function SubmoduleChangeView({
               type="button"
               disabled={busy}
               onClick={onUnstage}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-100 hover:bg-slate-700 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1 text-caption text-text-strong hover:bg-control-hover disabled:opacity-40"
             >
               <Minus className="h-3 w-3" />
               Unstage Pointer
@@ -107,7 +107,7 @@ export function SubmoduleChangeView({
               type="button"
               disabled={busy}
               onClick={onStage}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-2.5 py-1 text-caption font-medium text-accent-text hover:opacity-90 disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
               Stage Pointer
@@ -118,44 +118,44 @@ export function SubmoduleChangeView({
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
         {isLoading && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+          <div className="flex items-center gap-2 text-text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
             Loading submodule pointer summary…
           </div>
         )}
         {error && (
-          <div className="flex items-start gap-2 rounded-md border border-rose-500/40 bg-rose-950/35 p-3 text-rose-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft p-3 text-danger-text">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-icon" />
             <span>{normalizeAppError(error).message}</span>
           </div>
         )}
 
         <section className="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-800 bg-[var(--tine-panel)] p-3">
-            <p className="text-[10px] font-medium text-slate-400 uppercase">
+          <div className="rounded-lg border border-border bg-panel p-3">
+            <p className="text-micro font-medium text-text-muted uppercase">
               Recorded (HEAD)
             </p>
-            <p className="mt-1 font-mono text-sm text-slate-100" title={recordedOid ?? "None"}>
+            <p className="mt-1 font-mono text-sm text-text-strong" title={recordedOid ?? "None"}>
               {formatSubmoduleOid(recordedOid)}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-[var(--tine-panel)] p-3">
-            <p className="text-[10px] font-medium text-slate-400 uppercase">
+          <div className="rounded-lg border border-border bg-panel p-3">
+            <p className="text-micro font-medium text-text-muted uppercase">
               Staged (Index)
             </p>
-            <p className="mt-1 font-mono text-sm text-emerald-200" title={stagedOid ?? "None"}>
+            <p className="mt-1 font-mono text-sm text-accent-text" title={stagedOid ?? "None"}>
               {formatSubmoduleOid(stagedOid)}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-[var(--tine-panel)] p-3">
-            <p className="text-[10px] font-medium text-slate-400 uppercase">
+          <div className="rounded-lg border border-border bg-panel p-3">
+            <p className="text-micro font-medium text-text-muted uppercase">
               Current (Submodule HEAD)
             </p>
             <p
               className={`mt-1 font-mono text-sm ${
                 currentOid && stagedOid && currentOid !== stagedOid
-                  ? "text-amber-200"
-                  : "text-slate-100"
+                  ? "text-warning-text"
+                  : "text-text-strong"
               }`}
               title={currentOid ?? "None"}
             >
@@ -164,28 +164,28 @@ export function SubmoduleChangeView({
           </div>
         </section>
 
-        <section className="max-w-2xl space-y-1.5 rounded-lg border border-slate-800 bg-[var(--tine-panel)] p-4">
+        <section className="max-w-2xl space-y-1.5 rounded-lg border border-border bg-panel p-4">
           <div className="grid grid-cols-2 gap-y-1.5 sm:grid-cols-3">
             <div>
-              <span className="text-slate-400">Commit changed:</span>{" "}
-              <strong className={commitChanged ? "text-amber-300" : "text-slate-200"}>
+              <span className="text-text-muted">Commit changed:</span>{" "}
+              <strong className={commitChanged ? "text-warning-text" : "text-text-strong"}>
                 {commitChanged ? "Yes" : "No"}
               </strong>
             </div>
             <div>
-              <span className="text-slate-400">Modified content:</span>{" "}
-              <strong className={modifiedContent ? "text-amber-300" : "text-slate-200"}>
+              <span className="text-text-muted">Modified content:</span>{" "}
+              <strong className={modifiedContent ? "text-warning-text" : "text-text-strong"}>
                 {modifiedContent ? "Yes" : "No"}
               </strong>
             </div>
             <div>
-              <span className="text-slate-400">Untracked content:</span>{" "}
-              <strong className={untrackedContent ? "text-amber-300" : "text-slate-200"}>
+              <span className="text-text-muted">Untracked content:</span>{" "}
+              <strong className={untrackedContent ? "text-warning-text" : "text-text-strong"}>
                 {untrackedContent ? "Yes" : "No"}
               </strong>
             </div>
           </div>
-          <p className="pt-2 text-[11px] leading-5 text-slate-400">
+          <p className="pt-2 text-caption leading-5 text-text-muted">
             Submodule entries track a single commit pointer (gitlink). Staging or unstaging updates only the pointer in the parent repository — it never stages or commits files inside the submodule. Line/hunk staging and ordinary file discard are disabled to protect submodule data.
           </p>
         </section>

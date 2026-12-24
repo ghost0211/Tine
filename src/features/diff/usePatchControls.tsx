@@ -62,12 +62,12 @@ export function usePatchControls(
     const label = scope.kind === "hunk" ? "Hunk" : "Selected";
     const Icon = staged ? Minus : Plus;
     return (
-      <div className="flex shrink-0 items-center gap-1 font-sans text-[11px]">
+      <div className="flex shrink-0 items-center gap-1 font-sans text-caption">
         <button
           type="button"
           disabled={busy}
           onClick={() => void apply(staged ? "unstage" : "stage", scope)}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-emerald-300 hover:bg-emerald-500/15 disabled:opacity-40"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-success-text hover:bg-success-soft disabled:opacity-40"
         >
           <Icon size={12} />
           {staged ? "Unstage" : "Stage"} {label}
@@ -77,7 +77,7 @@ export function usePatchControls(
             type="button"
             disabled={busy}
             onClick={() => setState({ ...state, discard: scope })}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/15 disabled:opacity-40"
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-danger-text hover:bg-danger-soft disabled:opacity-40"
           >
             <RotateCcw size={11} />
             Discard {label}
@@ -109,10 +109,10 @@ export function usePatchControls(
             selection: toggleLine(diff.hunks, selection, [h, i], event.shiftKey),
           })
         }
-        className="flex h-full w-6 shrink-0 items-center justify-center hover:bg-sky-500/20 focus-visible:outline-sky-400"
+        className="flex h-full w-6 shrink-0 items-center justify-center hover:bg-info-soft focus-visible:outline-focus-ring"
       >
         <span
-          className={`grid h-3 w-3 place-items-center rounded-[3px] border ${checked ? "border-sky-300 bg-sky-400 text-slate-950" : "border-slate-500/70"}`}
+          className={`grid h-3 w-3 place-items-center rounded-[3px] border ${checked ? "border-info-solid bg-info-solid text-info-fg" : "border-border-strong"}`}
         >
           {checked && <Check size={10} strokeWidth={3} />}
         </span>
@@ -121,19 +121,19 @@ export function usePatchControls(
   }
 
   const toolbar = !enabled ? null : count === 0 ? (
-    <div className="flex h-[30px] shrink-0 items-center border-b border-slate-800 px-2 text-[11px] text-slate-400">
+    <div className="flex min-h-[30px] shrink-0 items-center border-b border-border px-2 py-1 text-caption text-text-muted">
       Select changed lines using the checkboxes. Shift-click to select a range.
     </div>
   ) : (
-    <div className="flex h-[30px] shrink-0 items-center gap-1 border-b border-sky-800/60 bg-sky-950/40 px-2 text-[11px]">
-      <span className="mr-auto truncate text-sky-200">
+    <div className="flex min-h-[30px] shrink-0 items-center gap-1 border-b border-info-border bg-info-soft px-2 py-1 text-caption">
+      <span className="mr-auto truncate text-info-text">
         {count} {count === 1 ? "line" : "lines"} selected
       </span>
       {actions({ kind: "lines", lines })}
       <button
         aria-label="Clear selection"
         onClick={() => setState(initial)}
-        className="rounded p-1 text-slate-400 hover:bg-slate-700"
+        className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
       >
         <X size={13} />
       </button>
@@ -154,8 +154,8 @@ export function usePatchControls(
         onClose={() => setState({ ...state, discard: null })}
         onSubmit={() => void apply("discard", discard)}
       >
-        <p className="break-all rounded bg-slate-800 p-3 font-mono">{target.path}</p>
-        <p className="leading-5 text-slate-300">
+        <p className="break-all rounded border border-border bg-surface-subtle p-3 font-mono text-text-strong">{target.path}</p>
+        <p className="leading-5 text-text-secondary">
           {deletesFile
             ? "Discarding all lines will delete this untracked file."
             : discard.kind === "hunk"

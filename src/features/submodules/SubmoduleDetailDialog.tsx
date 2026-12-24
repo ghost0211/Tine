@@ -28,11 +28,11 @@ import type { SubmoduleDetail } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 
 const TONE_CLASS: Record<SubmoduleBadgeTone, string> = {
-  emerald: "border-emerald-500/40 bg-emerald-500/15 text-emerald-200",
-  sky: "border-sky-500/40 bg-sky-500/15 text-sky-200",
-  amber: "border-amber-500/40 bg-amber-500/15 text-amber-200",
-  rose: "border-rose-500/40 bg-rose-500/15 text-rose-200",
-  slate: "border-slate-600/70 bg-slate-800/80 text-slate-300",
+  emerald: "border-success-border bg-success-soft text-success-text",
+  sky: "border-info-border bg-info-soft text-info-text",
+  amber: "border-warning-border bg-warning-soft text-warning-text",
+  rose: "border-danger-border bg-danger-soft text-danger-text",
+  slate: "border-border-strong bg-surface-subtle text-text-secondary",
 };
 
 export interface SubmoduleDetailDialogProps {
@@ -122,19 +122,19 @@ export function SubmoduleDetailDialog({
         event.preventDefault();
         if (!busy) onClose();
       }}
-      className="m-auto w-[min(640px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] p-0 text-xs text-slate-200 shadow-2xl backdrop:bg-black/65"
+      className="m-auto w-[min(640px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border-strong bg-panel p-0 text-xs text-text shadow-2xl"
     >
       <div className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <FolderGit2 className="h-4 w-4 shrink-0 text-sky-400" />
-              <h2 id={titleId} className="truncate text-sm font-semibold text-white">
+              <FolderGit2 className="h-4 w-4 shrink-0 text-info-icon" />
+              <h2 id={titleId} className="truncate text-sm font-semibold text-text-strong">
                 {entry?.name ?? path}
               </h2>
             </div>
             <p
-              className="mt-0.5 truncate font-mono text-[11px] text-slate-400"
+              className="mt-0.5 truncate font-mono text-caption text-text-muted"
               title={
                 parentChain.length > 0
                   ? `${parentChain.join(" / ")} / ${path}`
@@ -151,16 +151,16 @@ export function SubmoduleDetailDialog({
               disabled={isFetching || busy}
               title="Refresh submodule details"
               aria-label="Refresh submodule details"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin text-emerald-400" : ""}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin text-accent-icon" : ""}`} />
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={onClose}
               aria-label="Close submodule details"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <X className="h-4 w-4" />
             </button>
@@ -169,14 +169,14 @@ export function SubmoduleDetailDialog({
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <div className="flex items-center justify-center gap-2 py-10 text-text-muted">
+              <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
               Inspecting submodule…
             </div>
           ) : error ? (
-            <div className="rounded-md border border-rose-500/40 bg-rose-950/35 p-3 text-rose-200">
+            <div className="rounded-md border border-danger-border bg-danger-soft p-3 text-danger-text">
               <p className="font-medium">Unable to read submodule details</p>
-              <p className="mt-1 break-words text-[11px] text-rose-200/85">
+              <p className="mt-1 break-words text-caption opacity-90">
                 {normalizeAppError(error).message}
               </p>
             </div>
@@ -187,18 +187,18 @@ export function SubmoduleDetailDialog({
                 {badges.map((badge) => (
                   <span
                     key={badge.key}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE_CLASS[badge.tone]}`}
+                    className={`rounded border px-1.5 py-0.5 text-micro font-medium ${TONE_CLASS[badge.tone]}`}
                   >
                     {badge.label}
                   </span>
                 ))}
                 {entry.isGitFile && (
-                  <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
+                  <span className="rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 text-micro text-text-muted">
                     gitfile
                   </span>
                 )}
                 {entry.hasNestedSubmodules && (
-                  <span className="rounded border border-sky-500/30 bg-sky-950/30 px-1.5 py-0.5 text-[10px] text-sky-200">
+                  <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
                     Has nested submodules
                   </span>
                 )}
@@ -206,16 +206,16 @@ export function SubmoduleDetailDialog({
 
               {/* Warnings / Unavailable reason */}
               {(entry.unavailableReason || detail.safetyWarnings.length > 0) && (
-                <div className="space-y-1.5 rounded-md border border-amber-500/35 bg-amber-950/25 p-2.5 text-[11px] text-amber-100">
+                <div className="space-y-1.5 rounded-md border border-warning-border bg-warning-soft p-2.5 text-caption text-warning-text">
                   {entry.unavailableReason && (
                     <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                       <span className="break-words">{entry.unavailableReason}</span>
                     </div>
                   )}
                   {detail.safetyWarnings.map((warning) => (
                     <div key={warning} className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                       <span className="break-words">{warning}</span>
                     </div>
                   ))}
@@ -223,8 +223,8 @@ export function SubmoduleDetailDialog({
               )}
 
               {/* Three distinct commit OIDs */}
-              <section className="rounded-md border border-slate-800 bg-slate-900/50 p-3">
-                <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+              <section className="rounded-md border border-border bg-surface p-3">
+                <h3 className="mb-2 text-caption font-semibold tracking-wide text-text-secondary uppercase">
                   Commit Pointers
                 </h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -250,14 +250,14 @@ export function SubmoduleDetailDialog({
                   ].map((item) => (
                     <div
                       key={item.key}
-                      className="rounded border border-slate-800 bg-slate-950/70 p-2"
+                      className="rounded border border-border-subtle bg-surface-subtle p-2"
                     >
-                      <p className="text-[10px] font-medium text-slate-400">
+                      <p className="text-micro font-medium text-text-muted">
                         {item.label}
                       </p>
                       <div className="mt-1 flex items-center justify-between gap-1">
                         <span
-                          className="truncate font-mono text-xs text-slate-100"
+                          className="truncate font-mono text-xs text-text-strong"
                           title={item.oid ?? "None"}
                         >
                           {formatSubmoduleOid(item.oid)}
@@ -266,43 +266,43 @@ export function SubmoduleDetailDialog({
                           <button
                             type="button"
                             onClick={() => void copyValue(item.key, item.oid)}
-                            className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                            className="shrink-0 rounded p-0.5 text-text-muted hover:bg-hover hover:text-text-strong"
                             title={`Copy full SHA: ${item.oid}`}
                             aria-label={`Copy ${item.label} SHA`}
                           >
                             {copiedKey === item.key ? (
-                              <Check className="h-3 w-3 text-emerald-400" />
+                              <Check className="h-3 w-3 text-success-icon" />
                             ) : (
                               <Copy className="h-3 w-3" />
                             )}
                           </button>
                         )}
                       </div>
-                      <p className="mt-0.5 text-[10px] text-slate-500">{item.hint}</p>
+                      <p className="mt-0.5 text-micro text-text-faint">{item.hint}</p>
                     </div>
                   ))}
                 </div>
               </section>
 
               {/* URLs, branch, worktree status */}
-              <section className="grid grid-cols-1 gap-2 rounded-md border border-slate-800 bg-slate-900/40 p-3 sm:grid-cols-2">
+              <section className="grid grid-cols-1 gap-2 rounded-md border border-border bg-surface p-3 sm:grid-cols-2">
                 <div className="min-w-0">
-                  <p className="text-[10px] font-medium text-slate-400 uppercase">
+                  <p className="text-micro font-medium text-text-muted uppercase">
                     Declared URL (.gitmodules)
                   </p>
                   <p
-                    className="mt-0.5 break-all font-mono text-[11px] text-slate-200"
+                    className="mt-0.5 break-all font-mono text-caption text-text"
                     title={redactSubmoduleUrl(entry.declaredUrl)}
                   >
                     {entry.declaredUrl ? redactSubmoduleUrl(entry.declaredUrl) : "Missing"}
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-medium text-slate-400 uppercase">
+                  <p className="text-micro font-medium text-text-muted uppercase">
                     Effective URL (.git/config)
                   </p>
                   <p
-                    className="mt-0.5 break-all font-mono text-[11px] text-slate-200"
+                    className="mt-0.5 break-all font-mono text-caption text-text"
                     title={redactSubmoduleUrl(entry.effectiveUrl ?? detail.resolvedTargetUrl)}
                   >
                     {entry.effectiveUrl
@@ -311,11 +311,11 @@ export function SubmoduleDetailDialog({
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="flex items-center gap-1 text-[10px] font-medium text-slate-400 uppercase">
+                  <p className="flex items-center gap-1 text-micro font-medium text-text-muted uppercase">
                     <GitBranch className="h-3 w-3" />
                     Current State
                   </p>
-                  <p className="mt-0.5 font-mono text-[11px] text-slate-200">
+                  <p className="mt-0.5 font-mono text-caption text-text">
                     {!entry.isCheckedOut
                       ? entry.isInitialized
                         ? "Initialized (not checked out)"
@@ -328,10 +328,10 @@ export function SubmoduleDetailDialog({
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-medium text-slate-400 uppercase">
+                  <p className="text-micro font-medium text-text-muted uppercase">
                     Tracking Branch
                   </p>
-                  <p className="mt-0.5 font-mono text-[11px] text-slate-200">
+                  <p className="mt-0.5 font-mono text-caption text-text">
                     {entry.configuredBranch === "."
                       ? detail.resolvedRemoteBranch
                         ? `. (follows parent: ${detail.resolvedRemoteBranch})`
@@ -339,7 +339,7 @@ export function SubmoduleDetailDialog({
                       : entry.configuredBranch ?? "Default (origin/HEAD)"}
                   </p>
                   {detail.remoteTargetNote && (
-                    <p className="mt-0.5 text-[10px] text-slate-400">
+                    <p className="mt-0.5 text-micro text-text-muted">
                       {detail.remoteTargetNote}
                     </p>
                   )}
@@ -348,32 +348,32 @@ export function SubmoduleDetailDialog({
 
               {/* Worktree status breakdown */}
               {entry.isCheckedOut && (
-                <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
-                  <h3 className="mb-1.5 text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+                <section className="rounded-md border border-border bg-surface p-3">
+                  <h3 className="mb-1.5 text-caption font-semibold tracking-wide text-text-secondary uppercase">
                     Submodule Working Tree
                   </h3>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
                     <div>
-                      <span className="text-slate-400">Staged:</span>{" "}
-                      <span className={detail.stagedCount > 0 ? "font-semibold text-amber-300" : "text-slate-200"}>
+                      <span className="text-text-muted">Staged:</span>{" "}
+                      <span className={detail.stagedCount > 0 ? "font-semibold text-warning-text" : "text-text"}>
                         {detail.stagedCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Unstaged:</span>{" "}
-                      <span className={detail.unstagedCount > 0 ? "font-semibold text-amber-300" : "text-slate-200"}>
+                      <span className="text-text-muted">Unstaged:</span>{" "}
+                      <span className={detail.unstagedCount > 0 ? "font-semibold text-warning-text" : "text-text"}>
                         {detail.unstagedCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Untracked:</span>{" "}
-                      <span className={detail.untrackedCount > 0 ? "font-semibold text-amber-300" : "text-slate-200"}>
+                      <span className="text-text-muted">Untracked:</span>{" "}
+                      <span className={detail.untrackedCount > 0 ? "font-semibold text-warning-text" : "text-text"}>
                         {detail.untrackedCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Conflicts:</span>{" "}
-                      <span className={detail.conflictCount > 0 ? "font-semibold text-rose-300" : "text-slate-200"}>
+                      <span className="text-text-muted">Conflicts:</span>{" "}
+                      <span className={detail.conflictCount > 0 ? "font-semibold text-danger-text" : "text-text"}>
                         {detail.conflictCount}
                       </span>
                     </div>
@@ -383,16 +383,16 @@ export function SubmoduleDetailDialog({
 
               {/* Proxy Policy */}
               {proxyInfo && (
-                <section className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-900/40 px-3 py-2">
+                <section className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
                   <div className="min-w-0">
-                    <p className="flex items-center gap-1.5 text-[10px] font-medium text-slate-400 uppercase">
+                    <p className="flex items-center gap-1.5 text-micro font-medium text-text-muted uppercase">
                       <Globe className="h-3 w-3" />
                       Effective HTTP/HTTPS Proxy
                     </p>
-                    <p className="mt-0.5 break-all text-[11px] text-slate-200">
+                    <p className="mt-0.5 break-all text-caption text-text">
                       {proxyInfo.detail}
                     </p>
-                    <p className="text-[10px] text-slate-500">
+                    <p className="text-micro text-text-faint">
                       Source: {proxyInfo.sourceLabel}
                     </p>
                   </div>
@@ -400,7 +400,7 @@ export function SubmoduleDetailDialog({
                     <button
                       type="button"
                       onClick={onOpenNetworkSettings}
-                      className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      className="shrink-0 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:bg-control-hover"
                     >
                       Parent Proxy…
                     </button>
@@ -409,8 +409,8 @@ export function SubmoduleDetailDialog({
               )}
 
               {/* Operations */}
-              <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
-                <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+              <section className="rounded-md border border-border bg-surface p-3">
+                <h3 className="mb-2 text-caption font-semibold tracking-wide text-text-secondary uppercase">
                   Actions
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
@@ -419,7 +419,7 @@ export function SubmoduleDetailDialog({
                     disabled={busy || !entry.actions.openInTab.enabled}
                     title={entry.actions.openInTab.reason ?? "Open submodule in a new repository tab"}
                     onClick={() => onOpenInTab(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ExternalLink className="h-3 w-3" />
                     Open in New Tab
@@ -432,7 +432,7 @@ export function SubmoduleDetailDialog({
                       "Register configuration in .git/config only (does not download files)"
                     }
                     onClick={() => onInit(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Init (Config Only)
                   </button>
@@ -444,7 +444,7 @@ export function SubmoduleDetailDialog({
                       "Initialize (if needed), fetch, and check out the commit recorded in the parent index"
                     }
                     onClick={() => onOpenUpdate(detail, "checkoutRecorded", !entry.isInitialized)}
-                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-2.5 py-1.5 text-caption font-medium text-accent-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Download className="h-3 w-3" />
                     {entry.isInitialized ? "Update to Recorded" : "Init & Update"}
@@ -457,7 +457,7 @@ export function SubmoduleDetailDialog({
                       "Fetch and check out the configured remote tracking branch"
                     }
                     onClick={() => onOpenUpdate(detail, "remote", !entry.isInitialized)}
-                    className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-info-border bg-info-soft px-2.5 py-1.5 text-caption text-info-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Update to Remote…
                   </button>
@@ -466,7 +466,7 @@ export function SubmoduleDetailDialog({
                     disabled={busy || !entry.actions.sync.enabled}
                     title={entry.actions.sync.reason ?? "Sync URL from .gitmodules into local Git config"}
                     onClick={() => onOpenSync(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Sync URL…
                   </button>
@@ -475,7 +475,7 @@ export function SubmoduleDetailDialog({
                     disabled={busy || !entry.actions.deinit.enabled}
                     title={entry.actions.deinit.reason ?? "Remove checked-out files while keeping .gitmodules and gitlink"}
                     onClick={() => onOpenDeinit(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-950/35 px-2.5 py-1.5 text-[11px] text-amber-200 hover:bg-amber-900/40 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-warning-border bg-warning-soft px-2.5 py-1.5 text-caption text-warning-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Unplug className="h-3 w-3" />
                     Deinit…
@@ -485,13 +485,13 @@ export function SubmoduleDetailDialog({
                     disabled={busy || !entry.actions.remove.enabled}
                     title={entry.actions.remove.reason ?? "Remove submodule from parent index and .gitmodules (does not delete .git/modules)"}
                     onClick={() => onOpenRemove(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/35 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-900/40 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 className="h-3 w-3" />
                     Remove…
                   </button>
                 </div>
-                <p className="mt-2 text-[10px] text-slate-500">
+                <p className="mt-2 text-micro text-text-faint">
                   Init only registers the URL in .git/config. Update checks out the commit recorded in the parent index without --force. No operation auto-commits changes in the parent repository.
                 </p>
               </section>
@@ -499,12 +499,12 @@ export function SubmoduleDetailDialog({
           ) : null}
         </div>
 
-        <footer className="flex shrink-0 justify-end border-t border-slate-800 px-4 py-2.5">
+        <footer className="flex shrink-0 justify-end border-t border-border px-4 py-2.5">
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Close
           </button>

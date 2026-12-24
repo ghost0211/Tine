@@ -761,23 +761,65 @@ export interface BlameRowPalette {
   background: string;
   metaBackground: string;
   stripe: string;
+  ring: string;
 }
 
 const BLAME_PALETTES: readonly BlameRowPalette[] = [
-  { background: "#121e1c", metaBackground: "#0f1917", stripe: "#34d399" },
-  { background: "#111c26", metaBackground: "#0d161f", stripe: "#38bdf8" },
-  { background: "#191828", metaBackground: "#13131f", stripe: "#818cf8" },
-  { background: "#231a12", metaBackground: "#1a130d", stripe: "#f59e0b" },
-  { background: "#241419", metaBackground: "#1b0f13", stripe: "#fb7185" },
-  { background: "#122224", metaBackground: "#0e1a1c", stripe: "#2dd4bf" },
-  { background: "#1c1a14", metaBackground: "#15140f", stripe: "#eab308" },
-  { background: "#191b27", metaBackground: "#12141d", stripe: "#a78bfa" },
+  {
+    background: "var(--tine-blame-0-bg)",
+    metaBackground: "var(--tine-blame-0-meta)",
+    stripe: "var(--tine-blame-0-stripe)",
+    ring: "var(--tine-blame-0-ring)",
+  },
+  {
+    background: "var(--tine-blame-1-bg)",
+    metaBackground: "var(--tine-blame-1-meta)",
+    stripe: "var(--tine-blame-1-stripe)",
+    ring: "var(--tine-blame-1-ring)",
+  },
+  {
+    background: "var(--tine-blame-2-bg)",
+    metaBackground: "var(--tine-blame-2-meta)",
+    stripe: "var(--tine-blame-2-stripe)",
+    ring: "var(--tine-blame-2-ring)",
+  },
+  {
+    background: "var(--tine-blame-3-bg)",
+    metaBackground: "var(--tine-blame-3-meta)",
+    stripe: "var(--tine-blame-3-stripe)",
+    ring: "var(--tine-blame-3-ring)",
+  },
+  {
+    background: "var(--tine-blame-4-bg)",
+    metaBackground: "var(--tine-blame-4-meta)",
+    stripe: "var(--tine-blame-4-stripe)",
+    ring: "var(--tine-blame-4-ring)",
+  },
+  {
+    background: "var(--tine-blame-5-bg)",
+    metaBackground: "var(--tine-blame-5-meta)",
+    stripe: "var(--tine-blame-5-stripe)",
+    ring: "var(--tine-blame-5-ring)",
+  },
+  {
+    background: "var(--tine-blame-6-bg)",
+    metaBackground: "var(--tine-blame-6-meta)",
+    stripe: "var(--tine-blame-6-stripe)",
+    ring: "var(--tine-blame-6-ring)",
+  },
+  {
+    background: "var(--tine-blame-7-bg)",
+    metaBackground: "var(--tine-blame-7-meta)",
+    stripe: "var(--tine-blame-7-stripe)",
+    ring: "var(--tine-blame-7-ring)",
+  },
 ];
 
 const UNCOMMITTED_PALETTE: BlameRowPalette = {
-  background: "#211a10",
-  metaBackground: "#19140c",
-  stripe: "#f59e0b",
+  background: "var(--tine-blame-uncommitted-bg)",
+  metaBackground: "var(--tine-blame-uncommitted-meta)",
+  stripe: "var(--tine-blame-uncommitted-stripe)",
+  ring: "var(--tine-blame-uncommitted-ring)",
 };
 
 export function blameCommitColor(commitKey: string): number {

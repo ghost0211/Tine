@@ -320,13 +320,13 @@ export function RepoNetworkDialog({
   };
 
   const savedSummaryIcon = state.invalidSavedMessage ? (
-    <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+    <ShieldAlert className="h-3.5 w-3.5 text-danger-icon" />
   ) : state.saved.mode === "disabled" ? (
-    <ShieldOff className="h-3.5 w-3.5 text-amber-400" />
+    <ShieldOff className="h-3.5 w-3.5 text-warning-icon" />
   ) : state.saved.mode === "custom" ? (
-    <Network className="h-3.5 w-3.5 text-sky-400" />
+    <Network className="h-3.5 w-3.5 text-info-icon" />
   ) : (
-    <Globe className="h-3.5 w-3.5 text-slate-400" />
+    <Globe className="h-3.5 w-3.5 text-text-muted" />
   );
 
   const canReset =
@@ -345,21 +345,21 @@ export function RepoNetworkDialog({
         event.preventDefault();
         requestClose();
       }}
-      className="m-auto w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] p-0 text-xs text-slate-200 shadow-2xl backdrop:bg-black/65"
+      className="m-auto w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border-strong bg-panel p-0 text-xs text-text shadow-2xl"
     >
       <div className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
-      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3">
+      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-chrome px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Network className="h-4 w-4 shrink-0 text-sky-400" />
-            <h2 id={titleId} className="text-sm font-semibold text-white">
+            <Network className="h-4 w-4 shrink-0 text-info-icon" />
+            <h2 id={titleId} className="text-sm font-semibold text-text-strong">
               Network &amp; Proxy Settings
             </h2>
           </div>
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
-            <span className="font-medium text-slate-200">{repo.info.name}</span>
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-text-muted">
+            <span className="font-medium text-text">{repo.info.name}</span>
             <span
-              className="truncate font-mono text-slate-500"
+              className="truncate font-mono text-text-faint"
               title={repo.info.rootPath}
             >
               {repo.info.rootPath}
@@ -371,7 +371,7 @@ export function RepoNetworkDialog({
           disabled={state.saving}
           aria-label="Close network settings"
           onClick={requestClose}
-          className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+          className="shrink-0 rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
         >
           <X className="h-4 w-4" />
         </button>
@@ -386,12 +386,12 @@ export function RepoNetworkDialog({
       >
         <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
           {/* Current saved status summary */}
-          <div className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px]">
-            <span className="flex items-center gap-1.5 text-slate-300">
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-1.5 text-caption">
+            <span className="flex items-center gap-1.5 text-text-secondary">
               {savedSummaryIcon}
               <span>
                 Saved mode:{" "}
-                <strong className="font-medium text-slate-100">
+                <strong className="font-medium text-text-strong">
                   {state.loading
                     ? "Loading…"
                     : state.invalidSavedMessage
@@ -404,7 +404,7 @@ export function RepoNetworkDialog({
               !state.invalidSavedMessage &&
               state.saved.mode === "custom" &&
               state.saved.url && (
-                <span className="truncate font-mono text-sky-300">
+                <span className="truncate font-mono text-info-text">
                   {redactSensitiveText(state.saved.url)}
                 </span>
               )}
@@ -413,13 +413,13 @@ export function RepoNetworkDialog({
           {state.loadError && (
             <div
               role="alert"
-              className="flex items-start justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[11px] text-rose-100"
+              className="flex items-start justify-between gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-caption text-danger-text"
             >
               <span className="min-w-0 break-words">{state.loadError}</span>
               <button
                 type="button"
                 onClick={() => void loadConfig()}
-                className="shrink-0 rounded border border-rose-400/40 px-2 py-0.5 text-rose-100 hover:bg-rose-900/50"
+                className="shrink-0 rounded border border-danger-border bg-surface px-2 py-0.5 text-text hover:bg-control-hover"
               >
                 Retry
               </button>
@@ -429,14 +429,14 @@ export function RepoNetworkDialog({
           {state.invalidSavedMessage && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-[11px] text-amber-100"
+              className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text"
             >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
               <div className="min-w-0">
                 <p className="font-medium">
                   Unsupported or invalid saved proxy setting
                 </p>
-                <p className="mt-0.5 break-words text-amber-200/90">
+                <p className="mt-0.5 break-words opacity-90">
                   {state.invalidSavedMessage} HTTP(S) network commands are
                   blocked until you save a valid mode or reset to default.
                 </p>
@@ -447,9 +447,9 @@ export function RepoNetworkDialog({
           {!state.canSave && state.saveDisabledReason && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-[11px] text-amber-100"
+              className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text"
             >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
               <p className="min-w-0 break-words">{state.saveDisabledReason}</p>
             </div>
           )}
@@ -457,9 +457,9 @@ export function RepoNetworkDialog({
           {state.saveError && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-md border border-rose-500/40 bg-rose-950/45 px-3 py-2 text-[11px] text-rose-100"
+              className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-caption text-danger-text"
             >
-              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
               <p className="min-w-0 break-words">{state.saveError}</p>
             </div>
           )}
@@ -469,7 +469,7 @@ export function RepoNetworkDialog({
             disabled={state.loading || state.saving || state.testing || state.loadError !== null}
             className="space-y-1.5"
           >
-            <legend className="mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            <legend className="mb-1.5 text-caption font-semibold tracking-wider text-text-muted uppercase">
               HTTP / HTTPS Proxy Mode
             </legend>
             {MODE_OPTIONS.map((option) => {
@@ -479,8 +479,8 @@ export function RepoNetworkDialog({
                   key={option.mode}
                   className={`flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 transition ${
                     checked
-                      ? "border-emerald-500/60 bg-emerald-500/10 text-slate-100"
-                      : "border-slate-800 bg-slate-900/40 text-slate-300 hover:border-slate-700 hover:bg-slate-900/80"
+                      ? "border-selected-border bg-selected text-text-strong"
+                      : "border-border bg-surface text-text-secondary hover:border-border-strong hover:bg-control-hover"
                   }`}
                 >
                   <input
@@ -496,13 +496,13 @@ export function RepoNetworkDialog({
                         );
                       }
                     }}
-                    className="mt-0.5 accent-emerald-400"
+                    className="mt-0.5 accent-accent"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-slate-100">
+                    <span className="block font-medium text-text-strong">
                       {option.title}
                     </span>
-                    <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-400">
+                    <span className="mt-0.5 block text-caption leading-relaxed text-text-muted">
                       {option.description}
                     </span>
                   </span>
@@ -513,10 +513,10 @@ export function RepoNetworkDialog({
 
           {/* Custom proxy URL field */}
           {state.draftMode === "custom" && (
-            <div className="space-y-1.5 rounded-md border border-slate-800 bg-slate-950/60 p-3">
+            <div className="space-y-1.5 rounded-md border border-border bg-surface-subtle p-3">
               <label
                 htmlFor="proxy-url-input"
-                className="block text-[11px] font-medium text-slate-200"
+                className="block text-caption font-medium text-text"
               >
                 Proxy URL
               </label>
@@ -536,22 +536,22 @@ export function RepoNetworkDialog({
                 onChange={(event) =>
                   dispatch({ type: "setUrl", url: event.target.value })
                 }
-                className={`block w-full rounded-md border bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none ${
+                className={`block w-full rounded-md border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text placeholder:text-text-faint outline-none ${
                   !validation.valid && state.draftUrl.length > 0
-                    ? "border-rose-500/70 focus:border-rose-400"
-                    : "border-slate-700 focus:border-emerald-500"
+                    ? "border-danger-border focus:border-danger-solid"
+                    : "border-input-border focus:border-focus-ring"
                 }`}
               />
               {!validation.valid && validation.error && (
-                <p id={urlErrorId} className="text-[11px] text-rose-300">
+                <p id={urlErrorId} className="text-caption text-danger-text">
                   {validation.error}
                 </p>
               )}
-              <p id={urlHintId} className="text-[11px] leading-relaxed text-slate-500">
-                Examples: <span className="font-mono text-slate-400">http://127.0.0.1:7890</span>,{" "}
-                <span className="font-mono text-slate-400">http://localhost:3128</span>,{" "}
-                <span className="font-mono text-slate-400">https://proxy.example.com:8443</span>,{" "}
-                <span className="font-mono text-slate-400">http://[::1]:7890</span>.
+              <p id={urlHintId} className="text-caption leading-relaxed text-text-faint">
+                Examples: <span className="font-mono text-text-muted">http://127.0.0.1:7890</span>,{" "}
+                <span className="font-mono text-text-muted">http://localhost:3128</span>,{" "}
+                <span className="font-mono text-text-muted">https://proxy.example.com:8443</span>,{" "}
+                <span className="font-mono text-text-muted">http://[::1]:7890</span>.
                 Credentials are not stored; for enterprise NTLM proxies, point to a
                 credential-less local forwarding proxy.
               </p>
@@ -559,13 +559,13 @@ export function RepoNetworkDialog({
           )}
 
           {/* Read-only connection test section */}
-          <section className="space-y-2 rounded-md border border-slate-800 bg-slate-900/45 p-3">
+          <section className="space-y-2 rounded-md border border-border bg-surface-subtle p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+                <h3 className="text-caption font-semibold tracking-wider text-text-secondary uppercase">
                   Test Connection (read-only ls-remote)
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-caption text-text-faint">
                   Tests the current draft without saving settings or modifying local refs.
                 </p>
               </div>
@@ -573,7 +573,7 @@ export function RepoNetworkDialog({
                 <button
                   type="button"
                   onClick={cancelActiveTest}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-rose-500/50 bg-rose-950/50 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-900/60"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1 text-caption font-medium text-danger-text hover:opacity-90"
                 >
                   <Loader2 className="h-3 w-3 animate-spin" />
                   Cancel Test
@@ -583,7 +583,7 @@ export function RepoNetworkDialog({
                   type="button"
                   disabled={!canTest}
                   onClick={() => void handleTest()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-info-border bg-info-soft px-2.5 py-1 text-caption font-medium text-info-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Globe className="h-3 w-3" />
                   Test Connection
@@ -592,16 +592,16 @@ export function RepoNetworkDialog({
             </div>
 
             {remotesLoading ? (
-              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <div className="flex items-center gap-2 text-caption text-text-muted">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 Loading remotes…
               </div>
             ) : remotesFailed ? (
-              <p role="alert" className="text-[11px] text-rose-300">
+              <p role="alert" className="text-caption text-danger-text">
                 Unable to load remotes. Refresh the repository and try again.
               </p>
             ) : remotes.length === 0 ? (
-              <p className="rounded border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-[11px] text-slate-400 italic">
+              <p className="rounded border border-border bg-surface px-2.5 py-2 text-caption text-text-muted italic">
                 No remotes are configured for this repository. You can still save
                 proxy settings now and add a remote in the sidebar later.
               </p>
@@ -610,7 +610,7 @@ export function RepoNetworkDialog({
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor="proxy-test-remote"
-                    className="shrink-0 text-[11px] text-slate-400"
+                    className="shrink-0 text-caption text-text-muted"
                   >
                     Remote
                   </label>
@@ -625,7 +625,7 @@ export function RepoNetworkDialog({
                         remotes,
                       })
                     }
-                    className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
+                    className="min-w-0 flex-1 rounded-md border border-input-border bg-input-bg px-2 py-1 font-mono text-caption text-text outline-none focus:border-focus-ring disabled:opacity-60"
                   >
                     {remotes.map((remote) => (
                       <option key={remote.name} value={remote.name}>
@@ -636,15 +636,15 @@ export function RepoNetworkDialog({
                 </div>
                 {selectedRemoteObj && (
                   <p
-                    className="truncate font-mono text-[10px] text-slate-500"
+                    className="truncate font-mono text-micro text-text-faint"
                     title={selectedRemoteObj.fetchUrl}
                   >
                     {redactSensitiveText(selectedRemoteObj.fetchUrl)}
                   </p>
                 )}
                 {selectedIsNonHttp && selectedTransport && (
-                  <div className="flex items-start gap-2 rounded border border-amber-500/35 bg-amber-950/25 px-2.5 py-1.5 text-[11px] text-amber-200">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <div className="flex items-start gap-2 rounded border border-warning-border bg-warning-soft px-2.5 py-1.5 text-caption text-warning-text">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                     <span>
                       This remote uses {remoteTransportLabel(selectedTransport)}.
                       HTTP/HTTPS proxy settings do not apply; the test runs with
@@ -658,9 +658,9 @@ export function RepoNetworkDialog({
             {state.testing && (
               <div
                 role="status"
-                className="flex items-center gap-2 rounded border border-slate-800 bg-slate-950/70 px-2.5 py-2 text-[11px] text-slate-300"
+                className="flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-2 text-caption text-text-secondary"
               >
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-info-icon" />
                 <span>Testing connection to {state.selectedRemote}…</span>
               </div>
             )}
@@ -668,9 +668,9 @@ export function RepoNetworkDialog({
             {state.testError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded border border-rose-500/40 bg-rose-950/40 px-2.5 py-2 text-[11px] text-rose-100"
+                className="flex items-start gap-2 rounded border border-danger-border bg-danger-soft px-2.5 py-2 text-caption text-danger-text"
               >
-                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
                 <span className="min-w-0 break-words">{state.testError}</span>
               </div>
             )}
@@ -678,18 +678,18 @@ export function RepoNetworkDialog({
             {state.testResult && (
               <div
                 role="status"
-                className={`space-y-1.5 rounded border px-2.5 py-2 text-[11px] ${
+                className={`space-y-1.5 rounded border px-2.5 py-2 text-caption ${
                   state.testResult.ok
-                    ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-100"
-                    : "border-rose-500/40 bg-rose-950/35 text-rose-100"
+                    ? "border-success-border bg-success-soft text-success-text"
+                    : "border-danger-border bg-danger-soft text-danger-text"
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-medium">
                     {state.testResult.ok ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success-icon" />
                     ) : (
-                      <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      <XCircle className="h-3.5 w-3.5 shrink-0 text-danger-icon" />
                     )}
                     {state.testResult.ok
                       ? state.testResult.emptyRepository
@@ -699,15 +699,15 @@ export function RepoNetworkDialog({
                         ? networkErrorKindLabel(state.testResult.errorKind)
                         : "Connection failed"}
                   </span>
-                  <span className="font-mono text-[10px] opacity-80">
+                  <span className="font-mono text-micro opacity-80">
                     {state.testResult.elapsedMs} ms
                   </span>
                 </div>
-                <p className="break-words text-[11px] opacity-95">
+                <p className="break-words text-caption opacity-95">
                   {redactSensitiveText(state.testResult.message)}
                 </p>
                 {state.testResult.note && (
-                  <p className="break-words text-[10px] text-amber-200">
+                  <p className="break-words text-micro text-warning-text">
                     {state.testResult.note}
                   </p>
                 )}
@@ -717,7 +717,7 @@ export function RepoNetworkDialog({
                       <button
                         type="button"
                         onClick={() => setDetailsOpen((open) => !open)}
-                        className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white"
+                        className="inline-flex items-center gap-1 text-micro text-text-secondary hover:text-text-strong"
                       >
                         {detailsOpen ? (
                           <ChevronDown className="h-3 w-3" />
@@ -729,21 +729,21 @@ export function RepoNetworkDialog({
                       <button
                         type="button"
                         onClick={() => void copyDiagnostics()}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800 hover:text-white"
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-text-secondary hover:bg-hover hover:text-text-strong"
                       >
                         <Copy className="h-2.5 w-2.5" />
                         {copiedDetails ? "Copied" : "Copy"}
                       </button>
                     </div>
                     {detailsOpen && (
-                      <div className="mt-1 space-y-1 rounded bg-slate-950/90 p-2 font-mono text-[10px] text-slate-300">
+                      <div className="mt-1 space-y-1 rounded border border-border bg-bg p-2 font-mono text-micro text-text">
                         {state.testResult.command && (
-                          <p className="break-all text-slate-400">
+                          <p className="break-all text-text-muted">
                             $ {redactSensitiveText(state.testResult.command)}
                           </p>
                         )}
                         {state.testResult.stderr && (
-                          <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-rose-200">
+                          <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-danger-text">
                             {redactSensitiveText(state.testResult.stderr)}
                           </pre>
                         )}
@@ -755,7 +755,7 @@ export function RepoNetworkDialog({
             )}
           </section>
 
-          <p className="text-[10px] leading-relaxed text-slate-500">
+          <p className="text-micro leading-relaxed text-text-faint">
             Changes never modify your global Git config, repository{" "}
             <span className="font-mono">.git/config</span>, or Tine&apos;s process
             environment. TLS certificate verification stays enabled.
@@ -764,7 +764,7 @@ export function RepoNetworkDialog({
 
         {/* Unsaved-changes confirmation bar */}
         {state.confirmDiscard && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-amber-500/40 bg-amber-950/45 px-4 py-2 text-[11px] text-amber-100">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-warning-border bg-warning-soft px-4 py-2 text-caption text-warning-text">
             <span>Discard unsaved proxy changes?</span>
             <div className="flex items-center gap-2">
               <button
@@ -772,14 +772,14 @@ export function RepoNetworkDialog({
                 onClick={() =>
                   dispatch({ type: "setConfirmDiscard", open: false })
                 }
-                className="rounded px-2 py-1 hover:bg-amber-900/50"
+                className="rounded px-2 py-1 hover:bg-hover"
               >
                 Keep Editing
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded bg-rose-600 px-2 py-1 font-medium text-white hover:bg-rose-500"
+                className="rounded bg-danger-solid px-2 py-1 font-medium text-danger-fg hover:bg-danger-solid-hover"
               >
                 Discard
               </button>
@@ -787,12 +787,12 @@ export function RepoNetworkDialog({
           </div>
         )}
 
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-2.5">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-chrome px-4 py-2.5">
           <button
             type="button"
             disabled={!canReset}
             onClick={() => dispatch({ type: "resetDraft" })}
-            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset to Default
@@ -802,14 +802,14 @@ export function RepoNetworkDialog({
               type="button"
               disabled={state.saving}
               onClick={requestClose}
-              className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canSave}
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
             >
               {state.saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {state.saving ? "Saving…" : "Save"}

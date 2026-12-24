@@ -82,16 +82,16 @@ function Group({
   };
   return (
     <section className="mb-2">
-      <div className="flex items-center px-2 text-slate-400">
+      <div className="flex items-center px-2 text-text-muted">
         <button
           type="button"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {title}
-          <span className="ml-auto mr-2 text-[10px] font-normal text-slate-500">{count}</span>
+          <span className="ml-auto mr-2 text-micro font-normal text-text-faint">{count}</span>
         </button>
         {add && (
           <button
@@ -102,7 +102,7 @@ function Group({
               setOpen(true);
               onAction(add);
             }}
-            className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300"
+            className="rounded p-1 hover:bg-hover hover:text-accent-icon"
           >
             <Plus size={14} />
           </button>
@@ -110,7 +110,7 @@ function Group({
       </div>
       {open && (
         <ul className="space-y-0.5 px-1.5">
-          {!count && <li className="px-3 py-1 text-[11px] text-slate-500 italic">None</li>}
+          {!count && <li className="px-3 py-1 text-caption text-text-faint italic">None</li>}
           {children}
         </ul>
       )}
@@ -143,8 +143,8 @@ function Row({
 }) {
   return (
     <li
-      className={`group flex items-center gap-1 rounded px-2 py-1 text-xs focus-within:bg-slate-800 hover:bg-slate-800 ${
-        current ? "bg-emerald-500/15 text-emerald-200" : "text-slate-300"
+      className={`group flex items-center gap-1 rounded px-2 py-1 text-xs focus-within:bg-hover hover:bg-hover ${
+        current ? "bg-selected text-accent-text" : "text-text-secondary"
       }`}
       title={title}
     >
@@ -153,18 +153,18 @@ function Row({
         <button
           type="button"
           onClick={onSelect}
-          className="min-w-0 flex-1 truncate py-0.5 text-left hover:text-white"
+          className="min-w-0 flex-1 truncate py-0.5 text-left hover:text-text-strong"
         >
           {name}
         </button>
       ) : (
         <div className="min-w-0 flex-1">
           <p className="truncate">{name}</p>
-          {detail && <p className="mt-0.5 truncate text-[10px] text-slate-500">{detail}</p>}
+          {detail && <p className="mt-0.5 truncate text-micro text-text-faint">{detail}</p>}
         </div>
       )}
       {current && (
-        <span className="text-[9px] font-semibold text-emerald-300 group-hover:hidden group-focus-within:hidden">
+        <span className="text-[9px] font-semibold text-accent-text group-hover:hidden group-focus-within:hidden">
           HEAD
         </span>
       )}
@@ -194,7 +194,7 @@ function Row({
               type="button"
               title={label}
               aria-label={label}
-              className={`rounded p-1 text-slate-400 hover:bg-slate-700 ${remove ? "hover:text-rose-300" : "hover:text-white"}`}
+              className={`rounded p-1 text-text-muted hover:bg-active ${remove ? "hover:text-danger-icon" : "hover:text-text-strong"}`}
               onClick={() => onAction(action)}
             >
               <Icon size={13} />
@@ -308,9 +308,9 @@ export function Sidebar({
   }
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)] select-none">
+    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-panel select-none">
       {/* Workspace views */}
-      <div className="space-y-1 border-b border-slate-800 p-2">
+      <div className="space-y-1 border-b border-border p-2">
         <button
           type="button"
           onClick={() =>
@@ -321,18 +321,18 @@ export function Sidebar({
           }
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
             activeView === "changes"
-              ? "bg-slate-800 text-white"
-              : "text-slate-300 hover:bg-slate-800/50"
+              ? "bg-active text-text-strong"
+              : "text-text-secondary hover:bg-hover hover:text-text-strong"
           }`}
         >
-          <FileDiff className="h-4 w-4 text-amber-400" />
+          <FileDiff className="h-4 w-4 text-warning-icon" />
           <span>Local Changes</span>
           {conflictCount > 0 ? (
-            <span className="ml-auto rounded-full bg-rose-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+            <span className="ml-auto rounded-full bg-danger-soft px-1.5 py-0.5 text-micro font-semibold text-danger-text">
               {conflictCount} !
             </span>
           ) : changesCount > 0 ? (
-            <span className="ml-auto rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+            <span className="ml-auto rounded-full bg-warning-soft px-1.5 py-0.5 text-micro font-semibold text-warning-text">
               {changesCount}
             </span>
           ) : null}
@@ -348,11 +348,11 @@ export function Sidebar({
           }
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
             activeView === "graph"
-              ? "bg-slate-800 text-white"
-              : "text-slate-300 hover:bg-slate-800/50"
+              ? "bg-active text-text-strong"
+              : "text-text-secondary hover:bg-hover hover:text-text-strong"
           }`}
         >
-          <History className="h-4 w-4 text-emerald-400" />
+          <History className="h-4 w-4 text-accent-icon" />
           <span>Commit History</span>
         </button>
       </div>
@@ -398,7 +398,7 @@ export function Sidebar({
                 badge={
                   occupied ? (
                     <span
-                      className="rounded border border-sky-500/40 bg-sky-500/15 px-1 py-0.5 text-[8px] font-semibold text-sky-300"
+                      className="rounded border border-info-border bg-info-soft px-1 py-0.5 text-[8px] font-semibold text-info-text"
                       title={`Checked out in worktree: ${occupied.path}`}
                     >
                       WT
@@ -406,7 +406,7 @@ export function Sidebar({
                   ) : null
                 }
                 title={title}
-                icon={<GitBranch size={14} className={occupied ? "text-sky-400" : "text-emerald-400"} />}
+                icon={<GitBranch size={14} className={occupied ? "text-info-icon" : "text-accent-icon"} />}
                 onSelect={() => inspect(targetOid)}
                 actions={actions}
                 extraActions={
@@ -417,7 +417,7 @@ export function Sidebar({
                         title={`Open worktree (${occupied.path})`}
                         aria-label={`Open worktree for ${name}`}
                         onClick={() => void openOccupiedWorktree(occupied)}
-                        className="rounded p-1 text-sky-400 hover:bg-slate-700 hover:text-sky-200"
+                        className="rounded p-1 text-info-icon hover:bg-active hover:text-info-text"
                       >
                         <ExternalLink size={12} />
                       </button>
@@ -438,7 +438,7 @@ export function Sidebar({
                             : { mode: "existingBranch", branchName: name },
                         );
                       }}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-emerald-300"
+                      className="rounded p-1 text-text-muted hover:bg-active hover:text-accent-icon"
                     >
                       <FolderGit2 size={12} />
                     </button>
@@ -458,7 +458,7 @@ export function Sidebar({
           add={{ kind: "addRemote", name: "", url: "" }}
         >
           {error && (
-            <li className="px-3 py-1 text-xs text-rose-300">
+            <li className="px-3 py-1 text-xs text-danger-text">
               Unable to load remotes. Press F5 to retry.
             </li>
           )}
@@ -468,7 +468,7 @@ export function Sidebar({
               name={name}
               detail={fetchUrl}
               title={["Fetch · " + fetchUrl, ...pushUrls.map((url) => "Push · " + url)].join("\n")}
-              icon={<Cloud size={14} className="text-sky-400" />}
+              icon={<Cloud size={14} className="text-info-icon" />}
               onAction={setAction}
               actions={[
                 {
@@ -496,7 +496,7 @@ export function Sidebar({
                 key={fullName}
                 name={name}
                 title={fullName + " · " + targetOid.slice(0, 8)}
-                icon={<GitBranch size={14} className="text-sky-400" />}
+                icon={<GitBranch size={14} className="text-info-icon" />}
                 onSelect={() => inspect(targetOid)}
                 onAction={setAction}
                 extraActions={
@@ -512,7 +512,7 @@ export function Sidebar({
                         branchName: trackingName(name, remotes),
                       });
                     }}
-                    className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-emerald-300"
+                    className="rounded p-1 text-text-muted hover:bg-active hover:text-accent-icon"
                   >
                     <FolderGit2 size={12} />
                   </button>
@@ -574,7 +574,7 @@ export function Sidebar({
               key={fullName}
               name={name}
               title={fullName + " · " + targetOid.slice(0, 8)}
-              icon={<Tag size={14} className="text-amber-400" />}
+              icon={<Tag size={14} className="text-warning-icon" />}
               onSelect={() => inspect(targetOid)}
               onAction={setAction}
               actions={[

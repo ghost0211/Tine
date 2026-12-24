@@ -10,7 +10,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { normalizeAppError } from "@/lib/ipc";
 import { ipc } from "@/lib/ipc";
+import { blameColumnMetrics, blameRowHeight } from "@/lib/layoutMetrics";
 import type { BlameOptions } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import { BlameCommitPopover } from "./BlameCommitPopover";
 import {
@@ -31,13 +33,6 @@ import {
   type HistoryWorkspace,
 } from "./historyModel";
 import { useHistoryStore } from "./historyStore";
-
-const ROW_HEIGHT = 22;
-const COL_AUTHOR = 86;
-const COL_DATE = 68;
-const COL_COMMIT = 60;
-const COL_LINE = 36;
-const META_WIDTH = COL_AUTHOR + COL_DATE + COL_COMMIT + COL_LINE;
 
 const OPTION_LABELS: { key: keyof BlameOptions; label: string; title: string }[] = [
   {
@@ -132,6 +127,14 @@ export function BlameViewer({
     gcTime: workspace.blameForceLarge ? 0 : 5 * 60_000,
   });
 
+  const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
+  const uiFontSize = useSettingsStore((s) => s.appearance.uiFontSize);
+  const rowHeight = blameRowHeight(codeFontSize, uiFontSize);
+  const cols = useMemo(
+    () => blameColumnMetrics(uiFontSize, codeFontSize),
+    [uiFontSize, codeFontSize],
+  );
+
   const rows = useMemo(
     () => (result && result.status === "ok" ? buildBlameRows(result) : []),
     [result],
@@ -140,9 +143,13 @@ export function BlameViewer({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 28,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
 
   useEffect(() => () => {
     previousSeqRef.current += 1;
@@ -202,8 +209,8 @@ export function BlameViewer({
 
   if (!target) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-500">
-        <User className="h-8 w-8 text-slate-700" />
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-xs text-text-faint">
+        <User className="h-8 w-8 text-text-disabled" />
         <p>Select a history commit or open working tree blame.</p>
       </div>
     );
@@ -368,12 +375,12 @@ export function BlameViewer({
   const activePopoverRow = popover ? rows[popover.rowIndex] : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Blame toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-1.5 text-[11px]">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-panel px-3 py-1.5 text-caption">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <User className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span className="truncate font-mono text-slate-200" title={description.title}>
+          <User className="h-3.5 w-3.5 shrink-0 text-info-icon" />
+          <span className="truncate font-mono text-text" title={description.title}>
             {description.label}
           </span>
         </div>
@@ -383,7 +390,7 @@ export function BlameViewer({
               type="button"
               onClick={handleBackTrail}
               title={`Back to previous blame position (${workspace.blameTrail.length} in history)`}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-200 hover:border-slate-600 hover:text-white"
+              className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-text hover:bg-control-hover hover:text-text-strong"
             >
               <ChevronLeft className="h-3 w-3" />
               Back
@@ -401,7 +408,7 @@ export function BlameViewer({
                   onResetToSelected();
                 }}
                 title="Reset blame to the selected history commit"
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:border-slate-600 hover:text-white"
+                className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
               >
                 <RotateCcw className="h-3 w-3" />
                 Selected commit
@@ -411,13 +418,13 @@ export function BlameViewer({
       </div>
 
       {/* Options and notices */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800/70 bg-slate-950/40 px-3 py-1 text-[10px] text-slate-400">
-        <span className="font-semibold tracking-wide text-slate-500 uppercase">Options</span>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-subtle px-3 py-1 text-micro text-text-muted">
+        <span className="font-semibold tracking-wide text-text-faint uppercase">Options</span>
         {OPTION_LABELS.map((option) => (
           <label
             key={option.key}
             title={option.title}
-            className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-800 bg-slate-900/70 px-1.5 py-0.5 hover:text-slate-200 select-none"
+            className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 hover:text-text-strong select-none"
           >
             <input
               type="checkbox"
@@ -434,7 +441,7 @@ export function BlameViewer({
                   blameNotice: null,
                 })
               }
-              className="h-3 w-3 accent-emerald-500"
+              className="h-3 w-3 accent-accent"
             />
             <span className="font-mono">{option.label}</span>
             <span className="hidden sm:inline">
@@ -447,7 +454,7 @@ export function BlameViewer({
           </label>
         ))}
         {result && result.uncommittedLines > 0 && (
-          <span className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-amber-200">
+          <span className="inline-flex items-center gap-1 rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-warning-text">
             <AlertTriangle className="h-3 w-3" />
             {result.uncommittedLines} uncommitted line{result.uncommittedLines === 1 ? "" : "s"}
           </span>
@@ -456,7 +463,7 @@ export function BlameViewer({
           <button
             type="button"
             onClick={handleBlameHeadVersion}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300 hover:border-slate-600 hover:text-white"
+            className="rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
             title={`Blame the committed ${headVersionLabel} version of ${workspace.historyPath}`}
           >
             {headVersionLabel} version
@@ -466,7 +473,7 @@ export function BlameViewer({
           <button
             type="button"
             onClick={handleBlameHeadVersion}
-            className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-amber-100 hover:bg-amber-500/20"
+            className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-warning-text hover:opacity-90"
             title={`Blame the committed ${headVersionLabel} version of ${workspace.historyPath}`}
           >
             View {headVersionLabel} version
@@ -475,12 +482,12 @@ export function BlameViewer({
       </div>
 
       {workspace.blameNotice && (
-        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-amber-500/25 bg-amber-950/25 px-3 py-1.5 text-[11px] text-amber-200">
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-warning-border bg-warning-soft px-3 py-1.5 text-caption text-warning-text">
           <span className="min-w-0 flex-1">{workspace.blameNotice}</span>
           <button
             type="button"
             onClick={() => patch({ blameNotice: null })}
-            className="shrink-0 rounded px-1 text-amber-300 hover:bg-amber-900/50 hover:text-white"
+            className="shrink-0 rounded px-1 text-warning-text hover:bg-hover"
           >
             Dismiss
           </button>
@@ -489,26 +496,26 @@ export function BlameViewer({
 
       {/* Body */}
       {isLoading ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+        <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-text-muted">
+          <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
           Loading blame...
         </div>
       ) : error ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-xs text-rose-300">
+        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-xs text-danger-text">
           Failed to load blame:{" "}
           {String((error as { message?: string }).message ?? error)}
         </div>
       ) : !result || !statusView ? null : !statusView.showLines ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-slate-400">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-muted">
           <AlertTriangle
             className={`h-8 w-8 ${
-              result.status === "binary" ? "text-slate-600" : "text-amber-400"
+              result.status === "binary" ? "text-text-disabled" : "text-warning-icon"
             }`}
           />
-          <p className="font-medium text-slate-200">{statusView.title}</p>
-          <p className="max-w-md text-slate-500">{statusView.message}</p>
+          <p className="font-medium text-text">{statusView.title}</p>
+          <p className="max-w-md text-text-faint">{statusView.message}</p>
           {result.lineCount !== null && (
-            <p className="font-mono text-[10px] text-slate-500">
+            <p className="font-mono text-micro text-text-faint">
               {formatBytes(result.sizeBytes)} · {result.lineCount.toLocaleString()} lines
             </p>
           )}
@@ -516,7 +523,7 @@ export function BlameViewer({
             <button
               type="button"
               onClick={() => patch({ blameForceLarge: true })}
-              className="mt-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+              className="mt-1 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-strong hover:bg-control-hover"
             >
               Load Full Blame
             </button>
@@ -538,7 +545,7 @@ export function BlameViewer({
                 )
               }
               title={formatRevisionLabel(statusView.fallback)}
-              className="mt-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
+              className="mt-1 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text hover:opacity-90"
             >
               Blame {statusView.fallback.label} version {statusView.fallback.shortOid}
             </button>
@@ -547,32 +554,32 @@ export function BlameViewer({
             <button
               type="button"
               onClick={handleBlameHeadVersion}
-              className="mt-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
+              className="mt-1 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text hover:opacity-90"
             >
               Blame {headVersionLabel} version
             </button>
           )}
         </div>
       ) : rows.length === 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-xs text-slate-500">
-          <User className="h-8 w-8 text-slate-700" />
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-xs text-text-faint">
+          <User className="h-8 w-8 text-text-disabled" />
           <p>Empty file — no lines to blame.</p>
         </div>
       ) : (
         <>
           {/* Column headers */}
-          <div className="flex shrink-0 items-center border-b border-slate-800 bg-slate-900/70 font-mono text-[10px] text-slate-500 select-none">
-            <div style={{ width: META_WIDTH }} className="flex shrink-0 items-center">
-              <span style={{ width: COL_AUTHOR }} className="px-2">
+          <div className="flex shrink-0 items-center border-b border-border bg-surface-subtle font-mono text-micro text-text-faint select-none">
+            <div style={{ width: cols.totalMeta }} className="flex shrink-0 items-center">
+              <span style={{ width: cols.author }} className="px-2">
                 Author
               </span>
-              <span style={{ width: COL_DATE }} className="px-1">
+              <span style={{ width: cols.date }} className="px-1">
                 Date
               </span>
-              <span style={{ width: COL_COMMIT }} className="px-1">
+              <span style={{ width: cols.commit }} className="px-1">
                 Commit
               </span>
-              <span style={{ width: COL_LINE }} className="pr-2 text-right">
+              <span style={{ width: cols.line }} className="pr-2 text-right">
                 Line
               </span>
             </div>
@@ -585,7 +592,8 @@ export function BlameViewer({
             onScroll={(event) => {
               latestBlameScrollRef.current = event.currentTarget.scrollTop;
             }}
-            className="min-h-0 flex-1 overflow-auto font-mono text-[12px]"
+            style={{ fontSize: "var(--tine-code-font-size)" }}
+            className="min-h-0 flex-1 overflow-auto font-mono"
             onMouseLeave={() => setHoverCommitKey(null)}
           >
             <div
@@ -603,8 +611,12 @@ export function BlameViewer({
                   !selected &&
                   (sameBlameCommit(selectedCommitKey, row.commitKey) ||
                     sameBlameCommit(hoverCommitKey, row.commitKey));
-                const metaBg = selected ? "#12302a" : palette.metaBackground;
-                const rowBg = selected ? "#16352f" : palette.background;
+                const metaBg = selected
+                  ? "var(--tine-blame-selected-meta)"
+                  : palette.metaBackground;
+                const rowBg = selected
+                  ? "var(--tine-blame-selected-bg)"
+                  : palette.background;
                 const uncommitted = row.uncommitted;
                 return (
                   <div
@@ -622,15 +634,16 @@ export function BlameViewer({
                       top: 0,
                       left: 0,
                       height: `${vRow.size}px`,
+                      lineHeight: `${rowHeight}px`,
                       width: "max-content",
                       minWidth: "100%",
                       transform: `translateY(${vRow.start}px)`,
                       backgroundColor: rowBg,
                       boxShadow: highlightSame
-                        ? `inset 0 0 0 1px ${palette.stripe}55`
+                        ? `inset 0 0 0 1px ${palette.ring}`
                         : undefined,
                     }}
-                    className="flex items-stretch leading-[22px]"
+                    className="flex items-stretch"
                     onMouseEnter={() =>
                       setHoverCommitKey(
                         uncommitted ? null : row.commitKey,
@@ -648,22 +661,22 @@ export function BlameViewer({
                         position: "sticky",
                         left: 0,
                         zIndex: 2,
-                        width: META_WIDTH,
-                        minWidth: META_WIDTH,
+                        width: cols.totalMeta,
+                        minWidth: cols.totalMeta,
                         backgroundColor: metaBg,
                         boxShadow: `inset 2px 0 0 ${palette.stripe}`,
                       }}
                       className="flex shrink-0 items-stretch select-none"
                     >
                       <span
-                        style={{ width: COL_AUTHOR }}
-                        className={`shrink-0 truncate px-2 text-[10px] ${
+                        style={{ width: cols.author }}
+                        className={`shrink-0 truncate px-2 text-micro ${
                           uncommitted
                             ? row.isGroupStart
-                              ? "text-amber-300 italic"
+                              ? "text-warning-text italic"
                               : ""
                             : row.isGroupStart
-                              ? "text-sky-200"
+                              ? "text-info-text"
                               : "text-transparent"
                         }`}
                         title={
@@ -683,28 +696,28 @@ export function BlameViewer({
                             : ""}
                       </span>
                       <span
-                        style={{ width: COL_DATE }}
-                        className="shrink-0 truncate px-1 text-[10px] text-slate-400"
+                        style={{ width: cols.date }}
+                        className="shrink-0 truncate px-1 text-micro text-text-muted"
                       >
                         {row.isGroupStart ? (uncommitted ? "—" : row.dateLabel) : ""}
                       </span>
                       <span
-                        style={{ width: COL_COMMIT }}
-                        className={`shrink-0 truncate px-1 text-[10px] ${
-                          uncommitted ? "text-amber-400/80" : "text-emerald-300/85"
+                        style={{ width: cols.commit }}
+                        className={`shrink-0 truncate px-1 text-micro ${
+                          uncommitted ? "text-warning-text" : "text-accent-text"
                         }`}
                       >
                         {uncommitted ? "—" : row.commitLabel}
                       </span>
                       <span
-                        style={{ width: COL_LINE }}
-                        className="shrink-0 pr-2 text-right text-[10px] text-slate-500"
+                        style={{ width: cols.line }}
+                        className="shrink-0 pr-2 text-right text-micro text-diff-lineno"
                       >
                         {row.line.finalLineNo}
                       </span>
                     </div>
                     <span
-                      className="block px-3 whitespace-pre text-slate-100 select-text"
+                      className="block px-3 whitespace-pre text-text-strong select-text"
                       style={{ minWidth: 120 }}
                     >
                       {row.line.content}

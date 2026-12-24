@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode, type FormEvent } from "react";
 import { X } from "lucide-react";
 
 export const field =
-  "mt-1.5 block w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 outline-none focus:border-emerald-500";
+  "mt-1.5 block w-full rounded-md border border-input-border bg-input-bg px-3 py-2 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring";
 
 export function ActionDialog({
   title,
@@ -40,17 +40,17 @@ export function ActionDialog({
         e.preventDefault();
         if (!pending) onClose();
       }}
-      className="m-auto w-[430px] rounded-xl border border-slate-700 bg-[var(--tine-panel)] text-xs text-slate-200 shadow-2xl backdrop:bg-black/60"
+      className="m-auto w-[430px] rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
     >
       <form onSubmit={handle}>
-        <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-          <h2 className="text-sm font-semibold text-white">{title}</h2>
+        <header className="flex items-center justify-between border-b border-border bg-chrome px-5 py-4">
+          <h2 className="text-sm font-semibold text-text-strong">{title}</h2>
           <button
             type="button"
             disabled={pending}
             aria-label="Close dialog"
             onClick={onClose}
-            className="rounded p-1 hover:bg-slate-800"
+            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X size={15} />
           </button>
@@ -58,19 +58,19 @@ export function ActionDialog({
         <fieldset disabled={pending} className="min-w-0 space-y-4 p-5">
           {children}
         </fieldset>
-        <footer className="flex justify-end gap-2 border-t border-slate-800 px-5 py-3">
+        <footer className="flex justify-end gap-2 border-t border-border bg-chrome px-5 py-3">
           <button
             type="button"
             onClick={onClose}
             disabled={pending}
-            className="rounded-md px-3 py-2 hover:bg-slate-800"
+            className="rounded-md px-3 py-2 text-text-secondary hover:bg-hover hover:text-text-strong"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={pending}
-            className={`rounded-md px-3 py-2 font-semibold disabled:opacity-60 ${danger ? "bg-rose-600 text-white hover:bg-rose-500" : "bg-emerald-400 text-slate-950 hover:bg-emerald-300"}`}
+            className={`rounded-md px-3 py-2 font-semibold disabled:opacity-60 ${danger ? "bg-danger-solid text-danger-fg hover:bg-danger-solid-hover" : "bg-accent text-accent-fg hover:bg-accent-hover"}`}
           >
             {pending ? "Working…" : submit}
           </button>

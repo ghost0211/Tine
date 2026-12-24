@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { lfsFileRowHeight } from "@/lib/layoutMetrics";
 import {
   filterLfsFiles,
   formatLfsBytes,
@@ -43,6 +44,7 @@ import type {
   LfsTransferOutcome,
   OpenedRepo,
 } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
   InitLfsDialog,
@@ -154,12 +156,19 @@ export function LfsManagerDialog({
     [allFiles, search, filter],
   );
 
+  const uiFontSize = useSettingsStore((s) => s.appearance.uiFontSize);
+  const lfsRowHeight = lfsFileRowHeight(uiFontSize);
+
   const virtualizer = useVirtualizer({
     count: filteredFiles.length,
     getScrollElement: () => listScrollRef.current,
-    estimateSize: () => 40,
+    estimateSize: () => lfsRowHeight,
     overscan: 16,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [lfsRowHeight, virtualizer]);
 
   const detailQuery = useQuery({
     queryKey: lfsDetailQueryKey(repoId, selectedPath ?? ""),
@@ -351,16 +360,16 @@ export function LfsManagerDialog({
       onClick={(e) => {
         if (e.target === dialogRef.current && !task) onClose();
       }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-5xl rounded-lg border border-slate-700 bg-[var(--tine-panel)] p-0 text-slate-100 shadow-2xl backdrop:bg-black/65"
+      className="m-auto w-[calc(100vw-2rem)] max-w-5xl rounded-lg border border-border-strong bg-panel p-0 text-text shadow-2xl"
     >
       <div className="flex h-[min(86vh,720px)] max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
         {/* Header */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <HardDrive size={16} className="shrink-0 text-emerald-400" />
-            <h2 className="truncate text-sm font-semibold text-white">Git LFS — {info.name}</h2>
+            <HardDrive size={16} className="shrink-0 text-accent-icon" />
+            <h2 className="truncate text-sm font-semibold text-text-strong">Git LFS — {info.name}</h2>
             {env?.versionRaw && (
-              <span className="hidden rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
+              <span className="hidden rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-micro text-text-muted sm:inline">
                 {env.major}.{env.minor}.{env.patch}
               </span>
             )}
@@ -369,9 +378,9 @@ export function LfsManagerDialog({
             <button
               type="button"
               onClick={() => void recheckEnv()}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+              className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
-              <RefreshCw size={12} className={envQuery.isFetching ? "animate-spin" : ""} />
+              <RefreshCw size={12} className={envQuery.isFetching ? "animate-spin text-accent-icon" : ""} />
               Re-detect
             </button>
             <button
@@ -379,7 +388,7 @@ export function LfsManagerDialog({
               disabled={Boolean(task)}
               onClick={onClose}
               aria-label="Close Git LFS manager"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <X size={16} />
             </button>
@@ -387,7 +396,7 @@ export function LfsManagerDialog({
         </header>
 
         {/* Tabs */}
-        <nav className="flex shrink-0 items-center gap-1 border-b border-slate-800 bg-slate-950/50 px-3 pt-1.5">
+        <nav className="flex shrink-0 items-center gap-1 border-b border-border bg-chrome px-3 pt-1.5">
           {(
             [
               ["overview", "Overview"],
@@ -402,8 +411,8 @@ export function LfsManagerDialog({
               onClick={() => setTab(id)}
               className={`rounded-t border-b-2 px-3 py-1.5 text-xs font-medium transition ${
                 tab === id
-                  ? "border-emerald-400 bg-[var(--tine-panel)] text-white"
-                  : "border-transparent text-slate-400 hover:text-slate-200"
+                  ? "border-accent bg-panel text-text-strong"
+                  : "border-transparent text-text-muted hover:text-text"
               }`}
             >
               {label}
@@ -413,23 +422,23 @@ export function LfsManagerDialog({
 
         {/* Active task banner */}
         {task && (
-          <div className="flex shrink-0 items-center gap-3 border-b border-emerald-500/30 bg-emerald-950/25 px-4 py-2 text-xs">
-            <Loader2 size={14} className="shrink-0 animate-spin text-emerald-400" />
+          <div className="flex shrink-0 items-center gap-3 border-b border-accent-border bg-accent-soft px-4 py-2 text-xs">
+            <Loader2 size={14} className="shrink-0 animate-spin text-accent-icon" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-emerald-200">{task.label}</span>
-                <span className="font-mono text-[10px] text-slate-300">
+                <span className="font-medium text-accent-text">{task.label}</span>
+                <span className="font-mono text-micro text-text-secondary">
                   {task.progress.percent !== null ? `${task.progress.percent}% ` : ""}
                   {formatLfsSpeed(task.progress.speedBytesPerSec) ?? ""}
                 </span>
               </div>
-              <p className="truncate text-[11px] text-slate-300">
+              <p className="truncate text-caption text-text-secondary">
                 {task.stopping ? "Cancelling transfer…" : task.progress.message}
               </p>
               {task.progress.percent !== null && (
-                <div className="mt-1 h-1 w-full overflow-hidden rounded bg-slate-800">
+                <div className="mt-1 h-1 w-full overflow-hidden rounded bg-surface-subtle">
                   <div
-                    className="h-full bg-emerald-400 transition-all"
+                    className="h-full bg-accent transition-all"
                     style={{ width: `${task.progress.percent}%` }}
                   />
                 </div>
@@ -439,7 +448,7 @@ export function LfsManagerDialog({
               type="button"
               disabled={task.stopping}
               onClick={() => void cancelTask()}
-              className="rounded border border-rose-500/40 bg-rose-950/40 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-900/50 disabled:opacity-40"
+              className="rounded border border-danger-border bg-danger-soft px-2.5 py-1 text-caption text-danger-text hover:bg-hover disabled:opacity-40"
             >
               Cancel
             </button>
@@ -449,19 +458,19 @@ export function LfsManagerDialog({
         {/* Inline feedback */}
         {localNotice && (
           <div
-            className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-[11px] ${
+            className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-caption ${
               localNotice.tone === "success"
-                ? "border-emerald-500/30 bg-emerald-950/25 text-emerald-200"
+                ? "border-success-border bg-success-soft text-success-text"
                 : localNotice.tone === "warning"
-                  ? "border-amber-500/30 bg-amber-950/25 text-amber-200"
-                  : "border-rose-500/35 bg-rose-950/30 text-rose-200"
+                  ? "border-warning-border bg-warning-soft text-warning-text"
+                  : "border-danger-border bg-danger-soft text-danger-text"
             }`}
           >
             <span className="min-w-0 flex-1 break-words">{localNotice.text}</span>
             <button
               type="button"
               onClick={() => setLocalNotice(null)}
-              className="shrink-0 text-slate-300 hover:text-white"
+              className="shrink-0 text-text-secondary hover:text-text-strong"
             >
               Dismiss
             </button>
@@ -473,22 +482,22 @@ export function LfsManagerDialog({
           {tab === "overview" && (
             <div className="h-full space-y-4 overflow-y-auto p-4 text-xs">
               {!env ? (
-                <div className="flex items-center gap-2 text-slate-400">
-                  <Loader2 size={14} className="animate-spin" />
+                <div className="flex items-center gap-2 text-text-muted">
+                  <Loader2 size={14} className="animate-spin text-accent-icon" />
                   Inspecting Git LFS environment…
                 </div>
               ) : (
                 <>
                   {/* Status summary & init */}
-                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/50 p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-2">
                         {env.installed && env.supported ? (
-                          <CheckCircle2 size={16} className="text-emerald-400" />
+                          <CheckCircle2 size={16} className="text-success-icon" />
                         ) : (
-                          <AlertTriangle size={16} className="text-amber-400" />
+                          <AlertTriangle size={16} className="text-warning-icon" />
                         )}
-                        <h3 className="text-sm font-semibold text-white">
+                        <h3 className="text-sm font-semibold text-text-strong">
                           {!env.installed
                             ? "Git LFS is not installed"
                             : !env.supported
@@ -498,11 +507,11 @@ export function LfsManagerDialog({
                                 : "Git LFS needs local setup"}
                         </h3>
                       </div>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-caption text-text-muted">
                         {env.versionRaw ?? "git-lfs was not found on Git's PATH."}
                       </p>
                       {env.autoInitBlockReason && env.installed && (
-                        <p className="text-[11px] text-amber-300">{env.autoInitBlockReason}</p>
+                        <p className="text-caption text-warning-text">{env.autoInitBlockReason}</p>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -515,8 +524,8 @@ export function LfsManagerDialog({
                           }}
                           className={
                             env.configuredOk
-                              ? "rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white"
-                              : "rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                              ? "rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover hover:text-text-strong"
+                              : "rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover"
                           }
                         >
                           {env.configuredOk ? "Re-run Local Setup…" : "Initialize Locally…"}
@@ -529,7 +538,7 @@ export function LfsManagerDialog({
                             setInitSkipHooks(true);
                             setInitOpen(true);
                           }}
-                          className="rounded-md border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-950/50"
+                          className="rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs text-warning-text hover:bg-hover"
                         >
                           Configure Filters Only…
                         </button>
@@ -539,17 +548,17 @@ export function LfsManagerDialog({
 
                   {/* Installation guidance when missing */}
                   {!env.installed && (
-                    <div className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-950/20 p-3.5 text-[11px]">
-                      <p className="font-semibold text-amber-200">
+                    <div className="space-y-2 rounded-lg border border-warning-border bg-warning-soft p-3.5 text-caption">
+                      <p className="font-semibold text-warning-text">
                         Git LFS is an optional external dependency. Regular Git workflows remain
                         available without it.
                       </p>
-                      <dl className="grid grid-cols-[72px_1fr] gap-y-1 text-slate-300">
-                        <dt className="text-slate-400">Windows</dt>
+                      <dl className="grid grid-cols-[72px_1fr] gap-y-1 text-text-secondary">
+                        <dt className="text-text-muted">Windows</dt>
                         <dd className="font-mono">{env.installGuidance.windows}</dd>
-                        <dt className="text-slate-400">macOS</dt>
+                        <dt className="text-text-muted">macOS</dt>
                         <dd className="font-mono">{env.installGuidance.macos}</dd>
-                        <dt className="text-slate-400">Linux</dt>
+                        <dt className="text-text-muted">Linux</dt>
                         <dd className="font-mono">{env.installGuidance.linux}</dd>
                       </dl>
                       <div className="flex items-center gap-2 pt-1">
@@ -557,7 +566,7 @@ export function LfsManagerDialog({
                           href={env.installGuidance.officialUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sky-300 hover:text-sky-200"
+                          className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-info-text hover:bg-control-hover"
                         >
                           <ExternalLink size={12} />
                           Official page ({env.installGuidance.officialUrl})
@@ -565,7 +574,7 @@ export function LfsManagerDialog({
                         <button
                           type="button"
                           onClick={() => copyText(env.installGuidance.officialUrl, "official URL")}
-                          className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-300 hover:text-white"
+                          className="rounded border border-border-strong bg-control-bg px-2 py-1 text-text-secondary hover:bg-control-hover hover:text-text-strong"
                         >
                           Copy URL
                         </button>
@@ -575,56 +584,56 @@ export function LfsManagerDialog({
 
                   {/* Details grid */}
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-                      <h4 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
+                      <h4 className="text-caption font-semibold uppercase tracking-wide text-text-muted">
                         Filters & Hooks
                       </h4>
-                      <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5 text-[11px]">
-                        <dt className="text-slate-500">Filter scope</dt>
-                        <dd className="text-slate-200">{lfsScopeLabel(env.filterScope)}</dd>
-                        <dt className="text-slate-500">Filter clean</dt>
-                        <dd className="break-all font-mono text-slate-300">
+                      <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5 text-caption">
+                        <dt className="text-text-faint">Filter scope</dt>
+                        <dd className="text-text">{lfsScopeLabel(env.filterScope)}</dd>
+                        <dt className="text-text-faint">Filter clean</dt>
+                        <dd className="break-all font-mono text-text-secondary">
                           {env.filterClean ?? "—"}
                         </dd>
-                        <dt className="text-slate-500">Filter smudge</dt>
-                        <dd className="break-all font-mono text-slate-300">
+                        <dt className="text-text-faint">Filter smudge</dt>
+                        <dd className="break-all font-mono text-text-secondary">
                           {env.filterSmudge ?? "—"}
                         </dd>
-                        <dt className="text-slate-500">Hook state</dt>
-                        <dd className="text-slate-200">{lfsHookStateLabel(env.hookState)}</dd>
-                        <dt className="text-slate-500">pre-push path</dt>
-                        <dd className="break-all font-mono text-slate-300">
+                        <dt className="text-text-faint">Hook state</dt>
+                        <dd className="text-text">{lfsHookStateLabel(env.hookState)}</dd>
+                        <dt className="text-text-faint">pre-push path</dt>
+                        <dd className="break-all font-mono text-text-secondary">
                           {env.prePushHookPath ?? "—"}
                         </dd>
                       </dl>
                     </div>
 
-                    <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-                      <h4 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
+                      <h4 className="text-caption font-semibold uppercase tracking-wide text-text-muted">
                         Storage & Endpoint
                       </h4>
-                      <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5 text-[11px]">
-                        <dt className="text-slate-500">Endpoint</dt>
-                        <dd className="break-all font-mono text-slate-200">
+                      <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5 text-caption">
+                        <dt className="text-text-faint">Endpoint</dt>
+                        <dd className="break-all font-mono text-text">
                           {env.defaultEndpoint?.endpointDisplay ?? "—"}
                         </dd>
-                        <dt className="text-slate-500">LFS storage</dt>
-                        <dd className="break-all font-mono text-slate-300">
+                        <dt className="text-text-faint">LFS storage</dt>
+                        <dd className="break-all font-mono text-text-secondary">
                           {env.lfsStorageDir ?? "—"}
                           {env.customStorageConfigured && (
-                            <span className="ml-1 rounded border border-sky-500/35 bg-sky-500/15 px-1 text-[9px] text-sky-200">
+                            <span className="ml-1 rounded border border-info-border bg-info-soft px-1 text-micro text-info-text">
                               custom
                             </span>
                           )}
                         </dd>
-                        <dt className="text-slate-500">Objects dir</dt>
-                        <dd className="break-all font-mono text-slate-300">
+                        <dt className="text-text-faint">Objects dir</dt>
+                        <dd className="break-all font-mono text-text-secondary">
                           {env.localMediaDir ?? "—"}
                         </dd>
-                        <dt className="text-slate-500">Tracking rules</dt>
-                        <dd className="text-slate-200">{env.hasTrackRules ? "Present" : "None"}</dd>
-                        <dt className="text-slate-500">LFS pointers</dt>
-                        <dd className="text-slate-200">
+                        <dt className="text-text-faint">Tracking rules</dt>
+                        <dd className="text-text">{env.hasTrackRules ? "Present" : "None"}</dd>
+                        <dt className="text-text-faint">LFS pointers</dt>
+                        <dd className="text-text">
                           {env.hasLfsPointers ? "Detected" : "None"}
                         </dd>
                       </dl>
@@ -636,9 +645,9 @@ export function LfsManagerDialog({
                       {env.warnings.map((w) => (
                         <div
                           key={w}
-                          className="flex gap-2 rounded border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-200"
+                          className="flex gap-2 rounded border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text"
                         >
-                          <Info size={13} className="mt-0.5 shrink-0" />
+                          <Info size={13} className="mt-0.5 shrink-0 text-warning-icon" />
                           <span>{w}</span>
                         </div>
                       ))}
@@ -652,25 +661,25 @@ export function LfsManagerDialog({
           {tab === "files" && (
             <div className="flex h-full min-h-0 flex-col md:flex-row">
               {/* Left: Search, filter, toolbar, virtualized file list */}
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col border-b border-slate-800 md:border-r md:border-b-0">
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/50 p-2">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col border-b border-border md:border-r md:border-b-0">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-chrome p-2">
                   <div className="relative min-w-[160px] flex-1">
                     <Search
                       size={12}
-                      className="pointer-events-none absolute top-2 left-2 text-slate-500"
+                      className="pointer-events-none absolute top-2 left-2 text-text-faint"
                     />
                     <input
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       placeholder="Filter by path or OID…"
-                      className="w-full rounded border border-slate-700 bg-slate-900 py-1 pr-2 pl-7 text-[11px] text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500"
+                      className="w-full rounded border border-input-border bg-input-bg py-1 pr-2 pl-7 text-caption text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
                     />
                   </div>
                   <select
                     value={filter}
                     onChange={(e) => setFilter(e.target.value as LfsFileFilter)}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    className="rounded border border-input-border bg-input-bg px-2 py-1 text-caption text-text"
                   >
                     <option value="all">All ({allFiles.length})</option>
                     <option value="checkedOut">Checked out</option>
@@ -685,7 +694,7 @@ export function LfsManagerDialog({
                     disabled={actionDisabled || !remotes.length}
                     onClick={() => setFetchOpen(true)}
                     title={!env?.installed ? "Git LFS is not installed" : "Fetch LFS objects"}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Fetch…
                   </button>
@@ -694,20 +703,20 @@ export function LfsManagerDialog({
                     disabled={actionDisabled || !remotes.length || info.isBare}
                     onClick={() => setPullOpen(true)}
                     title={!env?.installed ? "Git LFS is not installed" : "Pull LFS objects"}
-                    className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-950/50 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded border border-accent-border bg-accent-soft px-2 py-1 text-caption text-accent-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Pull…
                   </button>
                 </div>
 
                 {checkedPaths.length > 0 && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-sky-500/30 bg-sky-950/20 px-2 py-1.5 text-[11px]">
-                    <span className="text-sky-200">{checkedPaths.length} selected</span>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-info-border bg-info-soft px-2 py-1.5 text-caption">
+                    <span className="text-info-text">{checkedPaths.length} selected</span>
                     <button
                       type="button"
                       disabled={actionDisabled}
                       onClick={() => void runSelectedCheckout(checkedPaths, "localOnly")}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                      className="rounded border border-border-strong bg-control-bg px-2 py-0.5 text-text hover:bg-control-hover disabled:opacity-40"
                     >
                       Checkout Local
                     </button>
@@ -715,14 +724,14 @@ export function LfsManagerDialog({
                       type="button"
                       disabled={actionDisabled || !remotes.length}
                       onClick={() => void runSelectedCheckout(checkedPaths, "fetchAndCheckout")}
-                      className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-0.5 text-emerald-200 hover:bg-emerald-950/50 disabled:opacity-40"
+                      className="rounded border border-accent-border bg-accent-soft px-2 py-0.5 text-accent-text hover:bg-hover disabled:opacity-40"
                     >
                       Fetch & Checkout
                     </button>
                     <button
                       type="button"
                       onClick={() => setCheckedPaths([])}
-                      className="ml-auto text-slate-400 hover:text-white"
+                      className="ml-auto text-text-muted hover:text-text-strong"
                     >
                       Clear
                     </button>
@@ -731,13 +740,13 @@ export function LfsManagerDialog({
 
                 <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto">
                   {filesQuery.isLoading ? (
-                    <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
-                      <Loader2 size={14} className="animate-spin" />
+                    <div className="flex items-center justify-center gap-2 py-12 text-xs text-text-muted">
+                      <Loader2 size={14} className="animate-spin text-accent-icon" />
                       Loading LFS files…
                     </div>
                   ) : filteredFiles.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center gap-2 py-12 text-xs text-slate-500">
-                      <HardDrive size={24} className="text-slate-700" />
+                    <div className="flex flex-col items-center justify-center gap-2 py-12 text-xs text-text-faint">
+                      <HardDrive size={24} className="text-text-disabled" />
                       <p>
                         {allFiles.length === 0
                           ? "No Git LFS files found in this repository."
@@ -766,12 +775,12 @@ export function LfsManagerDialog({
                               top: 0,
                               left: 0,
                               width: "100%",
-                              height: `${vRow.size}px`,
+                              height: `${lfsRowHeight}px`,
                               transform: `translateY(${vRow.start}px)`,
                             }}
                             onClick={() => setSelectedPath(file.path)}
-                            className={`flex cursor-pointer items-center gap-2 border-b border-slate-800/50 px-2.5 text-xs ${
-                              isSelected ? "bg-emerald-500/15 text-white" : "hover:bg-slate-800/50"
+                            className={`flex cursor-pointer items-center gap-2 border-b border-border-subtle px-2.5 text-xs ${
+                              isSelected ? "bg-selected text-text-strong" : "hover:bg-hover"
                             }`}
                           >
                             <input
@@ -779,19 +788,19 @@ export function LfsManagerDialog({
                               checked={isChecked}
                               onClick={(e) => e.stopPropagation()}
                               onChange={() => toggleChecked(file.path)}
-                              className="shrink-0 accent-emerald-500"
+                              className="shrink-0 accent-accent"
                             />
                             <span
-                              className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-bold ${meta.className}`}
+                              className={`shrink-0 rounded border px-1 py-0.5 font-mono text-micro font-bold ${meta.className}`}
                               title={file.statusReason ?? meta.label}
                             >
                               {meta.shortLabel}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <p className="truncate font-mono text-[11px]" title={file.path}>
+                              <p className="truncate font-mono text-caption" title={file.path}>
                                 {file.path}
                               </p>
-                              <p className="truncate font-mono text-[9px] text-slate-500">
+                              <p className="truncate font-mono text-micro text-text-faint">
                                 {formatShortLfsOid(file.oid)} · {formatLfsBytes(file.size)}
                                 {file.downloaded === true
                                   ? " · cached"
@@ -809,30 +818,30 @@ export function LfsManagerDialog({
               </div>
 
               {/* Right: File detail pane */}
-              <div className="flex w-full shrink-0 flex-col overflow-y-auto bg-slate-950/35 p-3 md:w-80">
+              <div className="flex w-full shrink-0 flex-col overflow-y-auto bg-surface-subtle p-3 md:w-80">
                 {!selectedPath ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
-                    <Info size={20} className="text-slate-700" />
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-xs text-text-faint">
+                    <Info size={20} className="text-text-disabled" />
                     <p>Select an LFS file to inspect pointer metadata, cache state, and proxy info.</p>
                   </div>
                 ) : detailQuery.isLoading ? (
-                  <div className="flex items-center gap-2 py-8 text-xs text-slate-400">
-                    <Loader2 size={14} className="animate-spin" />
+                  <div className="flex items-center gap-2 py-8 text-xs text-text-muted">
+                    <Loader2 size={14} className="animate-spin text-accent-icon" />
                     Loading details…
                   </div>
                 ) : !detail ? (
-                  <p className="text-xs text-rose-300">Could not load file details.</p>
+                  <p className="text-xs text-danger-text">Could not load file details.</p>
                 ) : (
-                  <div className="space-y-3 text-[11px]">
+                  <div className="space-y-3 text-caption">
                     <div>
-                      <p className="break-all font-mono text-xs font-semibold text-white">
+                      <p className="break-all font-mono text-xs font-semibold text-text-strong">
                         {detail.entry.path}
                       </p>
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         <button
                           type="button"
                           onClick={() => copyText(detail.entry.path, "path")}
-                          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                          className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
                         >
                           <Copy size={10} />
                           Copy Path
@@ -841,7 +850,7 @@ export function LfsManagerDialog({
                           <button
                             type="button"
                             onClick={() => copyText(detail.entry.oid!, "OID")}
-                            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                            className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
                           >
                             <Copy size={10} />
                             Copy OID
@@ -851,48 +860,48 @@ export function LfsManagerDialog({
                     </div>
 
                     <dl className="grid grid-cols-[90px_1fr] gap-x-2 gap-y-1">
-                      <dt className="text-slate-500">Status</dt>
-                      <dd className="text-slate-200">{lfsStatusMeta(detail.entry.status).label}</dd>
-                      <dt className="text-slate-500">OID</dt>
-                      <dd className="break-all font-mono text-[10px] text-slate-300">
+                      <dt className="text-text-faint">Status</dt>
+                      <dd className="text-text">{lfsStatusMeta(detail.entry.status).label}</dd>
+                      <dt className="text-text-faint">OID</dt>
+                      <dd className="break-all font-mono text-micro text-text-secondary">
                         {detail.entry.oid ?? "—"}
                       </dd>
-                      <dt className="text-slate-500">Object size</dt>
-                      <dd className="text-slate-200">{formatLfsBytes(detail.entry.size)}</dd>
-                      <dt className="text-slate-500">Local cache</dt>
-                      <dd className={detail.localCachePresent ? "text-emerald-300" : "text-amber-300"}>
+                      <dt className="text-text-faint">Object size</dt>
+                      <dd className="text-text">{formatLfsBytes(detail.entry.size)}</dd>
+                      <dt className="text-text-faint">Local cache</dt>
+                      <dd className={detail.localCachePresent ? "text-success-text" : "text-warning-text"}>
                         {detail.localCachePresent
                           ? `Present (${formatLfsBytes(detail.localCacheSize)})`
                           : "Missing"}
                       </dd>
-                      <dt className="text-slate-500">HEAD / Index</dt>
-                      <dd className="text-slate-300">
+                      <dt className="text-text-faint">HEAD / Index</dt>
+                      <dd className="text-text-secondary">
                         {detail.headState.kind} / {detail.indexState.kind}
                       </dd>
-                      <dt className="text-slate-500">Worktree</dt>
-                      <dd className="text-slate-300">
+                      <dt className="text-text-faint">Worktree</dt>
+                      <dd className="text-text-secondary">
                         {detail.worktreeState.kind} ({formatLfsBytes(detail.worktreeState.size)})
                       </dd>
-                      <dt className="text-slate-500">Endpoint</dt>
-                      <dd className="break-all font-mono text-[10px] text-slate-300">
+                      <dt className="text-text-faint">Endpoint</dt>
+                      <dd className="break-all font-mono text-micro text-text-secondary">
                         {detail.endpointDisplay ?? "—"}
                       </dd>
-                      <dt className="text-slate-500">Proxy</dt>
-                      <dd className="text-slate-300">{detail.proxyInfo.source}</dd>
+                      <dt className="text-text-faint">Proxy</dt>
+                      <dd className="text-text-secondary">{detail.proxyInfo.source}</dd>
                     </dl>
 
                     {detail.effectiveAttributes.length > 0 && (
-                      <div className="rounded border border-slate-800 bg-slate-900/50 p-2">
-                        <p className="mb-1 text-[10px] font-semibold uppercase text-slate-400">
+                      <div className="rounded border border-border bg-surface p-2">
+                        <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
                           Effective Attributes
                         </p>
-                        <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                        <div className="flex flex-wrap gap-1 font-mono text-micro">
                           {detail.effectiveAttributes
                             .filter((a) => a.value !== "unspecified")
                             .map((a) => (
                               <span
                                 key={a.name}
-                                className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-300"
+                                className="rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 text-text-secondary"
                               >
                                 {a.name}={a.value}
                               </span>
@@ -903,10 +912,10 @@ export function LfsManagerDialog({
 
                     {detail.rawPointer && (
                       <div>
-                        <p className="mb-1 text-[10px] font-semibold uppercase text-slate-400">
+                        <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
                           Pointer Content
                         </p>
-                        <pre className="max-h-32 overflow-auto rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] text-sky-200">
+                        <pre className="max-h-32 overflow-auto rounded border border-border bg-surface p-2 font-mono text-micro text-info-text">
                           {detail.rawPointer}
                         </pre>
                       </div>
@@ -921,7 +930,7 @@ export function LfsManagerDialog({
                           (!detail.localCachePresent ? "Object missing from local cache" : "")
                         }
                         onClick={() => void runSelectedCheckout([detail.entry.path], "localOnly")}
-                        className="inline-flex items-center justify-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex items-center justify-center gap-1.5 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <FolderOpen size={12} />
                         Checkout Local Object
@@ -938,7 +947,7 @@ export function LfsManagerDialog({
                         onClick={() =>
                           void runSelectedCheckout([detail.entry.path], "fetchAndCheckout")
                         }
-                        className="inline-flex items-center justify-center gap-1.5 rounded bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                        className="inline-flex items-center justify-center gap-1.5 rounded bg-accent px-2.5 py-1.5 text-caption font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
                       >
                         <Download size={12} />
                         Fetch & Checkout
@@ -952,7 +961,7 @@ export function LfsManagerDialog({
                           });
                           onClose();
                         }}
-                        className="inline-flex items-center justify-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                        className="inline-flex items-center justify-center gap-1.5 rounded border border-border-strong bg-control-bg px-2.5 py-1 text-caption text-text-secondary hover:bg-control-hover"
                       >
                         <History size={12} />
                         Locate in Local Changes
@@ -967,7 +976,7 @@ export function LfsManagerDialog({
           {tab === "rules" && (
             <div className="flex h-full flex-col overflow-hidden p-4 text-xs">
               <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] text-slate-400">
+                <p className="text-caption text-text-muted">
                   Automatic edits apply only to root <code className="font-mono">.gitattributes</code>.
                   Subdirectory, <code className="font-mono">info/attributes</code>, and global rules
                   are shown read-only.
@@ -977,7 +986,7 @@ export function LfsManagerDialog({
                     type="button"
                     disabled={actionDisabled || info.isBare}
                     onClick={() => setTrackOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                    className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
                   >
                     <Plus size={13} />
                     Track Pattern…
@@ -985,13 +994,13 @@ export function LfsManagerDialog({
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/40">
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-surface">
                 {!rulesQuery.data || rulesQuery.data.rules.length === 0 ? (
-                  <div className="py-12 text-center text-xs text-slate-500">
+                  <div className="py-12 text-center text-xs text-text-faint">
                     No Git LFS tracking rules found in this repository.
                   </div>
                 ) : (
-                  <ul className="divide-y divide-slate-800/70">
+                  <ul className="divide-y divide-border-subtle">
                     {rulesQuery.data.rules.map((rule) => (
                       <li
                         key={`${rule.sourcePath}:${rule.lineNumber}:${rule.rawPattern}`}
@@ -999,27 +1008,27 @@ export function LfsManagerDialog({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs text-white">{rule.pattern}</span>
+                            <span className="font-mono text-xs text-text-strong">{rule.pattern}</span>
                             {rule.lockable && (
-                              <span className="rounded border border-sky-500/35 bg-sky-500/15 px-1 text-[9px] text-sky-200">
+                              <span className="rounded border border-info-border bg-info-soft px-1 text-micro text-info-text">
                                 lockable
                               </span>
                             )}
                             {rule.isExcluded && (
-                              <span className="rounded border border-amber-500/35 bg-amber-500/15 px-1 text-[9px] text-amber-200">
+                              <span className="rounded border border-warning-border bg-warning-soft px-1 text-micro text-warning-text">
                                 excluded
                               </span>
                             )}
                             {!rule.editable && (
                               <span
-                                className="rounded border border-slate-700 bg-slate-900 px-1 text-[9px] text-slate-400"
+                                className="rounded border border-border-strong bg-surface-subtle px-1 text-micro text-text-muted"
                                 title={rule.readOnlyReason ?? "Read-only"}
                               >
                                 read-only
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                          <p className="mt-0.5 truncate text-micro text-text-faint">
                             {lfsRuleSourceLabel(rule.source)} · {rule.sourcePath}:{rule.lineNumber}
                             {rule.parseError ? ` · Error: ${rule.parseError}` : ""}
                           </p>
@@ -1032,7 +1041,7 @@ export function LfsManagerDialog({
                             (!env?.installed ? "Git LFS is not installed" : "Remove tracking rule")
                           }
                           onClick={() => setUntrackPattern(rule.rawPattern)}
-                          className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-400 hover:border-rose-500/50 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-35"
+                          className="rounded border border-border-strong bg-control-bg p-1 text-text-muted hover:border-danger-border hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-35"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -1047,25 +1056,25 @@ export function LfsManagerDialog({
           {tab === "activity" && (
             <div className="h-full space-y-2 overflow-y-auto p-4 text-xs">
               {activityLog.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-500">
-                  <Activity size={24} className="text-slate-700" />
+                <div className="flex flex-col items-center justify-center gap-2 py-12 text-text-faint">
+                  <Activity size={24} className="text-text-disabled" />
                   <p>No Git LFS transfers run during this dialog session.</p>
                 </div>
               ) : (
                 activityLog.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-lg border border-slate-800 bg-slate-950/50 p-3"
+                    className="rounded-lg border border-border bg-surface p-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-white">{item.label}</span>
+                      <span className="font-semibold text-text-strong">{item.label}</span>
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                        className={`rounded border px-1.5 py-0.5 text-micro ${
                           item.outcome.succeeded
-                            ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                            ? "border-success-border bg-success-soft text-success-text"
                             : item.outcome.partial || item.outcome.cancelled
-                              ? "border-amber-500/35 bg-amber-500/15 text-amber-200"
-                              : "border-rose-500/35 bg-rose-500/15 text-rose-200"
+                              ? "border-warning-border bg-warning-soft text-warning-text"
+                              : "border-danger-border bg-danger-soft text-danger-text"
                         }`}
                       >
                         {item.outcome.succeeded
@@ -1077,11 +1086,11 @@ export function LfsManagerDialog({
                               : "Failed"}
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-300">
+                    <p className="mt-1 text-caption text-text-secondary">
                       {redactLfsDiagnostic(item.outcome.message)}
                     </p>
                     {item.outcome.perFileErrors.length > 0 && (
-                      <ul className="mt-2 space-y-0.5 border-t border-slate-800 pt-1.5 text-[10px] text-rose-300">
+                      <ul className="mt-2 space-y-0.5 border-t border-border pt-1.5 text-micro text-danger-text">
                         {item.outcome.perFileErrors.slice(0, 10).map((e) => (
                           <li key={e.path} className="break-all font-mono">
                             {e.path}: {e.reason}

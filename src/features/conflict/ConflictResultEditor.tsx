@@ -45,7 +45,8 @@ import type {
   BlockStatus,
   ConflictModel,
 } from "./conflictModel";
-import { tineEditorTheme, tineHighlighting } from "./editorTheme";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { createTineEditorAppearance } from "./editorTheme";
 import { loadLanguageExtension } from "./language";
 
 export interface ConflictResultController {
@@ -87,8 +88,13 @@ export function ConflictResultEditor({
   onDirty,
   onViewReady,
 }: ConflictResultEditorProps) {
+  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const codeFontFamily = useSettingsStore((s) => s.appearance.codeFontFamily);
+  const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const appearanceCompartmentRef = useRef<Compartment | null>(null);
   const activeRef = useRef(activeBlockId);
   const callbacksRef = useRef({ onController, onStateChange, onDirty, onViewReady, model });
   callbacksRef.current = { onController, onStateChange, onDirty, onViewReady, model };
@@ -99,6 +105,9 @@ export function ConflictResultEditor({
     if (!host) return;
     const modelRef = callbacksRef.current.model;
     const language = new Compartment();
+    const appearance = new Compartment();
+    appearanceCompartmentRef.current = appearance;
+    const initialSettings = useSettingsStore.getState();
     const state = EditorState.create({
       doc: document.resultText,
       extensions: [
@@ -119,8 +128,12 @@ export function ConflictResultEditor({
           ...searchKeymap,
           indentWithTab,
         ]),
-        tineEditorTheme,
-        tineHighlighting(),
+        appearance.of(
+          createTineEditorAppearance(initialSettings.resolvedTheme, {
+            fontFamily: initialSettings.appearance.codeFontFamily,
+            fontSize: initialSettings.appearance.codeFontSize,
+          }),
+        ),
         language.of([]),
         conflictStateField.init(() => createInitialConflictState(modelRef)),
         conflictHistoryExtension,
@@ -251,10 +264,27 @@ export function ConflictResultEditor({
       callbacksRef.current.onController(null);
       view.destroy();
       viewRef.current = null;
+      appearanceCompartmentRef.current = null;
     };
     // Editor is intentionally recreated only when remounted (key changes on reload).
+    // Theme & font updates reconfigure dynamically via Compartment.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [document.resultText, document.file.path]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = appearanceCompartmentRef.current;
+    if (!view || !compartment) return;
+    view.dispatch({
+      effects: compartment.reconfigure(
+        createTineEditorAppearance(resolvedTheme, {
+          fontFamily: codeFontFamily,
+          fontSize: codeFontSize,
+        }),
+      ),
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }, [resolvedTheme, codeFontFamily, codeFontSize]);
 
   useEffect(() => {
     const view = viewRef.current;

@@ -115,15 +115,15 @@ export function FileContextMenu({
       role="menu"
       aria-label={title}
       style={{ left: position.left, top: position.top }}
-      className="fixed z-[80] w-72 max-w-[calc(100vw-16px)] overflow-hidden rounded-lg border border-slate-700 bg-[var(--tine-panel)] py-1 text-xs text-slate-200 shadow-2xl"
+      className="fixed z-[80] w-72 max-w-[calc(100vw-16px)] overflow-hidden rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(event) => event.preventDefault()}
     >
-      <div className="border-b border-slate-800 px-3 py-2">
-        <div className="truncate font-mono text-[11px] text-emerald-300" title={title}>
+      <div className="border-b border-border px-3 py-2">
+        <div className="truncate font-mono text-caption text-accent-text" title={title}>
           {title}
         </div>
         {subtitle && (
-          <div className="mt-0.5 truncate text-[11px] text-slate-400" title={subtitle}>
+          <div className="mt-0.5 truncate text-caption text-text-muted" title={subtitle}>
             {subtitle}
           </div>
         )}
@@ -142,26 +142,26 @@ export function FileContextMenu({
               item.onSelect();
               onClose();
             }}
-            className={`flex w-full items-start gap-2 px-3 py-2 text-left outline-none focus:bg-slate-800 focus:ring-1 focus:ring-emerald-500/60 focus:ring-inset ${
+            className={`flex w-full items-start gap-2 px-3 py-2 text-left outline-none focus:bg-hover focus:ring-1 focus:ring-focus-ring focus:ring-inset ${
               disabled
-                ? "cursor-not-allowed text-slate-600"
+                ? "cursor-not-allowed text-text-disabled"
                 : item.danger
-                  ? "hover:bg-rose-950/50"
-                  : "hover:bg-slate-800"
+                  ? "hover:bg-danger-soft"
+                  : "hover:bg-hover"
             }`}
           >
             <span
               className={`mt-0.5 shrink-0 ${
-                disabled ? "text-slate-700" : item.danger ? "text-rose-400" : "text-emerald-400"
+                disabled ? "text-text-disabled" : item.danger ? "text-danger-icon" : "text-accent-icon"
               }`}
             >
               {item.icon}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-medium text-slate-100">{item.label}</span>
+              <span className={`block font-medium ${disabled ? "text-text-disabled" : "text-text-strong"}`}>{item.label}</span>
               <span
-                className={`mt-0.5 block text-[10px] ${
-                  disabled ? "text-slate-600" : "text-slate-500"
+                className={`mt-0.5 block text-micro ${
+                  disabled ? "text-text-disabled" : "text-text-faint"
                 }`}
               >
                 {disabled ? item.disabledReason : item.description}

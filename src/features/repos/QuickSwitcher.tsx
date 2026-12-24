@@ -71,7 +71,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-start justify-center bg-black/55 px-4 pt-[12vh]"
+      className="fixed inset-0 z-[65] flex items-start justify-center bg-overlay px-4 pt-[12vh]"
       role="presentation"
       data-tine-modal="true"
       onMouseDown={(event) => {
@@ -82,7 +82,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Quick repository switcher"
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] text-xs text-slate-200 shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -91,8 +91,8 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
           }
         }}
       >
-        <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2.5">
-          <Search className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+          <Search className="h-4 w-4 shrink-0 text-accent-icon" />
           <input
             ref={inputRef}
             value={query}
@@ -128,13 +128,13 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
             }}
             placeholder="Search repositories by name, path or group..."
             aria-label="Search repositories"
-            className="min-w-0 flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-500 outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-text-strong placeholder:text-text-faint outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close quick switcher"
-            className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-white"
+            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -147,14 +147,14 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
           className="max-h-[52vh] overflow-y-auto p-1.5"
         >
           {items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center text-slate-500">
-              <FolderGit2 className="h-7 w-7 text-slate-700" />
-              <p className="font-medium text-slate-300">
+            <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center text-text-faint">
+              <FolderGit2 className="h-7 w-7 text-text-disabled" />
+              <p className="font-medium text-text-secondary">
                 {allItems.length === 0
                   ? "No repositories yet"
                   : "No matching repositories"}
               </p>
-              <p className="text-[11px]">
+              <p className="text-caption">
                 {allItems.length === 0
                   ? "Open a repository first, then use Ctrl+K to switch quickly."
                   : "Try a repository name or part of its path."}
@@ -174,55 +174,55 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
                   onClick={() => choose(item)}
                   className={`flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition ${
                     selected
-                      ? "bg-emerald-500/15 text-white"
-                      : "text-slate-300 hover:bg-slate-800/70"
+                      ? "bg-selected text-text-strong"
+                      : "text-text-secondary hover:bg-hover"
                   }`}
                 >
                   <span className="mt-0.5 shrink-0">
                     {item.kind === "favorite" ? (
-                      <Star className="h-3.5 w-3.5 text-amber-400" />
+                      <Star className="h-3.5 w-3.5 text-warning-icon" />
                     ) : item.kind === "recent" ? (
-                      <Clock className="h-3.5 w-3.5 text-slate-500" />
+                      <Clock className="h-3.5 w-3.5 text-text-faint" />
                     ) : (
                       <FolderGit2
-                        className={`h-3.5 w-3.5 ${item.isCurrent ? "text-emerald-400" : "text-slate-400"}`}
+                        className={`h-3.5 w-3.5 ${item.isCurrent ? "text-accent-icon" : "text-text-muted"}`}
                       />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="truncate font-medium text-slate-100">
+                      <span className="truncate font-medium text-text-strong">
                         {item.name}
                       </span>
                       {item.isCurrent && (
-                        <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold tracking-wide text-emerald-200 uppercase">
+                        <span className="rounded border border-accent-border bg-accent-soft px-1 py-0.5 text-[9px] font-semibold tracking-wide text-accent-text uppercase">
                           Current
                         </span>
                       )}
                       {item.kind === "open" && !item.isCurrent && (
-                        <span className="rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-[9px] text-slate-400">
+                        <span className="rounded border border-border bg-surface px-1 py-0.5 text-[9px] text-text-muted">
                           Open
                         </span>
                       )}
                       {item.kind === "favorite" && (
-                        <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1 py-0.5 text-[9px] text-amber-200">
+                        <span className="rounded border border-warning-border bg-warning-soft px-1 py-0.5 text-[9px] text-warning-text">
                           Favorite
                         </span>
                       )}
                       {item.groupName && (
-                        <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1 py-0.5 text-[9px] text-sky-200">
+                        <span className="rounded border border-info-border bg-info-soft px-1 py-0.5 text-[9px] text-info-text">
                           {item.groupName}
                         </span>
                       )}
                       {item.missing && (
-                        <span className="inline-flex items-center gap-0.5 rounded border border-rose-500/35 bg-rose-500/10 px-1 py-0.5 text-[9px] text-rose-200">
+                        <span className="inline-flex items-center gap-0.5 rounded border border-danger-border bg-danger-soft px-1 py-0.5 text-[9px] text-danger-text">
                           <AlertTriangle className="h-2.5 w-2.5" />
                           Unavailable
                         </span>
                       )}
                     </span>
                     <span
-                      className="mt-0.5 block truncate font-mono text-[10px] text-slate-500"
+                      className="mt-0.5 block truncate font-mono text-micro text-text-faint"
                       title={item.path}
                     >
                       {item.path}
@@ -234,7 +234,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/50 px-3 py-1.5 text-[10px] text-slate-500">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-chrome px-3 py-1.5 text-micro text-text-faint">
           <span>↑↓ Navigate · Enter Open / Activate · Esc Close</span>
           <span>{items.length} result{items.length === 1 ? "" : "s"}</span>
         </div>

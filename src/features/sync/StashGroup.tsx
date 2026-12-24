@@ -65,15 +65,15 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
 
   return (
     <section className="mb-2">
-      <div className="flex items-center px-2 text-slate-400">
+      <div className="flex items-center px-2 text-text-muted">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}Stashes
-          <span className="ml-auto mr-2 text-[10px] font-normal text-slate-500">
+          <span className="ml-auto mr-2 text-micro font-normal text-text-faint">
             {entries.length}
           </span>
         </button>
@@ -85,7 +85,7 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
             setOpen(true);
             setChoice({ kind: "save" });
           }}
-          className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300 disabled:opacity-40"
+          className="rounded p-1 hover:bg-hover hover:text-accent-icon disabled:opacity-40"
         >
           <Plus size={14} />
         </button>
@@ -93,21 +93,21 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
       {open && (
         <ul className="space-y-1 px-1.5">
           {!entries.length && (
-            <li className="px-3 py-1 text-[11px] text-slate-500 italic">
+            <li className="px-3 py-1 text-caption text-text-faint italic">
               {error ? "Unable to load stashes" : "None"}
             </li>
           )}
           {entries.map((entry) => (
             <li
               key={entry.oid + "-" + entry.index}
-              className="rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+              className="rounded px-2 py-1 text-xs text-text-secondary hover:bg-hover"
             >
               <div className="flex items-center gap-1.5" title={entry.subject}>
-                <Archive size={13} className="shrink-0 text-violet-300" />
+                <Archive size={13} className="shrink-0 text-purple-icon" />
                 <span className="truncate">{entry.subject}</span>
               </div>
-              <div className="mt-1 flex items-center gap-1 text-[10px]">
-                <span className="mr-auto truncate text-slate-500">
+              <div className="mt-1 flex items-center gap-1 text-micro">
+                <span className="mr-auto truncate text-text-faint">
                   #{entry.index} · {formatCommitTime(entry.timestamp)}
                 </span>
                 {(["apply", "pop", "drop"] as const).map((kind) => (
@@ -116,7 +116,7 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
                     title={hints[kind]}
                     aria-label={labels[kind] + " stash " + entry.index}
                     onClick={() => setChoice({ kind, entry })}
-                    className={`rounded px-1 py-0.5 hover:bg-slate-700 ${kind === "drop" ? "text-rose-300" : "text-slate-300"}`}
+                    className={`rounded px-1 py-0.5 hover:bg-active ${kind === "drop" ? "text-danger-text" : "text-text-secondary"}`}
                   >
                     {labels[kind]}
                   </button>
@@ -151,18 +151,18 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
                 />
               </label>
               <label className="flex items-center gap-2">
-                <input type="checkbox" name="untracked" className="accent-emerald-400" />
+                <input type="checkbox" name="untracked" className="accent-accent" />
                 Include untracked files
               </label>
               <label className="flex items-center gap-2">
-                <input type="checkbox" name="keepIndex" className="accent-emerald-400" />
+                <input type="checkbox" name="keepIndex" className="accent-accent" />
                 Keep staged changes in the index
               </label>
             </>
           ) : (
             <>
-              <p className="break-all rounded bg-slate-800 p-3 font-mono">{choice.entry.subject}</p>
-              <p className="text-slate-400">{hints[choice.kind]}</p>
+              <p className="break-all rounded border border-border bg-surface-subtle p-3 font-mono text-text-strong">{choice.entry.subject}</p>
+              <p className="text-text-muted">{hints[choice.kind]}</p>
             </>
           )}
         </ActionDialog>

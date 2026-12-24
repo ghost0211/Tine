@@ -80,7 +80,7 @@ export function HistoryChangesPane({
 
   if (!target) {
     return (
-      <div className="flex h-full items-center justify-center p-4 text-xs text-slate-500">
+      <div className="flex h-full items-center justify-center p-4 text-xs text-text-faint">
         Select a commit in File History to view its changes.
       </div>
     );
@@ -111,14 +111,14 @@ export function HistoryChangesPane({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {override && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/25 px-3 py-1 text-[11px] text-sky-200">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-info-border bg-info-soft px-3 py-1 text-caption text-info-text">
           <span className="min-w-0 truncate">
             Showing changes for commit {override.oid.slice(0, 7)} · {pathLabel}
           </span>
           <button
             type="button"
             onClick={() => patch({ changesOverride: null, changesForceLarge: false })}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300 hover:text-white"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
           >
             <RotateCcw className="h-3 w-3" />
             Back to selected entry
@@ -126,13 +126,13 @@ export function HistoryChangesPane({
         </div>
       )}
       {data?.isMerge && parentCount > 1 && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900/40 px-3 py-1 text-[11px] text-slate-400">
-          <GitMerge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-subtle px-3 py-1 text-caption text-text-muted">
+          <GitMerge className="h-3.5 w-3.5 shrink-0 text-info-icon" />
           <span>Compare against</span>
           <select
             value={activeParent}
             onChange={(event) => setParent(Number(event.target.value))}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 outline-none focus:border-emerald-500/70"
+            className="rounded border border-input-border bg-input-bg px-1.5 py-0.5 text-caption text-text outline-none focus:border-focus-ring"
             aria-label="Comparison parent"
           >
             {data.parents.map((parent, index) => (

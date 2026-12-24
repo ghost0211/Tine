@@ -28,11 +28,11 @@ import {
 import { useUiStore } from "@/stores/uiStore";
 
 const TONE_CLASS: Record<WorktreeBadgeTone, string> = {
-  emerald: "border-emerald-500/40 bg-emerald-500/15 text-emerald-200",
-  sky: "border-sky-500/40 bg-sky-500/15 text-sky-200",
-  amber: "border-amber-500/40 bg-amber-500/15 text-amber-200",
-  rose: "border-rose-500/40 bg-rose-500/15 text-rose-200",
-  slate: "border-slate-600/70 bg-slate-800/80 text-slate-300",
+  emerald: "border-success-border bg-success-soft text-success-text",
+  sky: "border-info-border bg-info-soft text-info-text",
+  amber: "border-warning-border bg-warning-soft text-warning-text",
+  rose: "border-danger-border bg-danger-soft text-danger-text",
+  slate: "border-border-strong bg-surface-subtle text-text-secondary",
 };
 
 export interface WorktreeDetailDialogProps {
@@ -126,21 +126,21 @@ export function WorktreeDetailDialog({
           onClose();
         }
       }}
-      className="m-auto w-[min(660px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-700 bg-[var(--tine-panel)] p-0 text-xs text-slate-200 shadow-2xl backdrop:bg-black/65"
+      className="m-auto w-[min(660px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border-strong bg-panel p-0 text-xs text-text shadow-2xl"
     >
       <div className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <FolderGit2 className="h-4 w-4 shrink-0 text-emerald-400" />
-              <h2 id={titleId} className="truncate text-sm font-semibold text-white">
+              <FolderGit2 className="h-4 w-4 shrink-0 text-accent-icon" />
+              <h2 id={titleId} className="truncate text-sm font-semibold text-text-strong">
                 {entry?.headBranch ??
                   (entry?.isBare
                     ? `${worktreeFolderName(path)} (bare)`
                     : worktreeFolderName(path))}
               </h2>
             </div>
-            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400" title={path}>
+            <p className="mt-0.5 truncate font-mono text-caption text-text-muted" title={path}>
               {path}
             </p>
           </div>
@@ -151,10 +151,10 @@ export function WorktreeDetailDialog({
               disabled={isFetching || busy}
               title="Refresh worktree details"
               aria-label="Refresh worktree details"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin text-emerald-400" : ""}`}
+                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin text-accent-icon" : ""}`}
               />
             </button>
             <button
@@ -162,7 +162,7 @@ export function WorktreeDetailDialog({
               disabled={busy}
               onClick={onClose}
               aria-label="Close worktree details"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <X className="h-4 w-4" />
             </button>
@@ -171,14 +171,14 @@ export function WorktreeDetailDialog({
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <div className="flex items-center justify-center gap-2 py-10 text-text-muted">
+              <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
               Inspecting worktree…
             </div>
           ) : error ? (
-            <div className="rounded-md border border-rose-500/40 bg-rose-950/35 p-3 text-rose-200">
+            <div className="rounded-md border border-danger-border bg-danger-soft p-3 text-danger-text">
               <p className="font-medium">Unable to inspect worktree</p>
-              <p className="mt-1 break-words text-[11px] text-rose-200/85">
+              <p className="mt-1 break-words text-caption opacity-90">
                 {normalizeAppError(error).message}
               </p>
             </div>
@@ -188,18 +188,18 @@ export function WorktreeDetailDialog({
                 {badges.map((badge) => (
                   <span
                     key={badge.key}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE_CLASS[badge.tone]}`}
+                    className={`rounded border px-1.5 py-0.5 text-micro font-medium ${TONE_CLASS[badge.tone]}`}
                   >
                     {badge.label}
                   </span>
                 ))}
                 {detail.hasIgnoredFiles && (
-                  <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                  <span className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-medium text-warning-text">
                     Ignored ({detail.ignoredCount})
                   </span>
                 )}
                 {entry.isOpenInTine && !entry.isCurrent && (
-                  <span className="rounded border border-sky-500/35 bg-sky-950/30 px-1.5 py-0.5 text-[10px] text-sky-200">
+                  <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
                     Open in Tine
                   </span>
                 )}
@@ -209,10 +209,10 @@ export function WorktreeDetailDialog({
                 entry.isLocked ||
                 entry.isPrunable ||
                 entry.isMissing) && (
-                <div className="space-y-1.5 rounded-md border border-amber-500/35 bg-amber-950/25 p-2.5 text-[11px] text-amber-100">
+                <div className="space-y-1.5 rounded-md border border-warning-border bg-warning-soft p-2.5 text-caption text-warning-text">
                   {entry.isLocked && (
                     <div className="flex items-start gap-2">
-                      <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                       <span className="break-words">
                         Locked
                         {entry.lockReason ? `: ${entry.lockReason}` : " (no reason recorded)"}
@@ -221,7 +221,7 @@ export function WorktreeDetailDialog({
                   )}
                   {(entry.isPrunable || entry.isMissing) && (
                     <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
                       <span className="break-words">
                         {entry.isPrunable
                           ? `Prunable${entry.pruneReason ? `: ${entry.pruneReason}` : ""}`
@@ -231,7 +231,7 @@ export function WorktreeDetailDialog({
                   )}
                   {detail.safetyWarnings.map((warning) => (
                     <div key={warning} className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                       <span className="break-words">{warning}</span>
                     </div>
                   ))}
@@ -239,8 +239,8 @@ export function WorktreeDetailDialog({
               )}
 
               {/* Paths & Git identity */}
-              <section className="space-y-2 rounded-md border border-slate-800 bg-slate-900/50 p-3">
-                <h3 className="text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+              <section className="space-y-2 rounded-md border border-border bg-surface p-3">
+                <h3 className="text-caption font-semibold tracking-wide text-text-secondary uppercase">
                   Worktree &amp; Git Identity
                 </h3>
                 {[
@@ -267,21 +267,21 @@ export function WorktreeDetailDialog({
                 ].map((item) => (
                   <div
                     key={item.key}
-                    className="rounded border border-slate-800 bg-slate-950/70 p-2"
+                    className="rounded border border-border-subtle bg-surface-subtle p-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-medium text-slate-400">
+                      <span className="text-micro font-medium text-text-muted">
                         {item.label}
                       </span>
                       {item.value && (
                         <button
                           type="button"
                           onClick={() => void copyValue(item.key, item.value)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-white"
+                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-text-muted hover:bg-hover hover:text-text-strong"
                           aria-label={`Copy ${item.label}`}
                         >
                           {copiedKey === item.key ? (
-                            <Check className="h-3 w-3 text-emerald-400" />
+                            <Check className="h-3 w-3 text-success-icon" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
@@ -289,22 +289,22 @@ export function WorktreeDetailDialog({
                         </button>
                       )}
                     </div>
-                    <p className="mt-0.5 break-all font-mono text-[11px] text-slate-100 select-text">
+                    <p className="mt-0.5 break-all font-mono text-caption text-text-strong select-text">
                       {item.value ?? "Unavailable"}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-500">{item.hint}</p>
+                    <p className="mt-0.5 text-micro text-text-faint">{item.hint}</p>
                   </div>
                 ))}
               </section>
 
               {/* HEAD & commit summary */}
-              <section className="grid grid-cols-1 gap-2 rounded-md border border-slate-800 bg-slate-900/40 p-3 sm:grid-cols-2">
+              <section className="grid grid-cols-1 gap-2 rounded-md border border-border bg-surface p-3 sm:grid-cols-2">
                 <div className="min-w-0">
-                  <p className="flex items-center gap-1 text-[10px] font-medium text-slate-400 uppercase">
+                  <p className="flex items-center gap-1 text-micro font-medium text-text-muted uppercase">
                     <GitBranch className="h-3 w-3" />
                     Current Branch / HEAD
                   </p>
-                  <p className="mt-0.5 break-all font-mono text-[11px] text-slate-100">
+                  <p className="mt-0.5 break-all font-mono text-caption text-text-strong">
                     {entry.isBare
                       ? "Bare repository (no working tree)"
                       : entry.headBranch
@@ -318,18 +318,18 @@ export function WorktreeDetailDialog({
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center justify-between gap-1">
-                    <p className="text-[10px] font-medium text-slate-400 uppercase">
+                    <p className="text-micro font-medium text-text-muted uppercase">
                       HEAD Commit OID
                     </p>
                     {entry.headOid && (
                       <button
                         type="button"
                         onClick={() => void copyValue("oid", entry.headOid)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-white"
+                        className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-micro text-text-muted hover:bg-hover hover:text-text-strong"
                         aria-label="Copy full HEAD SHA"
                       >
                         {copiedKey === "oid" ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
+                          <Check className="h-3 w-3 text-success-icon" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
@@ -338,15 +338,15 @@ export function WorktreeDetailDialog({
                     )}
                   </div>
                   <div
-                    className="mt-0.5 font-mono text-[11px] text-slate-200 select-text"
+                    className="mt-0.5 font-mono text-caption text-text select-text"
                     title={entry.headOid ?? undefined}
                   >
                     {entry.headOid ? (
                       <>
-                        <div className="font-semibold text-slate-100">
+                        <div className="font-semibold text-text-strong">
                           {formatWorktreeOid(entry.headOid)}
                         </div>
-                        <div className="break-all text-[10px] text-slate-400">
+                        <div className="break-all text-micro text-text-muted">
                           {entry.headOid}
                         </div>
                       </>
@@ -357,10 +357,10 @@ export function WorktreeDetailDialog({
                 </div>
                 {detail.headSubject && (
                   <div className="min-w-0 sm:col-span-2">
-                    <p className="text-[10px] font-medium text-slate-400 uppercase">
+                    <p className="text-micro font-medium text-text-muted uppercase">
                       Commit Summary
                     </p>
-                    <p className="mt-0.5 break-words text-[11px] text-slate-200">
+                    <p className="mt-0.5 break-words text-caption text-text">
                       {detail.headSubject}
                     </p>
                   </div>
@@ -369,67 +369,67 @@ export function WorktreeDetailDialog({
 
               {/* Working tree status breakdown */}
               {!entry.isBare && !entry.isMissing && !entry.isInaccessible && !entry.isCorrupt && (
-                <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
+                <section className="rounded-md border border-border bg-surface p-3">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <h3 className="text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+                    <h3 className="text-caption font-semibold tracking-wide text-text-secondary uppercase">
                       Working Tree Status
                     </h3>
                     {entry.operationInProgress && (
-                      <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                      <span className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-medium text-warning-text">
                         Operation: {operationLabel(entry.operationInProgress)}
                       </span>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-5">
                     <div>
-                      <span className="text-slate-400">Staged:</span>{" "}
+                      <span className="text-text-muted">Staged:</span>{" "}
                       <span
                         className={
-                          entry.stagedCount > 0 ? "font-semibold text-amber-300" : "text-slate-200"
+                          entry.stagedCount > 0 ? "font-semibold text-warning-text" : "text-text"
                         }
                       >
                         {entry.stagedCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Unstaged:</span>{" "}
+                      <span className="text-text-muted">Unstaged:</span>{" "}
                       <span
                         className={
-                          entry.unstagedCount > 0 ? "font-semibold text-amber-300" : "text-slate-200"
+                          entry.unstagedCount > 0 ? "font-semibold text-warning-text" : "text-text"
                         }
                       >
                         {entry.unstagedCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Untracked:</span>{" "}
+                      <span className="text-text-muted">Untracked:</span>{" "}
                       <span
                         className={
                           entry.untrackedCount > 0
-                            ? "font-semibold text-amber-300"
-                            : "text-slate-200"
+                            ? "font-semibold text-warning-text"
+                            : "text-text"
                         }
                       >
                         {entry.untrackedCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Ignored:</span>{" "}
+                      <span className="text-text-muted">Ignored:</span>{" "}
                       <span
                         className={
                           detail.ignoredCount > 0
-                            ? "font-semibold text-amber-300"
-                            : "text-slate-200"
+                            ? "font-semibold text-warning-text"
+                            : "text-text"
                         }
                       >
                         {detail.ignoredCount}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">Conflicts:</span>{" "}
+                      <span className="text-text-muted">Conflicts:</span>{" "}
                       <span
                         className={
-                          entry.conflictCount > 0 ? "font-semibold text-rose-300" : "text-slate-200"
+                          entry.conflictCount > 0 ? "font-semibold text-danger-text" : "text-text"
                         }
                       >
                         {entry.conflictCount}
@@ -437,7 +437,7 @@ export function WorktreeDetailDialog({
                     </div>
                   </div>
                   {detail.hasInitializedSubmodules && (
-                    <p className="mt-2 break-words text-[10px] text-amber-200">
+                    <p className="mt-2 break-words text-micro text-warning-text">
                       Initialized submodules: {detail.initializedSubmodulePaths.join(", ")}
                     </p>
                   )}
@@ -445,8 +445,8 @@ export function WorktreeDetailDialog({
               )}
 
               {/* Actions */}
-              <section className="rounded-md border border-slate-800 bg-slate-900/40 p-3">
-                <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+              <section className="rounded-md border border-border bg-surface p-3">
+                <h3 className="mb-2 text-caption font-semibold tracking-wide text-text-secondary uppercase">
                   Actions
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
@@ -460,7 +460,7 @@ export function WorktreeDetailDialog({
                         : "Open this worktree in an independent tab")
                     }
                     onClick={() => onOpenInTab(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-2.5 py-1.5 text-caption font-medium text-accent-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ExternalLink className="h-3 w-3" />
                     {entry.isOpenInTine && !entry.isCurrent ? "Switch to Tab" : "Open in Tab"}
@@ -470,9 +470,9 @@ export function WorktreeDetailDialog({
                       type="button"
                       disabled={busy}
                       onClick={() => onCreateFromHere(detail)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-100 hover:bg-slate-700 disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:opacity-40"
                     >
-                      <GitBranch className="h-3 w-3 text-sky-400" />
+                      <GitBranch className="h-3 w-3 text-info-icon" />
                       New Worktree from HEAD…
                     </button>
                   )}
@@ -482,9 +482,9 @@ export function WorktreeDetailDialog({
                       disabled={busy || !entry.actions.lock.enabled}
                       title={entry.actions.lock.reason ?? "Lock this linked worktree"}
                       onClick={() => onLock(detail)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <Lock className="h-3 w-3 text-amber-400" />
+                      <Lock className="h-3 w-3 text-warning-icon" />
                       Lock…
                     </button>
                   ) : (
@@ -493,7 +493,7 @@ export function WorktreeDetailDialog({
                       disabled={busy || !entry.actions.unlock.enabled}
                       title={entry.actions.unlock.reason ?? "Unlock this linked worktree"}
                       onClick={() => onUnlock(detail)}
-                      className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-950/35 px-2.5 py-1.5 text-[11px] text-amber-200 hover:bg-amber-900/40 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded border border-warning-border bg-warning-soft px-2.5 py-1.5 text-caption text-warning-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Unlock className="h-3 w-3" />
                       Unlock…
@@ -507,7 +507,7 @@ export function WorktreeDetailDialog({
                       "Move this linked worktree to another directory"
                     }
                     onClick={() => onMove(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ArrowRightLeft className="h-3 w-3" />
                     Move…
@@ -520,7 +520,7 @@ export function WorktreeDetailDialog({
                       "Safely remove this clean linked worktree (never deletes its branch)"
                     }
                     onClick={() => onRemove(detail)}
-                    className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/35 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-900/40 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 className="h-3 w-3" />
                     Remove…
@@ -531,7 +531,7 @@ export function WorktreeDetailDialog({
                       disabled={busy || !entry.actions.prune.enabled}
                       title={entry.actions.prune.reason ?? "Preview and prune stale metadata"}
                       onClick={onOpenPrune}
-                      className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/35 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-900/40 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       Prune Stale…
                     </button>
@@ -541,22 +541,22 @@ export function WorktreeDetailDialog({
                 {(detail.removalBlockers.length > 0 || detail.moveBlockers.length > 0) &&
                   !entry.isMain &&
                   !entry.isBare && (
-                    <div className="mt-2.5 space-y-1 rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-400">
+                    <div className="mt-2.5 space-y-1 rounded border border-border-subtle bg-surface-subtle p-2 text-micro text-text-muted">
                       {detail.removalBlockers.length > 0 && (
                         <div>
-                          <span className="font-semibold text-slate-300">Remove blocked: </span>
+                          <span className="font-semibold text-text-secondary">Remove blocked: </span>
                           <span className="break-words">{detail.removalBlockers.join(" · ")}</span>
                         </div>
                       )}
                       {detail.moveBlockers.length > 0 && (
                         <div>
-                          <span className="font-semibold text-slate-300">Move blocked: </span>
+                          <span className="font-semibold text-text-secondary">Move blocked: </span>
                           <span className="break-words">{detail.moveBlockers.join(" · ")}</span>
                         </div>
                       )}
                     </div>
                   )}
-                <p className="mt-2 text-[10px] text-slate-500">
+                <p className="mt-2 text-micro text-text-faint">
                   Removing a worktree never uses --force, never deletes local branches, and blocks on dirty, untracked, ignored, or unverified files.
                 </p>
               </section>
@@ -564,12 +564,12 @@ export function WorktreeDetailDialog({
           ) : null}
         </div>
 
-        <footer className="flex shrink-0 justify-end border-t border-slate-800 px-4 py-2.5">
+        <footer className="flex shrink-0 justify-end border-t border-border px-4 py-2.5">
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             Close
           </button>

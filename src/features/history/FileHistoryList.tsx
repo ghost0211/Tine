@@ -15,7 +15,9 @@ import {
   type RefObject,
 } from "react";
 import { formatCommitTime, formatExactDate, statusBadgeMeta } from "@/lib/format";
+import { historyListRowHeight } from "@/lib/layoutMetrics";
 import type { FileHistoryEntry } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { FileContextMenu, type FileContextMenuItem } from "./FileContextMenu";
 import {
   historyEntryKey,
@@ -71,12 +73,19 @@ export function FileHistoryList({
     setMenu(null);
   }, [entries]);
 
+  const uiFontSize = useSettingsStore((s) => s.appearance.uiFontSize);
+  const rowHeight = historyListRowHeight(uiFontSize);
+
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => HISTORY_ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 10,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
   const virtualItems = virtualizer.getVirtualItems();
 
   useEffect(() => {
@@ -161,7 +170,7 @@ export function FileHistoryList({
   }, [menu, onCopySha, onSelect, onSetTab, onShowCommit]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-panel)]">
+    <div className="flex h-full min-h-0 flex-col bg-panel">
       <div
         ref={scrollRef}
         role="listbox"
@@ -172,20 +181,20 @@ export function FileHistoryList({
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onScroll={(event) => onScrollTop?.(event.currentTarget.scrollTop)}
-        className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/50 focus-visible:ring-inset"
+        className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-focus-ring focus-visible:ring-inset"
       >
         {isLoading ? (
-          <div className="flex h-full items-center justify-center gap-2 px-3 text-xs text-slate-400">
+          <div className="flex h-full items-center justify-center gap-2 px-3 text-xs text-text-muted">
             Loading file history...
           </div>
         ) : error ? (
-          <div className="p-3 text-xs text-rose-300">
+          <div className="p-3 text-xs text-danger-text">
             Failed to load file history:{" "}
             {String((error as { message?: string }).message ?? error)}
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-500">
-            <HistoryIcon className="h-7 w-7 text-slate-700" />
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-text-faint">
+            <HistoryIcon className="h-7 w-7 text-text-disabled" />
             <p>{emptyMessage}</p>
           </div>
         ) : (
@@ -222,56 +231,56 @@ export function FileHistoryList({
                     top: 0,
                     left: 0,
                     width: "100%",
-                    height: `${HISTORY_ROW_HEIGHT}px`,
+                    height: `${rowHeight}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
-                  className={`flex cursor-pointer flex-col justify-center gap-0.5 border-b border-l-2 border-slate-800/70 px-2.5 text-xs transition-colors select-none ${
+                  className={`flex cursor-pointer flex-col justify-center gap-0.5 border-b border-l-2 border-border-subtle px-2.5 text-xs transition-colors select-none ${
                     selected
-                      ? "border-l-emerald-400 bg-emerald-500/15 text-white"
-                      : "border-l-transparent text-slate-300 hover:bg-slate-800/60"
+                      ? "border-l-accent bg-selected text-text-strong"
+                      : "border-l-transparent text-text-secondary hover:bg-hover"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="shrink-0 font-mono text-[11px] font-semibold text-emerald-300">
+                    <span className="shrink-0 font-mono text-caption font-semibold text-accent-text">
                       {entry.shortOid}
                     </span>
                     <span
                       title={historyEntryStatusLabel(entry.status)}
-                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-micro font-bold ${badge.className}`}
                     >
                       {badge.label}
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-medium text-slate-100">
+                    <span className="min-w-0 flex-1 truncate font-medium text-text-strong">
                       {entry.subject || "(no commit message)"}
                     </span>
                     <span
-                      className="shrink-0 text-[10px] text-slate-500"
+                      className="shrink-0 text-micro text-text-faint"
                       title={formatExactDate(entry.commitTime)}
                     >
                       {formatCommitTime(entry.commitTime)}
                     </span>
                   </div>
-                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-slate-400">
+                  <div className="flex min-w-0 items-center gap-2 text-caption text-text-muted">
                     <span className="max-w-[45%] truncate" title={`${entry.authorName} <${entry.authorEmail}>`}>
                       {entry.authorName}
                     </span>
                     {entry.isBinary ? (
-                      <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">
+                      <span className="ml-auto shrink-0 font-mono text-micro text-text-faint">
                         bin
                       </span>
                     ) : (
-                      <span className="ml-auto flex shrink-0 items-center gap-1 font-mono text-[10px]">
+                      <span className="ml-auto flex shrink-0 items-center gap-1 font-mono text-micro">
                         {entry.additions ? (
-                          <span className="text-emerald-400">+{entry.additions}</span>
+                          <span className="text-diff-add-sign">+{entry.additions}</span>
                         ) : null}
                         {entry.deletions ? (
-                          <span className="text-rose-400">-{entry.deletions}</span>
+                          <span className="text-diff-del-sign">-{entry.deletions}</span>
                         ) : null}
                       </span>
                     )}
                   </div>
                   <div
-                    className="truncate font-mono text-[10px] text-slate-500"
+                    className="truncate font-mono text-micro text-text-faint"
                     title={pathLabel}
                   >
                     {entry.origPath && entry.origPath !== entry.path
@@ -285,14 +294,14 @@ export function FileHistoryList({
         )}
       </div>
       {(isFetchingNextPage || hasNextPage) && entries.length > 0 && (
-        <div className="flex shrink-0 items-center justify-center border-t border-slate-800/70 py-1 text-[11px] text-slate-500">
+        <div className="flex shrink-0 items-center justify-center border-t border-border-subtle py-1 text-caption text-text-faint">
           {isFetchingNextPage ? (
             "Loading more commits..."
           ) : (
             <button
               type="button"
               onClick={onLoadMore}
-              className="rounded px-2 py-0.5 hover:bg-slate-800 hover:text-slate-200"
+              className="rounded px-2 py-0.5 hover:bg-hover hover:text-text-strong"
             >
               Load more
             </button>

@@ -72,8 +72,8 @@ export function HistoryFilePane({
 
   if (!target) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-slate-500">
-        <FileCode2 className="h-8 w-8 text-slate-700" />
+      <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-text-faint">
+        <FileCode2 className="h-8 w-8 text-text-disabled" />
         <p>Select a history commit to view the file at that revision.</p>
       </div>
     );
@@ -82,14 +82,14 @@ export function HistoryFilePane({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {override && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/25 px-3 py-1 text-[11px] text-sky-200">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-info-border bg-info-soft px-3 py-1 text-caption text-info-text">
           <span className="min-w-0 truncate">
             Viewing {override.oid.slice(0, 7)} version · {override.path}
           </span>
           <button
             type="button"
             onClick={() => patch({ fileOverride: null, fileForceLarge: false })}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300 hover:text-white"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
           >
             <RotateCcw className="h-3 w-3" />
             Back to selected entry

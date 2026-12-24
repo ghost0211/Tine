@@ -63,13 +63,13 @@ const BatchResultDialog = lazy(() =>
 function StatusDot({ entry }: { entry: SubmoduleEntry }) {
   const f = entry.flags;
   if (f.conflicted) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-rose-400" title="Conflicted" />;
+    return <span className="h-2 w-2 shrink-0 rounded-full bg-danger-solid" title="Conflicted" />;
   }
   if (f.unavailable || f.invalidConfiguration || f.missing) {
     return (
       <AlertTriangle
         size={12}
-        className="shrink-0 text-rose-400"
+        className="shrink-0 text-danger-icon"
         aria-label="Issue detected"
       />
     );
@@ -77,7 +77,7 @@ function StatusDot({ entry }: { entry: SubmoduleEntry }) {
   if (f.uninitialized) {
     return (
       <span
-        className="h-2 w-2 shrink-0 rounded-full border border-slate-400"
+        className="h-2 w-2 shrink-0 rounded-full border border-text-muted"
         title="Uninitialized"
       />
     );
@@ -85,7 +85,7 @@ function StatusDot({ entry }: { entry: SubmoduleEntry }) {
   if (f.commitChanged || f.modified || f.untracked) {
     return (
       <span
-        className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+        className="h-2 w-2 shrink-0 rounded-full bg-warning-solid"
         title={[
           f.commitChanged ? "Commit changed" : null,
           f.modified ? "Modified" : null,
@@ -96,7 +96,7 @@ function StatusDot({ entry }: { entry: SubmoduleEntry }) {
       />
     );
   }
-  return <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" title="Clean" />;
+  return <span className="h-2 w-2 shrink-0 rounded-full bg-success-solid" title="Clean" />;
 }
 
 function NestedSubmoduleRows({
@@ -123,7 +123,7 @@ function NestedSubmoduleRows({
   if (isLoading) {
     return (
       <li
-        className="flex items-center gap-1.5 py-1 text-[10px] text-slate-500"
+        className="flex items-center gap-1.5 py-1 text-micro text-text-faint"
         style={{ paddingLeft: `${18 + depth * 12}px` }}
       >
         <Loader2 className="h-3 w-3 animate-spin" />
@@ -134,7 +134,7 @@ function NestedSubmoduleRows({
   if (error) {
     return (
       <li
-        className="py-1 text-[10px] text-rose-300"
+        className="py-1 text-micro text-danger-text"
         style={{ paddingLeft: `${18 + depth * 12}px` }}
       >
         Failed to load nested submodules.
@@ -144,7 +144,7 @@ function NestedSubmoduleRows({
   if (children.length === 0) {
     return (
       <li
-        className="py-1 text-[10px] text-slate-500 italic"
+        className="py-1 text-micro text-text-faint italic"
         style={{ paddingLeft: `${18 + depth * 12}px` }}
       >
         No nested submodules
@@ -192,7 +192,7 @@ function SubmoduleTreeItem({
   return (
     <>
       <li
-        className="group flex items-center gap-1 rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-slate-800 focus-within:bg-slate-800"
+        className="group flex items-center gap-1 rounded px-1.5 py-1 text-xs text-text-secondary hover:bg-hover focus-within:bg-hover"
         style={{ paddingLeft: `${6 + depth * 12}px` }}
         title={[
           `${entry.name} (${entry.path})`,
@@ -218,7 +218,7 @@ function SubmoduleTreeItem({
             onClick={() => setExpanded((v) => !v)}
             aria-label={expanded ? "Collapse nested submodules" : "Expand nested submodules"}
             aria-expanded={expanded}
-            className="shrink-0 rounded p-0.5 text-slate-500 hover:text-white"
+            className="shrink-0 rounded p-0.5 text-text-faint hover:text-text-strong"
           >
             {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
@@ -229,15 +229,15 @@ function SubmoduleTreeItem({
         <button
           type="button"
           onClick={() => onSelectDetail(entry)}
-          className="min-w-0 flex-1 truncate text-left hover:text-white"
+          className="min-w-0 flex-1 truncate text-left hover:text-text-strong"
         >
           <span>{label}</span>
           {entry.name !== entry.path && (
-            <span className="ml-1 text-[10px] text-slate-500">{entry.path}</span>
+            <span className="ml-1 text-micro text-text-faint">{entry.path}</span>
           )}
         </button>
         {sha && (
-          <span className="shrink-0 font-mono text-[10px] text-slate-500 group-hover:hidden group-focus-within:hidden">
+          <span className="shrink-0 font-mono text-micro text-text-faint group-hover:hidden group-focus-within:hidden">
             {sha}
           </span>
         )}
@@ -248,7 +248,7 @@ function SubmoduleTreeItem({
               title="Open in new tab"
               aria-label={`Open ${entry.path} in new tab`}
               onClick={() => onOpenInTab(entry)}
-              className="rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-white"
+              className="rounded p-0.5 text-text-muted hover:bg-active hover:text-text-strong"
             >
               <ExternalLink size={12} />
             </button>
@@ -258,7 +258,7 @@ function SubmoduleTreeItem({
             title="Inspect submodule"
             aria-label={`Inspect ${entry.path}`}
             onClick={() => onSelectDetail(entry)}
-            className="rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-white"
+            className="rounded p-0.5 text-text-muted hover:bg-active hover:text-text-strong"
           >
             <Info size={12} />
           </button>
@@ -585,16 +585,16 @@ export function SubmodulesSection({
 
   return (
     <section className="mb-2">
-      <div className="flex items-center px-2 text-slate-400">
+      <div className="flex items-center px-2 text-text-muted">
         <button
           type="button"
           onClick={() => onToggle(!expanded)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-[11px] font-semibold tracking-wider uppercase hover:text-white"
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           <span className="truncate">Submodules</span>
-          <span className="ml-auto mr-1 text-[10px] font-normal text-slate-500">
+          <span className="ml-auto mr-1 text-micro font-normal text-text-faint">
             {submodules.length}
           </span>
         </button>
@@ -604,9 +604,9 @@ export function SubmodulesSection({
           aria-label="Refresh submodules"
           disabled={isFetching}
           onClick={() => void refetch()}
-          className="rounded p-1 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+          className="rounded p-1 hover:bg-hover hover:text-text-strong disabled:opacity-40"
         >
-          <RefreshCw size={12} className={isFetching ? "animate-spin text-emerald-400" : ""} />
+          <RefreshCw size={12} className={isFetching ? "animate-spin text-accent-icon" : ""} />
         </button>
         {submodules.length > 0 && (
           <button
@@ -618,7 +618,7 @@ export function SubmodulesSection({
               onToggle(true);
               setBatchOpen(true);
             }}
-            className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300 disabled:opacity-40"
+            className="rounded p-1 hover:bg-hover hover:text-accent-text disabled:opacity-40"
           >
             <Download size={12} />
           </button>
@@ -632,16 +632,16 @@ export function SubmodulesSection({
             onToggle(true);
             setAddOpen(true);
           }}
-          className="rounded p-1 hover:bg-slate-800 hover:text-emerald-300 disabled:opacity-40"
+          className="rounded p-1 hover:bg-hover hover:text-accent-text disabled:opacity-40"
         >
           <Plus size={14} />
         </button>
       </div>
 
       {activeTask && activeTask.progress.repoId === repoId && (
-        <div className="mx-2 mb-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-[10px]">
-          <div className="flex items-center gap-1.5 text-slate-200">
-            <Loader2 size={11} className="shrink-0 animate-spin text-emerald-400" />
+        <div className="mx-2 mb-1.5 rounded border border-border-strong bg-surface px-2 py-1.5 text-micro">
+          <div className="flex items-center gap-1.5 text-text">
+            <Loader2 size={11} className="shrink-0 animate-spin text-accent-icon" />
             <span className="min-w-0 flex-1 truncate">
               {activeTask.stopping
                 ? "Cancelling…"
@@ -651,15 +651,15 @@ export function SubmodulesSection({
               type="button"
               disabled={activeTask.stopping}
               onClick={() => void cancelActive()}
-              className="shrink-0 rounded px-1 text-rose-300 hover:bg-rose-950"
+              className="shrink-0 rounded px-1 text-danger-text hover:bg-danger-soft"
             >
               Cancel
             </button>
           </div>
           {activeTask.progress.percent !== null && (
-            <div className="mt-1 h-0.5 bg-slate-700">
+            <div className="mt-1 h-0.5 bg-surface-subtle">
               <div
-                className="h-full bg-emerald-400"
+                className="h-full bg-accent"
                 style={{ width: `${activeTask.progress.percent}%` }}
               />
             </div>
@@ -670,16 +670,16 @@ export function SubmodulesSection({
       {expanded && (
         <ul className="space-y-0.5 px-1.5">
           {isLoading ? (
-            <li className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-slate-500">
+            <li className="flex items-center gap-1.5 px-3 py-1 text-caption text-text-faint">
               <Loader2 size={12} className="animate-spin" />
               Loading…
             </li>
           ) : error ? (
-            <li className="px-3 py-1 text-[11px] text-rose-300">
+            <li className="px-3 py-1 text-caption text-danger-text">
               Failed to load submodules.
             </li>
           ) : submodules.length === 0 ? (
-            <li className="px-3 py-1 text-[11px] text-slate-500 italic">None</li>
+            <li className="px-3 py-1 text-caption text-text-faint italic">None</li>
           ) : (
             submodules.map((entry) => (
               <SubmoduleTreeItem
@@ -706,7 +706,7 @@ export function SubmodulesSection({
                 type="button"
                 disabled={busy}
                 onClick={() => setSyncTarget({ path: null, parentChain: [] })}
-                className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-500 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
+                className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-micro text-text-faint hover:bg-hover hover:text-text disabled:opacity-40"
               >
                 <FolderGit2 size={11} />
                 Sync all URLs…
@@ -723,13 +723,13 @@ export function SubmodulesSection({
             left: Math.min(menu.x, window.innerWidth - 210),
             top: Math.min(menu.y, window.innerHeight - 280),
           }}
-          className="fixed z-50 w-48 rounded-lg border border-slate-700 bg-slate-900 py-1 text-xs text-slate-200 shadow-2xl"
+          className="fixed z-50 w-48 rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
             role="menuitem"
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover"
             onClick={() => {
               setDetailTarget({
                 path: menu.entry.path,
@@ -738,7 +738,7 @@ export function SubmodulesSection({
               setMenu(null);
             }}
           >
-            <Info size={13} className="text-slate-400" />
+            <Info size={13} className="text-text-muted" />
             View Details
           </button>
           <button
@@ -746,19 +746,19 @@ export function SubmodulesSection({
             role="menuitem"
             disabled={!canOpenSubmoduleInTab(menu.entry)}
             title={menu.entry.actions.openInTab.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
             onClick={() => void handleOpenInTab(menu.entry)}
           >
-            <ExternalLink size={13} className="text-sky-400" />
+            <ExternalLink size={13} className="text-info-icon" />
             Open in New Tab
           </button>
-          <div className="my-1 border-t border-slate-800" />
+          <div className="my-1 border-t border-border" />
           <button
             type="button"
             role="menuitem"
             disabled={busy || !menu.entry.actions.init.enabled}
             title={menu.entry.actions.init.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
             onClick={() =>
               void loadDetailAndThen(menu.entry, (detail) => void runInit(detail))
             }
@@ -770,7 +770,7 @@ export function SubmodulesSection({
             role="menuitem"
             disabled={busy || !menu.entry.actions.initAndUpdate.enabled}
             title={menu.entry.actions.initAndUpdate.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
             onClick={() =>
               void loadDetailAndThen(menu.entry, (detail) =>
                 setUpdateTarget({
@@ -781,7 +781,7 @@ export function SubmodulesSection({
               )
             }
           >
-            <Download size={13} className="text-emerald-400" />
+            <Download size={13} className="text-accent-icon" />
             {menu.entry.isInitialized ? "Update to Recorded…" : "Init & Update…"}
           </button>
           <button
@@ -789,7 +789,7 @@ export function SubmodulesSection({
             role="menuitem"
             disabled={busy || !menu.entry.actions.updateToRemote.enabled}
             title={menu.entry.actions.updateToRemote.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
             onClick={() =>
               void loadDetailAndThen(menu.entry, (detail) =>
                 setUpdateTarget({
@@ -807,7 +807,7 @@ export function SubmodulesSection({
             role="menuitem"
             disabled={busy || !menu.entry.actions.sync.enabled}
             title={menu.entry.actions.sync.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover disabled:opacity-40"
             onClick={() => {
               setSyncTarget(menu.entry);
               setMenu(null);
@@ -815,13 +815,13 @@ export function SubmodulesSection({
           >
             Sync URL…
           </button>
-          <div className="my-1 border-t border-slate-800" />
+          <div className="my-1 border-t border-border" />
           <button
             type="button"
             role="menuitem"
             disabled={busy || !menu.entry.actions.deinit.enabled}
             title={menu.entry.actions.deinit.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-amber-200 hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-warning-text hover:bg-hover disabled:opacity-40"
             onClick={() =>
               void loadDetailAndThen(menu.entry, (detail) =>
                 setDangerTarget({ action: "deinit", detail }),
@@ -836,7 +836,7 @@ export function SubmodulesSection({
             role="menuitem"
             disabled={busy || !menu.entry.actions.remove.enabled}
             title={menu.entry.actions.remove.reason ?? undefined}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-300 hover:bg-slate-800 disabled:opacity-40"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-danger-text hover:bg-hover disabled:opacity-40"
             onClick={() =>
               void loadDetailAndThen(menu.entry, (detail) =>
                 setDangerTarget({ action: "remove", detail }),

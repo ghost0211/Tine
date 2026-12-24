@@ -6,25 +6,30 @@ import { buildSegmentPath, columnX, ROW_HEIGHT } from "./graphGeometry";
 interface GraphLaneCellProps {
   row: GraphRow;
   width: number;
+  rowHeight?: number;
 }
 
-export const GraphLaneCell = memo(function GraphLaneCell({ row, width }: GraphLaneCellProps) {
+export const GraphLaneCell = memo(function GraphLaneCell({
+  row,
+  width,
+  rowHeight = ROW_HEIGHT,
+}: GraphLaneCellProps) {
   const cx = columnX(row.nodeColumn);
-  const cy = ROW_HEIGHT / 2;
+  const cy = rowHeight / 2;
   const nodeStroke = laneColor(row.nodeColor);
 
   return (
     <svg
       width={width}
-      height={ROW_HEIGHT}
-      viewBox={`0 0 ${width} ${ROW_HEIGHT}`}
+      height={rowHeight}
+      viewBox={`0 0 ${width} ${rowHeight}`}
       className="shrink-0 overflow-visible"
       aria-hidden="true"
     >
       {row.incomingLanes.map((seg, idx) => (
         <path
           key={`in-${idx}`}
-          d={buildSegmentPath(seg, "top")}
+          d={buildSegmentPath(seg, "top", rowHeight)}
           fill="none"
           stroke={laneColor(seg.color)}
           strokeWidth={2}
@@ -34,7 +39,7 @@ export const GraphLaneCell = memo(function GraphLaneCell({ row, width }: GraphLa
       {row.outgoingLanes.map((seg, idx) => (
         <path
           key={`out-${idx}`}
-          d={buildSegmentPath(seg, "bottom")}
+          d={buildSegmentPath(seg, "bottom", rowHeight)}
           fill="none"
           stroke={laneColor(seg.color)}
           strokeWidth={2}
@@ -43,11 +48,25 @@ export const GraphLaneCell = memo(function GraphLaneCell({ row, width }: GraphLa
       ))}
       {row.isMerge ? (
         <g>
-          <circle cx={cx} cy={cy} r={5} fill="var(--tine-bg)" stroke={nodeStroke} strokeWidth={2.25} />
+          <circle
+            cx={cx}
+            cy={cy}
+            r={5}
+            fill="var(--tine-bg)"
+            stroke={nodeStroke}
+            strokeWidth={2.25}
+          />
           <circle cx={cx} cy={cy} r={2} fill={nodeStroke} />
         </g>
       ) : (
-        <circle cx={cx} cy={cy} r={4} fill={nodeStroke} stroke="var(--tine-bg)" strokeWidth={1.5} />
+        <circle
+          cx={cx}
+          cy={cy}
+          r={4}
+          fill={nodeStroke}
+          stroke="var(--tine-bg)"
+          strokeWidth={1.5}
+        />
       )}
     </svg>
   );

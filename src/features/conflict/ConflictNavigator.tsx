@@ -23,8 +23,8 @@ export function ConflictNavigator({
   }, [activeBlockId]);
   if (model.blocks.length === 0) return null;
   return (
-    <div className="flex shrink-0 overflow-x-auto whitespace-nowrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/60 px-3 py-1.5">
-      <span className="mr-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+    <div className="flex shrink-0 overflow-x-auto whitespace-nowrap items-center gap-1.5 border-b border-border bg-chrome px-3 py-1.5">
+      <span className="mr-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
         Conflict blocks
       </span>
       {model.blocks.map((block) => {
@@ -47,21 +47,21 @@ export function ConflictNavigator({
             aria-label={label}
             aria-pressed={active}
             onClick={() => onSelect(block.id)}
-            className={`inline-flex shrink-0 h-6 min-w-6 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-semibold transition ${
-              active ? "ring-2 ring-amber-300 ring-offset-1 ring-offset-slate-950" : ""
+            className={`inline-flex shrink-0 h-6 min-w-6 items-center justify-center rounded-md border px-1.5 font-mono text-micro font-semibold transition ${
+              active ? "ring-2 ring-warning-solid ring-offset-1 ring-offset-chrome" : ""
             } ${
               unmapped
-                ? "border-slate-600 bg-slate-900 text-slate-400"
+                ? "border-border-strong bg-surface text-text-muted"
                 : resolved
-                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
-                  : "border-rose-500/50 bg-rose-500/15 text-rose-200"
+                  ? "border-success-border bg-success-soft text-success-text"
+                  : "border-danger-border bg-danger-soft text-danger-text"
             }`}
           >
             {block.index + 1}
           </button>
         );
       })}
-      <span className="ml-auto hidden text-[10px] text-slate-500 sm:inline">
+      <span className="ml-auto hidden text-micro text-text-faint sm:inline">
         {model.manualMapping
           ? "Mapping unavailable — raw result editing"
           : `${file.sources.operationLabel} · F7 / Shift+F7 navigates unresolved blocks`}

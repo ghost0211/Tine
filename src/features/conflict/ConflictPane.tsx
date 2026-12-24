@@ -18,8 +18,9 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import type { LineRange } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { computeLineStarts, offsetForLine } from "./conflictModel";
-import { tineEditorTheme, tineHighlighting } from "./editorTheme";
+import { createTineEditorAppearance } from "./editorTheme";
 import { loadLanguageExtension } from "./language";
 
 interface PaneRange {
@@ -84,21 +85,21 @@ const SIDE_STYLES: Record<
   { border: string; badge: string; header: string; highlight: string }
 > = {
   ours: {
-    border: "border-sky-500/25",
-    badge: "border-sky-500/40 bg-sky-500/15 text-sky-200",
-    header: "bg-sky-950/25",
+    border: "border-info-border",
+    badge: "border-info-border bg-info-soft text-info-text",
+    header: "bg-info-soft",
     highlight: "cm-pane-highlight",
   },
   theirs: {
-    border: "border-violet-500/25",
-    badge: "border-violet-500/40 bg-violet-500/15 text-violet-200",
-    header: "bg-violet-950/25",
+    border: "border-purple-border",
+    badge: "border-purple-border bg-purple-soft text-purple-text",
+    header: "bg-purple-soft",
     highlight: "cm-pane-highlight",
   },
   base: {
-    border: "border-slate-600/40",
-    badge: "border-slate-600 bg-slate-800/60 text-slate-300",
-    header: "bg-slate-900/50",
+    border: "border-border",
+    badge: "border-border-strong bg-surface-subtle text-text-secondary",
+    header: "bg-panel",
     highlight: "cm-pane-highlight-base",
   },
 };
@@ -117,8 +118,13 @@ export function ConflictPane({
   onAccept,
   onScrollerReady,
 }: ConflictPaneProps) {
+  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const codeFontFamily = useSettingsStore((s) => s.appearance.codeFontFamily);
+  const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const appearanceCompartmentRef = useRef<Compartment | null>(null);
   const styles = SIDE_STYLES[side];
   const callbacksRef = useRef({ onScrollerReady, path });
   callbacksRef.current = { onScrollerReady, path };
@@ -127,6 +133,9 @@ export function ConflictPane({
     const host = hostRef.current;
     if (!host) return;
     const language = new Compartment();
+    const appearance = new Compartment();
+    appearanceCompartmentRef.current = appearance;
+    const initialSettings = useSettingsStore.getState();
     const state = EditorState.create({
       doc: text,
       extensions: [
@@ -138,8 +147,12 @@ export function ConflictPane({
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
-        tineEditorTheme,
-        tineHighlighting(),
+        appearance.of(
+          createTineEditorAppearance(initialSettings.resolvedTheme, {
+            fontFamily: initialSettings.appearance.codeFontFamily,
+            fontSize: initialSettings.appearance.codeFontSize,
+          }),
+        ),
         language.of([]),
         paneRangeField,
         paneDecorations(styles.highlight),
@@ -158,10 +171,27 @@ export function ConflictPane({
       callbacksRef.current.onScrollerReady?.(null);
       view.destroy();
       viewRef.current = null;
+      appearanceCompartmentRef.current = null;
     };
     // Pane text is immutable for one document load; parent remounts on reload.
+    // Theme & font updates reconfigure via Compartment without recreating the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, text, side]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = appearanceCompartmentRef.current;
+    if (!view || !compartment) return;
+    view.dispatch({
+      effects: compartment.reconfigure(
+        createTineEditorAppearance(resolvedTheme, {
+          fontFamily: codeFontFamily,
+          fontSize: codeFontSize,
+        }),
+      ),
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }, [resolvedTheme, codeFontFamily, codeFontSize]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -184,32 +214,32 @@ export function ConflictPane({
 
   return (
     <section
-      className={`flex min-h-0 min-w-0 flex-1 flex-col border-r ${styles.border} bg-[var(--tine-bg)]`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col border-r ${styles.border} bg-bg`}
     >
       <header
-        className={`flex shrink-0 items-start justify-between gap-2 border-b border-slate-800 px-3 py-2 ${styles.header}`}
+        className={`flex shrink-0 items-start justify-between gap-2 border-b border-border px-3 py-2 ${styles.header}`}
       >
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${styles.badge}`}
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-micro font-semibold uppercase ${styles.badge}`}
             >
               {side}
             </span>
             <span
-              className="truncate text-xs font-medium text-slate-100"
+              className="truncate text-xs font-medium text-text-strong"
               title={title}
             >
               {title}
             </span>
             {!present && (
-              <span className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
+              <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-micro text-text-muted">
                 Not present / deleted
               </span>
             )}
           </div>
           <p
-            className="mt-0.5 truncate text-[11px] text-slate-400"
+            className="mt-0.5 truncate text-caption text-text-muted"
             title={description}
           >
             {description}
@@ -220,7 +250,7 @@ export function ConflictPane({
             type="button"
             disabled={acceptDisabled}
             onClick={onAccept}
-            className="shrink-0 rounded-md border border-slate-600 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:border-emerald-500/60 hover:bg-emerald-500/15 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-40"
+            className="shrink-0 rounded-md border border-border-strong bg-control-bg px-2.5 py-1 text-caption font-medium text-text-strong hover:border-accent-border hover:bg-accent-soft hover:text-accent-text disabled:cursor-not-allowed disabled:opacity-40"
           >
             {acceptLabel}
           </button>
@@ -229,7 +259,7 @@ export function ConflictPane({
       {present ? (
         <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />
       ) : (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-xs text-slate-500 italic">
+        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-xs text-text-faint italic">
           This side does not have a file version (deleted / not added).
         </div>
       )}

@@ -568,7 +568,7 @@ export function ConflictEditor({
           }
         >
           <p>{modal.message}</p>
-          <p className="text-[11px] leading-5 text-amber-100">
+          <p className="text-caption leading-5 text-warning-text">
             Only this file is staged. Other conflicted files remain untouched,
             and Continue stays blocked while any conflict remains.
           </p>
@@ -606,7 +606,7 @@ export function ConflictEditor({
             The result editor has changes that have not been saved to the
             working tree. Closing now will discard those edits.
           </p>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-caption text-text-muted">
             Use Save if you want to keep a partial resolution; Save does not
             mark the conflict resolved.
           </p>
@@ -667,7 +667,7 @@ export function ConflictEditor({
             This regenerates conflict blocks from the Git stages and replaces
             the editor content with conflict markers.
           </p>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-caption text-text-muted">
             Unsaved manual edits in the editor will be lost. The working tree
             file is not changed until you press Save. You can also copy your
             current result first.
@@ -716,7 +716,7 @@ export function ConflictEditor({
             {modal.side === "ours" ? "Ours (stage 2)" : "Theirs (stage 3)"}{" "}
             version and marks this file resolved.
           </p>
-          <p className="text-[11px] leading-5 text-rose-200">
+          <p className="text-caption leading-5 text-danger-text">
             All auto-merged changes and manual edits in this editor for this
             file are discarded. Other conflicted files are not affected.
           </p>
@@ -727,7 +727,7 @@ export function ConflictEditor({
 
   if (!isDesktop) {
     return (
-      <div className="flex h-full items-center justify-center text-xs text-slate-400">
+      <div className="flex h-full items-center justify-center text-xs text-text-muted">
         Conflict editor is available in the desktop app.
       </div>
     );
@@ -735,8 +735,8 @@ export function ConflictEditor({
 
   if (!file && fileQuery.isLoading) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--tine-bg)] text-xs text-slate-400">
-        <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-bg text-xs text-text-muted">
+        <Loader2 className="h-5 w-5 animate-spin text-accent-icon" />
         <p>Loading conflict for {path}…</p>
         <button type="button" onClick={onClose} className={dialogSecondaryButton}>
           Back to Conflicts
@@ -747,8 +747,8 @@ export function ConflictEditor({
 
   if (!file && fileError) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--tine-bg)] p-6 text-xs text-slate-300">
-        <AlertCircle className="h-6 w-6 text-rose-400" />
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-bg p-6 text-xs text-text-secondary">
+        <AlertCircle className="h-6 w-6 text-danger-icon" />
         <p className="max-w-lg text-center">{fileError.message}</p>
         <div className="flex gap-2">
           <button type="button" onClick={onClose} className={dialogSecondaryButton}>
@@ -782,7 +782,7 @@ export function ConflictEditor({
 
   if (!doc && docQuery.isLoading) {
     return (
-      <div className="flex h-full flex-col bg-[var(--tine-bg)]">
+      <div className="flex h-full flex-col bg-bg">
         <ConflictToolbar
           file={file}
           doc={null}
@@ -795,8 +795,8 @@ export function ConflictEditor({
           onSaveResolve={() => {}}
           onClose={requestClose}
         />
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-xs text-slate-400">
-          <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-xs text-text-muted">
+          <Loader2 className="h-5 w-5 animate-spin text-accent-icon" />
           <p>Computing three-way merge and conflict blocks…</p>
         </div>
       </div>
@@ -805,7 +805,7 @@ export function ConflictEditor({
 
   if (!doc && docError) {
     return (
-      <div className="flex h-full flex-col bg-[var(--tine-bg)]">
+      <div className="flex h-full flex-col bg-bg">
         <ConflictToolbar
           file={file}
           doc={null}
@@ -818,8 +818,8 @@ export function ConflictEditor({
           onSaveResolve={() => {}}
           onClose={requestClose}
         />
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-xs text-slate-300">
-          <AlertCircle className="h-6 w-6 text-rose-400" />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-xs text-text-secondary">
+          <AlertCircle className="h-6 w-6 text-danger-icon" />
           <p className="max-w-lg text-center">{docError.message}</p>
           <div className="flex gap-2">
             <button type="button" onClick={requestClose} className={dialogSecondaryButton}>
@@ -862,7 +862,7 @@ export function ConflictEditor({
           : "No newline";
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-bg">
       <ConflictToolbar
         file={file}
         doc={doc}
@@ -877,13 +877,13 @@ export function ConflictEditor({
       />
 
       {notice && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-amber-500/30 bg-amber-950/30 px-3 py-1.5 text-[11px] text-amber-100">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+        <div className="flex shrink-0 items-start gap-2 border-b border-warning-border bg-warning-soft px-3 py-1.5 text-caption text-warning-text">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
           <span className="min-w-0 flex-1">{notice}</span>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="shrink-0 rounded px-1 text-amber-200 hover:bg-amber-900/50"
+            className="shrink-0 rounded px-1 text-warning-text hover:bg-hover"
           >
             Dismiss
           </button>
@@ -891,7 +891,7 @@ export function ConflictEditor({
       )}
 
       {doc.notices.length > 0 && (
-        <div className="flex shrink-0 flex-col gap-0.5 border-b border-slate-800 bg-slate-900/60 px-3 py-1.5 text-[10px] text-slate-400">
+        <div className="flex shrink-0 flex-col gap-0.5 border-b border-border bg-surface-subtle px-3 py-1.5 text-micro text-text-muted">
           {doc.notices.map((text) => (
             <p key={text}>{text}</p>
           ))}
@@ -938,7 +938,7 @@ export function ConflictEditor({
               role="separator"
               aria-orientation="vertical"
               onPointerDown={(event) => beginResize("x", event)}
-              className="w-1.5 shrink-0 cursor-col-resize bg-slate-800/80 transition hover:bg-emerald-500/40"
+              className="w-1.5 shrink-0 cursor-col-resize bg-border transition hover:bg-accent-border"
               title="Drag to resize Ours / Theirs panes"
             />
           ) : null}
@@ -979,7 +979,7 @@ export function ConflictEditor({
           role="separator"
           aria-orientation="horizontal"
           onPointerDown={(event) => beginResize("y", event)}
-          className="h-1.5 shrink-0 cursor-row-resize bg-slate-800/80 transition hover:bg-emerald-500/40"
+          className="h-1.5 shrink-0 cursor-row-resize bg-border transition hover:bg-accent-border"
           title="Drag to resize merge panes and result editor"
         />
 
@@ -1036,18 +1036,18 @@ export function ConflictEditor({
             />
           </div>
 
-          <footer className="hidden [@media(min-height:760px)]:flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-[var(--tine-panel)] px-3 py-2 text-[11px]">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 text-slate-400">
+          <footer className="hidden [@media(min-height:760px)]:flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-panel px-3 py-2 text-caption">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-text-muted">
               {progress.manualMapping ? (
-                <span className="inline-flex flex-wrap items-center gap-1.5 text-amber-300">
-                  <AlertTriangle className="h-3.5 w-3.5" />
+                <span className="inline-flex flex-wrap items-center gap-1.5 text-warning-text">
+                  <AlertTriangle className="h-3.5 w-3.5 text-warning-icon" />
                   Conflict marker mapping unavailable — edit the result directly
                   or reset it to the generated merge.
                   <button
                     type="button"
                     disabled={busy !== null}
                     onClick={requestResetToMerge}
-                    className="rounded border border-amber-500/40 bg-amber-950/30 px-1.5 py-0.5 text-[10px] text-amber-100 hover:bg-amber-900/40 disabled:opacity-40"
+                    className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro text-warning-text hover:bg-hover disabled:opacity-40"
                   >
                     Reset to Merge
                   </button>
@@ -1057,15 +1057,15 @@ export function ConflictEditor({
                   <span
                     className={`inline-flex items-center gap-1.5 ${
                       progress.remaining === 0
-                        ? "text-emerald-300"
-                        : "text-rose-200"
+                        ? "text-success-text"
+                        : "text-danger-text"
                     }`}
                   >
                     <span
                       className={`h-2 w-2 rounded-full ${
                         progress.remaining === 0
-                          ? "bg-emerald-400"
-                          : "bg-rose-400"
+                          ? "bg-success-solid"
+                          : "bg-danger-solid"
                       }`}
                     />
                     {progress.remaining === 0
@@ -1074,11 +1074,11 @@ export function ConflictEditor({
                           progress.remaining === 1 ? "" : "s"
                         } remaining`}
                   </span>
-                  <span className="text-slate-500">
+                  <span className="text-text-faint">
                     · {progress.resolved}/{progress.total} resolved
                   </span>
                   {progress.assumedResolved > 0 && (
-                    <span className="text-slate-500">
+                    <span className="text-text-faint">
                       · {progress.assumedResolved} already resolved in working
                       tree
                     </span>
@@ -1086,7 +1086,7 @@ export function ConflictEditor({
                 </>
               )}
               {doc.file.worktree.size !== null && (
-                <span className="hidden text-slate-600 lg:inline">
+                <span className="hidden text-text-faint lg:inline">
                   · worktree {formatBytes(doc.file.worktree.size)} ·{" "}
                   {doc.file.snapshot.worktreeKind} · {eolLabel}
                   {doc.bom ? " · BOM" : ""}

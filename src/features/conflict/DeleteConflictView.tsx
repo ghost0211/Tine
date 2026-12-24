@@ -91,22 +91,22 @@ function SideCard({
 }) {
   const color =
     tone === "sky"
-      ? "border-sky-500/30 bg-sky-950/20"
+      ? "border-info-border bg-info-soft"
       : tone === "violet"
-        ? "border-violet-500/30 bg-violet-950/20"
-        : "border-slate-800 bg-slate-950/50";
+        ? "border-purple-border bg-purple-soft"
+        : "border-border bg-surface";
   return (
     <div className={`rounded-lg border p-3 ${color}`}>
       <div className="flex items-start gap-2">
         <span className="mt-0.5 shrink-0">{icon}</span>
         <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-slate-100" title={title}>
+          <p className="truncate text-xs font-semibold text-text-strong" title={title}>
             {title}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">{description}</p>
+          <p className="mt-0.5 text-caption text-text-muted">{description}</p>
         </div>
       </div>
-      <div className="mt-2 rounded border border-slate-800/80 bg-slate-950/50 p-2 font-mono text-[10px] text-slate-400">
+      <div className="mt-2 rounded border border-border-subtle bg-surface/80 p-2 font-mono text-micro text-text-muted">
         {present ? (
           <>
             <div>size {formatBytes(stage.size)}</div>
@@ -119,7 +119,7 @@ function SideCard({
             </div>
           </>
         ) : (
-          <span className="text-rose-300/90">{absentLabel}</span>
+          <span className="text-danger-text">{absentLabel}</span>
         )}
       </div>
     </div>
@@ -139,18 +139,18 @@ export function DeleteConflictView({
   const theirs = conflictSideLabel(file, "theirs");
   const disabled = busyAction !== null;
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-bg">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
         <div className="flex items-start gap-3">
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5">
-            <AlertTriangle className="h-6 w-6 text-rose-300" />
+          <div className="rounded-lg border border-danger-border bg-danger-soft p-2.5">
+            <AlertTriangle className="h-6 w-6 text-danger-icon" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-white">{info.title}</h2>
-            <p className="mt-1 break-all font-mono text-xs text-slate-300">
+            <h2 className="text-sm font-semibold text-text-strong">{info.title}</h2>
+            <p className="mt-1 break-all font-mono text-xs text-text-secondary">
               {file.path}
             </p>
-            <p className="mt-1 text-[11px] leading-5 text-slate-400">
+            <p className="mt-1 text-caption leading-5 text-text-muted">
               {info.summary}
             </p>
           </div>
@@ -166,9 +166,9 @@ export function DeleteConflictView({
             tone="sky"
             icon={
               file.ours.present ? (
-                <FilePlus2 className="h-4 w-4 text-sky-400" />
+                <FilePlus2 className="h-4 w-4 text-info-icon" />
               ) : (
-                <FileX2 className="h-4 w-4 text-rose-400" />
+                <FileX2 className="h-4 w-4 text-danger-icon" />
               )
             }
           />
@@ -181,9 +181,9 @@ export function DeleteConflictView({
             tone="violet"
             icon={
               file.theirs.present ? (
-                <FilePlus2 className="h-4 w-4 text-violet-400" />
+                <FilePlus2 className="h-4 w-4 text-purple-icon" />
               ) : (
-                <FileX2 className="h-4 w-4 text-rose-400" />
+                <FileX2 className="h-4 w-4 text-danger-icon" />
               )
             }
           />
@@ -194,14 +194,14 @@ export function DeleteConflictView({
             absentLabel="No base stage (added or deleted)"
             stage={file.base}
             tone="slate"
-            icon={<FileMinus className="h-4 w-4 text-slate-400" />}
+            icon={<FileMinus className="h-4 w-4 text-text-muted" />}
           />
         </div>
 
-        <div className="rounded-md border border-slate-800 bg-slate-950/60 p-3 text-[11px] leading-5 text-slate-400">
+        <div className="rounded-md border border-border bg-surface p-3 text-caption leading-5 text-text-muted">
           <p>
             Working tree:{" "}
-            <span className="font-mono text-slate-200">
+            <span className="font-mono text-text">
               {file.worktree.exists
                 ? `${file.worktree.kind}${
                     file.worktree.size !== null
@@ -221,8 +221,8 @@ export function DeleteConflictView({
         </div>
       </div>
 
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-[var(--tine-panel)] px-4 py-2.5">
-        <span className="text-[11px] text-slate-500">
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-panel px-4 py-2.5">
+        <span className="text-caption text-text-faint">
           Missing versions cannot be adopted. Actions apply only to this file.
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -231,7 +231,7 @@ export function DeleteConflictView({
               type="button"
               disabled={disabled}
               onClick={() => onUseSide("ours")}
-              className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-100 hover:bg-sky-500/20 disabled:opacity-40"
+              className="rounded-md border border-info-border bg-info-soft px-2.5 py-1.5 text-caption font-medium text-info-text hover:bg-hover disabled:opacity-40"
             >
               {busyAction === "ours" ? "Resolving…" : "Keep Ours"}
             </button>
@@ -241,7 +241,7 @@ export function DeleteConflictView({
               type="button"
               disabled={disabled}
               onClick={() => onUseSide("theirs")}
-              className="rounded-md border border-violet-500/40 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-medium text-violet-100 hover:bg-violet-500/20 disabled:opacity-40"
+              className="rounded-md border border-purple-border bg-purple-soft px-2.5 py-1.5 text-caption font-medium text-purple-text hover:bg-hover disabled:opacity-40"
             >
               {busyAction === "theirs" ? "Resolving…" : "Keep Theirs"}
             </button>
@@ -251,7 +251,7 @@ export function DeleteConflictView({
               type="button"
               disabled={disabled}
               onClick={onKeepWorktree}
-              className="rounded-md border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-800 disabled:opacity-40"
+              className="rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption font-medium text-text hover:bg-control-hover disabled:opacity-40"
             >
               {busyAction === "keep"
                 ? "Resolving…"
@@ -263,7 +263,7 @@ export function DeleteConflictView({
               type="button"
               disabled={disabled}
               onClick={onDelete}
-              className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-950/30 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption font-medium text-danger-text hover:bg-hover disabled:opacity-40"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Delete File & Mark Resolved

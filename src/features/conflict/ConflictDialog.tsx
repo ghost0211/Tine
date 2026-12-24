@@ -36,7 +36,7 @@ export function ConflictDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
       role="presentation"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && onCancel && !busy) onCancel();
@@ -46,19 +46,19 @@ export function ConflictDialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`w-full ${wide ? "max-w-2xl" : "max-w-md"} rounded-xl border bg-[var(--tine-panel)] text-xs text-slate-200 shadow-2xl ${
+        className={`w-full ${wide ? "max-w-2xl" : "max-w-md"} rounded-xl border bg-panel text-xs text-text shadow-2xl ${
           tone === "danger"
-            ? "border-rose-500/50"
+            ? "border-danger-border"
             : tone === "warning"
-              ? "border-amber-500/40"
-              : "border-slate-700"
+              ? "border-warning-border"
+              : "border-border-strong"
         }`}
       >
-        <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+        <header className="flex items-center justify-between border-b border-border bg-chrome px-4 py-3">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-text-strong">
             {tone !== "default" && (
               <AlertTriangle
-                className={`h-4 w-4 ${tone === "danger" ? "text-rose-400" : "text-amber-400"}`}
+                className={`h-4 w-4 ${tone === "danger" ? "text-danger-icon" : "text-warning-icon"}`}
               />
             )}
             {title}
@@ -69,17 +69,17 @@ export function ConflictDialog({
               disabled={busy}
               aria-label="Close dialog"
               onClick={onCancel}
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </header>
-        <div className="space-y-3 px-4 py-4 leading-5 text-slate-300">
+        <div className="space-y-3 px-4 py-4 leading-5 text-text-secondary">
           {children}
         </div>
         {footer && (
-          <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-800 px-4 py-3">
+          <footer className="flex flex-wrap justify-end gap-2 border-t border-border bg-chrome px-4 py-3">
             {footer}
           </footer>
         )}
@@ -89,11 +89,11 @@ export function ConflictDialog({
 }
 
 export const dialogSecondaryButton =
-  "rounded-md border border-slate-600 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40";
+  "rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover hover:text-text-strong disabled:opacity-40";
 export const dialogPrimaryButton =
-  "rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-300 disabled:opacity-40";
+  "rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:opacity-40";
 export const dialogDangerButton =
-  "rounded-md bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-40";
+  "rounded-md bg-danger-solid px-3 py-1.5 text-xs font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:opacity-40";
 
 export function StaleSnapshotDialog({
   error,
@@ -130,7 +130,7 @@ export function StaleSnapshotDialog({
       }
     >
       <p>{error.message}</p>
-      <p className="rounded-md border border-amber-500/30 bg-amber-950/25 p-2.5 text-[11px] text-amber-100">
+      <p className="rounded-md border border-warning-border bg-warning-soft p-2.5 text-caption text-warning-text">
         Your editor content has not been overwritten. You can copy it first,
         then reload the latest conflict from disk to continue safely. Saving
         again with the old snapshot will be rejected.

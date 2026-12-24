@@ -14,6 +14,7 @@ import {
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
+import { commitGraphRowHeight } from "@/lib/layoutMetrics";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import { worktreesQueryKey } from "@/lib/worktreeModel";
 import type {
@@ -23,13 +24,14 @@ import type {
   RefInfo,
 } from "@/lib/types";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
 import { returnToSuspendedHistory } from "@/features/history/openHistory";
 import { useHistoryStore } from "@/features/history/historyStore";
 import type { CommitContextTarget } from "./CommitContextMenu";
 import { GraphLaneCell } from "./GraphLaneCell";
-import { graphWidthForColumns, ROW_HEIGHT } from "./graphGeometry";
+import { graphWidthForColumns } from "./graphGeometry";
 
 const CommitContextMenu = lazy(() =>
   import("./CommitContextMenu").then((m) => ({ default: m.CommitContextMenu })),
@@ -64,7 +66,7 @@ interface OperationDialogTarget {
 function RefBadge({ item }: { item: RefInfo }) {
   if (item.kind === "tag") {
     return (
-      <span className="inline-flex max-w-[140px] items-center gap-1 truncate rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
+      <span className="inline-flex max-w-[140px] items-center gap-1 truncate rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-caption font-medium text-warning-text">
         <Tag className="h-2.5 w-2.5 shrink-0" />
         <span className="truncate">{item.name}</span>
       </span>
@@ -72,22 +74,22 @@ function RefBadge({ item }: { item: RefInfo }) {
   }
   if (item.kind === "remoteBranch") {
     return (
-      <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-300">
+      <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-caption font-medium text-info-text">
         <span className="truncate">{item.name}</span>
       </span>
     );
   }
   if (item.isHead) {
     return (
-      <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+      <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 text-caption font-semibold text-accent-text">
         <GitBranch className="h-2.5 w-2.5 shrink-0" />
         <span className="truncate">{item.name}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-slate-600/70 bg-slate-800/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-200">
-      <GitBranch className="h-2.5 w-2.5 shrink-0 text-slate-400" />
+    <span className="inline-flex max-w-[150px] items-center gap-1 truncate rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 text-caption font-medium text-text-secondary">
+      <GitBranch className="h-2.5 w-2.5 shrink-0 text-text-muted" />
       <span className="truncate">{item.name}</span>
     </span>
   );
@@ -260,6 +262,9 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
     return pages[pages.length - 1].maxColumns;
   }, [data]);
 
+  const uiFontSize = useSettingsStore((s) => s.appearance.uiFontSize);
+  const rowHeight = commitGraphRowHeight(uiFontSize);
+
   const firstPageMs = data?.pages[0]?.elapsedMs ?? null;
   const graphColWidth = Math.max(60, graphWidthForColumns(maxColumns));
 
@@ -270,9 +275,13 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 16,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
 
@@ -365,18 +374,18 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
   }, [virtualItems, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Graph toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-md border border-slate-700/80 bg-slate-900 p-0.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-panel px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-border bg-surface-subtle p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setGraphScope("allRefs")}
               className={`rounded px-2.5 py-1 transition ${
                 graphScope === "allRefs"
-                  ? "bg-slate-700 font-medium text-white"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-segment-active font-medium text-text-strong shadow-xs"
+                  : "text-text-muted hover:text-text-strong"
               }`}
             >
               All Refs
@@ -386,8 +395,8 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
               onClick={() => setGraphScope("currentBranch")}
               className={`rounded px-2.5 py-1 transition ${
                 graphScope === "currentBranch"
-                  ? "bg-slate-700 font-medium text-white"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-segment-active font-medium text-text-strong shadow-xs"
+                  : "text-text-muted hover:text-text-strong"
               }`}
             >
               Current Branch
@@ -397,14 +406,14 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
           <button
             type="button"
             onClick={() => setGraphSort(graphSort === "commitTime" ? "topo" : "commitTime")}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 transition hover:border-slate-600 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-control-bg px-2.5 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
             title="Toggle commit ordering mode"
           >
-            <ArrowDownWideNarrow className="h-3.5 w-3.5 text-emerald-400" />
+            <ArrowDownWideNarrow className="h-3.5 w-3.5 text-accent-icon" />
             {graphSort === "commitTime" ? "Commit Time" : "Topo Order"}
           </button>
 
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-text-faint">
             {rows.length.toLocaleString()}
             {hasNextPage ? "+" : ""} commits
             {firstPageMs !== null ? ` · first page ${firstPageMs}ms` : ""}
@@ -415,7 +424,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
               type="button"
               onClick={() => returnToSuspendedHistory(repoId)}
               title="Return to the suspended File History / Blame view"
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-500/20 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-md border border-accent-border bg-accent-soft px-2.5 py-1 text-xs text-accent-text transition hover:opacity-90"
             >
               <HistoryIcon className="h-3.5 w-3.5" />
               Return to File History
@@ -433,31 +442,31 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
                   ? "Interactive rebase the commits after the selected base commit"
                   : "Select a commit to use as the rebase base"
             }
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 transition hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-control-bg px-2.5 py-1 text-xs text-text transition hover:border-accent-border hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
           >
             {startingRebase ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
             ) : (
-              <Play className="h-3.5 w-3.5 text-emerald-400" />
+              <Play className="h-3.5 w-3.5 text-accent-icon" />
             )}
             <span>Interactive Rebase...</span>
           </button>
         </div>
 
         <div className="relative w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-text-faint" />
           <input
             type="text"
             value={graphSearch}
             onChange={(e) => setGraphSearch(e.target.value)}
             placeholder="Filter subject, author, SHA..."
-            className="w-full rounded-md border border-slate-700/80 bg-slate-900 py-1 pr-7 pl-8 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500/70"
+            className="w-full rounded-md border border-input-border bg-input-bg py-1 pr-7 pl-8 text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
           />
           {graphSearch && (
             <button
               type="button"
               onClick={() => setGraphSearch("")}
-              className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-text-faint hover:text-text-strong"
               aria-label="Clear search"
             >
               <X className="h-3.5 w-3.5" />
@@ -467,7 +476,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       </div>
 
       {/* Column headers */}
-      <div className="flex items-center border-b border-slate-800/80 bg-slate-900/60 px-2 py-1 text-[11px] font-medium tracking-wide text-slate-400 uppercase select-none">
+      <div className="flex items-center border-b border-border bg-surface-subtle px-2 py-1 text-caption font-medium tracking-wide text-text-muted uppercase select-none">
         <div style={{ width: graphColWidth }} className="shrink-0 pl-2">
           Graph
         </div>
@@ -488,7 +497,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
             const top = scrollTopPendingRef.current;
             const anchorIndex = Math.max(
               0,
-              Math.floor(top / ROW_HEIGHT),
+              Math.floor(top / rowHeight),
             );
             updateWorkspace(repoId, {
               graphScrollTop: top,
@@ -499,17 +508,17 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         className="min-h-0 flex-1 overflow-auto"
       >
         {isLoading ? (
-          <div className="flex h-full items-center justify-center gap-2 text-sm text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
             Loading commit graph...
           </div>
         ) : error ? (
-          <div className="p-4 text-sm text-rose-300">
+          <div className="p-4 text-sm text-danger-text">
             Failed to load commit graph: {String((error as { message?: string }).message ?? error)}
           </div>
         ) : rows.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-500">
-            <GitCommitHorizontal className="h-8 w-8 text-slate-700" />
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-text-faint">
+            <GitCommitHorizontal className="h-8 w-8 text-text-disabled" />
             <p>{debouncedSearch ? "No commits match your filter." : "No commits in this repository yet."}</p>
           </div>
         ) : (
@@ -546,41 +555,45 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
                     top: 0,
                     left: 0,
                     width: "100%",
-                    height: `${ROW_HEIGHT}px`,
+                    height: `${rowHeight}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
-                  className={`flex cursor-pointer items-center border-b border-slate-900/70 px-2 text-xs transition-colors select-none ${
+                  className={`flex cursor-pointer items-center border-b border-border-subtle px-2 text-xs transition-colors select-none ${
                     isSelected
-                      ? "bg-emerald-500/15 text-white"
-                      : "hover:bg-slate-800/60 text-slate-200"
+                      ? "bg-selected text-text-strong"
+                      : "hover:bg-hover text-text"
                   }`}
                 >
-                  <GraphLaneCell row={row} width={graphColWidth} />
+                  <GraphLaneCell
+                    row={row}
+                    width={graphColWidth}
+                    rowHeight={rowHeight}
+                  />
 
                   <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2">
                     {row.commit.refs.slice(0, 3).map((r) => (
                       <RefBadge key={r.fullName} item={r} />
                     ))}
                     {row.commit.refs.length > 3 && (
-                      <span className="rounded bg-slate-800 px-1 py-0.5 text-[10px] text-slate-400">
+                      <span className="rounded bg-surface-subtle px-1 py-0.5 text-micro text-text-muted">
                         +{row.commit.refs.length - 3}
                       </span>
                     )}
-                    <span className="truncate font-normal text-slate-100">
+                    <span className="truncate font-normal text-text-strong">
                       {row.commit.subject || "(no commit message)"}
                     </span>
                   </div>
 
-                  <div className="w-36 shrink-0 truncate px-2 text-slate-400">
+                  <div className="w-36 shrink-0 truncate px-2 text-text-muted">
                     {row.commit.authorName}
                   </div>
                   <div
-                    className="w-24 shrink-0 px-2 text-right text-slate-400"
+                    className="w-24 shrink-0 px-2 text-right text-text-muted"
                     title={formatExactDate(row.commit.commitTime)}
                   >
                     {formatCommitTime(row.commit.commitTime)}
                   </div>
-                  <div className="w-20 shrink-0 px-2 text-right font-mono text-[11px] text-slate-500">
+                  <div className="w-20 shrink-0 px-2 text-right font-mono text-caption text-text-faint">
                     {row.commit.shortOid}
                   </div>
                 </div>
@@ -590,8 +603,8 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         )}
 
         {isFetchingNextPage && (
-          <div className="flex items-center justify-center gap-2 py-2 text-xs text-slate-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+          <div className="flex items-center justify-center gap-2 py-2 text-xs text-text-muted">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
             Loading more commits...
           </div>
         )}
@@ -599,7 +612,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
 
       {/* Selected commit detail & file diff pane */}
       {selectedCommitOid && (
-        <Suspense fallback={<div className="p-3 text-xs text-slate-400">Loading commit details…</div>}>
+        <Suspense fallback={<div className="p-3 text-xs text-text-muted">Loading commit details…</div>}>
           <CommitDetailPane
             repoId={repoId}
             oid={selectedCommitOid}

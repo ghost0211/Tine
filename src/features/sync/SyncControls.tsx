@@ -128,18 +128,18 @@ export function SyncControls({
       <div className="flex items-center gap-1.5">
         <div
           role="status"
-          className="flex w-72 items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+          className="flex w-72 items-center gap-2 rounded-md border border-border-strong bg-surface px-2 py-1 text-caption"
         >
-          <Loader2 size={13} className="shrink-0 animate-spin text-emerald-400" />
-          <span className="font-medium">{labels[task.kind]}</span>
+          <Loader2 size={13} className="shrink-0 animate-spin text-accent-icon" />
+          <span className="font-medium text-text-strong">{labels[task.kind]}</span>
           <div className="min-w-0 flex-1">
-            <p title={task.progress.message} className="truncate text-slate-300">
+            <p title={task.progress.message} className="truncate text-text-secondary">
               {task.stopping ? "Cancelling…" : task.progress.message}
             </p>
             {task.progress.percent !== null && (
-              <div className="mt-0.5 h-0.5 bg-slate-700">
+              <div className="mt-0.5 h-0.5 bg-border">
                 <div
-                  className="h-full bg-emerald-400"
+                  className="h-full bg-accent"
                   style={{ width: task.progress.percent + "%" }}
                 />
               </div>
@@ -150,7 +150,7 @@ export function SyncControls({
             disabled={task.stopping}
             aria-label="Cancel network operation"
             onClick={() => void cancel(task.id)}
-            className="rounded px-1 text-rose-300 hover:bg-rose-950"
+            className="rounded px-1 text-danger-text hover:bg-danger-soft"
           >
             Cancel
           </button>
@@ -161,16 +161,16 @@ export function SyncControls({
             onClick={() => onOpenNetworkSettings(repoId)}
             title={proxyBadge.title}
             aria-label="Network and proxy settings"
-            className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-300 hover:border-slate-700 hover:text-white"
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-1.5 py-1 text-caption text-text-secondary hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
           >
             {proxyBadge.tone === "rose" ? (
-              <ShieldAlert size={13} className="text-rose-400" />
+              <ShieldAlert size={13} className="text-danger-icon" />
             ) : proxyBadge.tone === "amber" ? (
-              <ShieldOff size={13} className="text-amber-400" />
+              <ShieldOff size={13} className="text-warning-icon" />
             ) : proxyBadge.tone === "sky" ? (
-              <Network size={13} className="text-sky-400" />
+              <Network size={13} className="text-info-icon" />
             ) : (
-              <Globe size={13} className="text-slate-400" />
+              <Globe size={13} className="text-text-muted" />
             )}
           </button>
         )}
@@ -187,12 +187,12 @@ export function SyncControls({
           : Globe;
   const proxyButtonTone =
     proxyBadge.tone === "rose"
-      ? "border-rose-500/50 bg-rose-950/35 text-rose-200 hover:border-rose-400/70"
+      ? "border-danger-border bg-danger-soft text-danger-text hover:opacity-90"
       : proxyBadge.tone === "amber"
-        ? "border-amber-500/40 bg-amber-950/25 text-amber-200 hover:border-amber-400/60"
+        ? "border-warning-border bg-warning-soft text-warning-text hover:opacity-90"
         : proxyBadge.tone === "sky"
-          ? "border-sky-500/40 bg-sky-950/25 text-sky-200 hover:border-sky-400/60"
-          : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-white";
+          ? "border-info-border bg-info-soft text-info-text hover:opacity-90"
+          : "border-border bg-control-bg text-text-muted hover:border-border-strong hover:bg-control-hover hover:text-text-strong";
 
   return (
     <>
@@ -200,7 +200,7 @@ export function SyncControls({
         <button
           title="Dismiss"
           onClick={() => setNotice(null)}
-          className="flex items-center gap-1 text-[11px] text-slate-300"
+          className="flex items-center gap-1 text-caption text-text-secondary hover:text-text-strong"
         >
           {notice}
           <X size={12} />
@@ -212,7 +212,7 @@ export function SyncControls({
           onClick={() => onOpenNetworkSettings(repoId)}
           title={proxyBadge.title}
           aria-label="Network and proxy settings"
-          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${proxyButtonTone}`}
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-caption transition ${proxyButtonTone}`}
         >
           <ProxyIcon size={13} className="shrink-0" />
           <span className="hidden xl:inline">{proxyBadge.shortLabel}</span>
@@ -221,7 +221,7 @@ export function SyncControls({
           )}
         </button>
       )}
-      <div className="flex rounded-md border border-slate-800 bg-slate-900 text-xs">
+      <div className="flex rounded-md border border-border bg-control-bg text-xs">
         {(["fetch", "pull", "push"] as const).map((kind) => {
           const Icon = { fetch: CloudDownload, pull: ArrowDown, push: ArrowUp }[kind];
           const disabled =
@@ -246,11 +246,11 @@ export function SyncControls({
               }
               disabled={disabled}
               onClick={() => setDraft({ kind, local, ...defaults })}
-              className="flex items-center gap-1 rounded px-2 py-1 text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+              className="flex items-center gap-1 rounded px-2 py-1 text-text hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
             >
-              <Icon size={13} className="text-sky-300" />
+              <Icon size={13} className="text-info-icon" />
               {labels[kind]}
-              {count ? <span className="text-emerald-300">{count}</span> : null}
+              {count ? <span className="text-accent-text">{count}</span> : null}
             </button>
           );
         })}
@@ -283,12 +283,12 @@ export function SyncControls({
                 </option>
               ))}
             </select>
-            <span className="mt-1.5 block break-all font-mono text-[11px] text-slate-400">
+            <span className="mt-1.5 block break-all font-mono text-caption text-text-muted">
               {draft.kind === "push" ? selected?.pushUrls.join(", ") : selected?.fetchUrl}
             </span>
           </label>
           {draft.kind === "fetch" ? (
-            <p className="text-slate-400">
+            <p className="text-text-muted">
               Update remote references without changing the working tree.
             </p>
           ) : (
@@ -316,13 +316,13 @@ export function SyncControls({
                     ))}
                 </datalist>
               </label>
-              <p className="break-all rounded-md bg-slate-800 px-3 py-2 font-mono text-slate-200">
+              <p className="break-all rounded-md border border-border bg-surface-subtle px-3 py-2 font-mono text-text-strong">
                 {draft.kind === "pull"
                   ? draft.remote + "/" + draft.branch + " → " + draft.local
                   : draft.local + " → " + draft.remote + "/" + draft.branch}
               </p>
               {draft.kind === "pull" ? (
-                <p className="text-slate-400">
+                <p className="text-text-muted">
                   Fast-forward only. Diverged branches will stop the pull.
                 </p>
               ) : (
@@ -330,7 +330,7 @@ export function SyncControls({
                   <input
                     type="checkbox"
                     name="track"
-                    className="accent-emerald-400"
+                    className="accent-accent"
                     defaultChecked={!status?.upstream}
                   />
                   Set upstream for this branch

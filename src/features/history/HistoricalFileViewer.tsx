@@ -1,5 +1,5 @@
 import { search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import {
   AlertTriangle,
@@ -13,10 +13,11 @@ import {
   User,
 } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
-import { tineEditorTheme, tineHighlighting } from "@/features/conflict/editorTheme";
+import { createTineEditorAppearance } from "@/features/conflict/editorTheme";
 import { loadLanguageExtension } from "@/features/conflict/language";
 import { formatLfsBytes } from "@/lib/lfsModel";
 import type { HistoricalFileContent, RevisionFileRef } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import {
   describeHistoricalFile,
   formatBytes,
@@ -24,13 +25,22 @@ import {
 } from "./historyModel";
 
 function ReadOnlyCodeMirror({ text, path }: { text: string; path: string }) {
+  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
+  const codeFontFamily = useSettingsStore((s) => s.appearance.codeFontFamily);
+  const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const appearanceCompartmentRef = useRef<Compartment | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
     const language = new Compartment();
+    const appearance = new Compartment();
+    appearanceCompartmentRef.current = appearance;
+    const initialSettings = useSettingsStore.getState();
     const state = EditorState.create({
       doc: text,
       extensions: [
@@ -40,12 +50,17 @@ function ReadOnlyCodeMirror({ text, path }: { text: string; path: string }) {
         EditorView.editable.of(false),
         search({ top: true }),
         keymap.of(searchKeymap),
-        tineEditorTheme,
-        tineHighlighting(),
+        appearance.of(
+          createTineEditorAppearance(initialSettings.resolvedTheme, {
+            fontFamily: initialSettings.appearance.codeFontFamily,
+            fontSize: initialSettings.appearance.codeFontSize,
+          }),
+        ),
         language.of([]),
       ],
     });
     const view = new EditorView({ state, parent: host });
+    viewRef.current = view;
     void loadLanguageExtension(path).then((extension) => {
       if (disposed || !extension) return;
       view.dispatch({ effects: language.reconfigure(extension) });
@@ -53,8 +68,25 @@ function ReadOnlyCodeMirror({ text, path }: { text: string; path: string }) {
     return () => {
       disposed = true;
       view.destroy();
+      viewRef.current = null;
+      appearanceCompartmentRef.current = null;
     };
   }, [text, path]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = appearanceCompartmentRef.current;
+    if (!view || !compartment) return;
+    view.dispatch({
+      effects: compartment.reconfigure(
+        createTineEditorAppearance(resolvedTheme, {
+          fontFamily: codeFontFamily,
+          fontSize: codeFontSize,
+        }),
+      ),
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }, [resolvedTheme, codeFontFamily, codeFontSize]);
 
   return <div ref={hostRef} className="h-full min-h-0 w-full overflow-hidden" />;
 }
@@ -97,15 +129,15 @@ export function HistoricalFileViewer({
 
   if (isLoading) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-400">
-        <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+      <div className="flex h-full items-center justify-center gap-2 bg-bg text-xs text-text-muted">
+        <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
         Loading historical file...
       </div>
     );
   }
   if (error) {
     return (
-      <div className="flex h-full items-center justify-center bg-[var(--tine-bg)] p-4 text-xs text-rose-300">
+      <div className="flex h-full items-center justify-center bg-bg p-4 text-xs text-danger-text">
         Failed to load historical file:{" "}
         {String((error as { message?: string }).message ?? error)}
       </div>
@@ -113,8 +145,8 @@ export function HistoricalFileViewer({
   }
   if (!content || !status) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-500">
-        <FileCode2 className="h-8 w-8 text-slate-700" />
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-xs text-text-faint">
+        <FileCode2 className="h-8 w-8 text-text-disabled" />
         <p>Select a history commit to inspect this file version.</p>
       </div>
     );
@@ -124,36 +156,36 @@ export function HistoricalFileViewer({
   const shortOid = content.shortOid || requestedOid.slice(0, 7);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[var(--tine-panel)] px-3 py-1.5 text-xs">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-panel px-3 py-1.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <FileText className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <FileText className="h-3.5 w-3.5 shrink-0 text-text-faint" />
           <span
-            className="truncate font-mono text-[12px] text-slate-200"
+            className="truncate font-mono text-xs text-text"
             title={actualPath}
           >
             {actualPath}
           </span>
-          <span className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+          <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-micro text-accent-text">
             {shortOid}
           </span>
           {content.sizeBytes !== null && (
-            <span className="hidden shrink-0 font-mono text-[10px] text-slate-500 sm:inline">
+            <span className="hidden shrink-0 font-mono text-micro text-text-faint sm:inline">
               {formatBytes(content.sizeBytes)}
             </span>
           )}
           {content.lineCount !== null && (
-            <span className="hidden shrink-0 font-mono text-[10px] text-slate-500 sm:inline">
+            <span className="hidden shrink-0 font-mono text-micro text-text-faint sm:inline">
               {content.lineCount.toLocaleString()} lines
             </span>
           )}
           {content.isLfsPointer && (
-            <span className="shrink-0 rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
+            <span className="shrink-0 rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
               LFS pointer
             </span>
           )}
           {content.executable && (
-            <span className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
+            <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-micro text-text-muted">
               executable
             </span>
           )}
@@ -164,7 +196,7 @@ export function HistoricalFileViewer({
               type="button"
               onClick={onCopyContent}
               title="Copy file content"
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:border-slate-600 hover:text-white"
+              className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
               <Copy className="h-3 w-3" />
               Copy
@@ -179,7 +211,7 @@ export function HistoricalFileViewer({
                 ? "Blame this file version"
                 : "Blame is unavailable for this file type"
             }
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-caption text-text-secondary hover:border-accent-border hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
           >
             <User className="h-3 w-3" />
             Blame This Version
@@ -188,22 +220,22 @@ export function HistoricalFileViewer({
       </div>
 
       {content.isLfsPointer && (
-        <div className="shrink-0 border-b border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px]">
+        <div className="shrink-0 border-b border-info-border bg-info-soft px-3 py-2 text-caption">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+              <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro font-semibold text-info-text">
                 Git LFS Pointer (Read-Only)
               </span>
               {content.lfsPointer && (
                 <>
-                  <span className="font-mono text-slate-300">
+                  <span className="font-mono text-text-secondary">
                     Size: {formatLfsBytes(content.lfsPointer.size)}
                   </span>
                   <span
                     className={
                       content.lfsObjectCached
-                        ? "text-emerald-300"
-                        : "text-amber-300"
+                        ? "text-success-text"
+                        : "text-warning-text"
                     }
                   >
                     {content.lfsObjectCached
@@ -215,7 +247,7 @@ export function HistoricalFileViewer({
                 </>
               )}
               {content.lfsPointerError && (
-                <span className="text-rose-300">{content.lfsPointerError}</span>
+                <span className="text-danger-text">{content.lfsPointerError}</span>
               )}
             </div>
             <div className="flex items-center gap-1.5">
@@ -223,7 +255,7 @@ export function HistoricalFileViewer({
                 <button
                   type="button"
                   onClick={() => onCopyLfsOid(content.lfsPointer!.oid)}
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                  className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
                 >
                   <Copy className="h-3 w-3" />
                   Copy OID
@@ -237,7 +269,7 @@ export function HistoricalFileViewer({
                     disabled={fetchingLfsObject}
                     onClick={onFetchLfsObject}
                     title="Downloads the historical object into the local LFS cache without modifying the working tree"
-                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-950/50 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded border border-success-border bg-success-soft px-2 py-0.5 text-micro text-success-text hover:opacity-90 disabled:opacity-50"
                   >
                     {fetchingLfsObject ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -250,18 +282,18 @@ export function HistoricalFileViewer({
             </div>
           </div>
           {content.lfsPointer && (
-            <p className="mt-1 break-all font-mono text-[10px] text-slate-400">
+            <p className="mt-1 break-all font-mono text-micro text-text-muted">
               {content.lfsPointer.oidType}:{content.lfsPointer.oid}
             </p>
           )}
           {lfsObjectMessage && (
-            <p className="mt-1 text-[10px] text-amber-200">{lfsObjectMessage}</p>
+            <p className="mt-1 text-micro text-warning-text">{lfsObjectMessage}</p>
           )}
         </div>
       )}
 
       {status.message && status.showText && !content.isLfsPointer && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/25 bg-amber-950/20 px-3 py-1 text-[11px] text-amber-200">
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-warning-border bg-warning-soft px-3 py-1 text-caption text-warning-text">
           <AlertTriangle className="h-3 w-3 shrink-0" />
           <span>{status.message}</span>
         </div>
@@ -271,27 +303,27 @@ export function HistoricalFileViewer({
         {status.showText && content.content !== null ? (
           <ReadOnlyCodeMirror text={content.content} path={actualPath} />
         ) : status.showSymlink && content.content !== null ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-xs text-slate-400">
-            <Link2 className="h-8 w-8 text-sky-400/70" />
-            <p className="font-medium text-slate-200">Symbolic link</p>
-            <p className="break-all rounded border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-[11px] text-slate-300">
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-xs text-text-muted">
+            <Link2 className="h-8 w-8 text-info-icon" />
+            <p className="font-medium text-text">Symbolic link</p>
+            <p className="break-all rounded border border-border bg-surface px-3 py-1.5 font-mono text-caption text-text-secondary">
               {actualPath} → {content.content}
             </p>
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-slate-400">
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-muted">
             {content.isBinary ? (
-              <Binary className="h-8 w-8 text-slate-600" />
+              <Binary className="h-8 w-8 text-text-disabled" />
             ) : (
-              <AlertTriangle className="h-8 w-8 text-amber-400" />
+              <AlertTriangle className="h-8 w-8 text-warning-icon" />
             )}
-            <p className="font-medium text-slate-200">{status.title}</p>
-            <p className="max-w-md text-slate-500">{status.message}</p>
+            <p className="font-medium text-text">{status.title}</p>
+            <p className="max-w-md text-text-faint">{status.message}</p>
             {status.showForceLarge && (
               <button
                 type="button"
                 onClick={onForceLarge}
-                className="mt-1 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                className="mt-1 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-strong hover:bg-control-hover"
               >
                 Load Full File
               </button>
@@ -300,7 +332,7 @@ export function HistoricalFileViewer({
               <button
                 type="button"
                 onClick={() => onOpenFallback(status.fallback!)}
-                className="mt-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
+                className="mt-1 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text hover:opacity-90"
                 title={formatRevisionLabel(status.fallback)}
               >
                 View {status.fallback.label} version {status.fallback.shortOid}

@@ -583,8 +583,8 @@ export function ChangesPanel({
     return (
       <Suspense
         fallback={
-          <div className="flex h-full items-center justify-center gap-2 bg-[var(--tine-bg)] text-xs text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+          <div className="flex h-full items-center justify-center gap-2 bg-bg text-xs text-text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
             Loading conflict merge editor…
           </div>
         }
@@ -607,8 +607,8 @@ export function ChangesPanel({
 
   if (isBare) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-400">
-        <FolderGit2 className="h-8 w-8 text-slate-600" />
+      <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-text-muted">
+        <FolderGit2 className="h-8 w-8 text-text-disabled" />
         <p>Bare repository — no working tree status available.</p>
       </div>
     );
@@ -616,8 +616,8 @@ export function ChangesPanel({
 
   if (isLoading && !status) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-slate-400">
-        <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+      <div className="flex h-full items-center justify-center gap-2 text-sm text-text-muted">
+        <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
         Reading working tree status...
       </div>
     );
@@ -626,12 +626,12 @@ export function ChangesPanel({
   const totalChanges = staged.length + unstagedCombined.length + conflicted.length;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--tine-bg)]">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Top status bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[var(--tine-panel)] px-4 py-2 text-xs">
+      <div className="flex shrink-0 items-center justify-between border-b border-border bg-panel px-4 py-2 text-xs">
         <div className="flex items-center gap-3">
-          <span className="font-semibold text-slate-100">Local Changes</span>
-          <span className="text-slate-500">
+          <span className="font-semibold text-text-strong">Local Changes</span>
+          <span className="text-text-faint">
             {totalChanges === 0
               ? "Working tree clean"
               : `${staged.length} staged · ${unstagedCombined.length} unstaged`}
@@ -639,15 +639,15 @@ export function ChangesPanel({
         </div>
 
         {status?.upstream && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <span className="font-mono text-[11px] text-sky-300">{status.upstream}</span>
+          <div className="flex items-center gap-2 text-text-muted">
+            <span className="font-mono text-caption text-info-text">{status.upstream}</span>
             {status.aheadBehind && (
-              <span className="inline-flex items-center gap-2 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px]">
-                <span className="inline-flex items-center gap-0.5 text-emerald-300">
+              <span className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2 py-0.5 font-mono text-caption">
+                <span className="inline-flex items-center gap-0.5 text-success-text">
                   <ArrowUp className="h-3 w-3" />
                   {status.aheadBehind.ahead}
                 </span>
-                <span className="inline-flex items-center gap-0.5 text-amber-300">
+                <span className="inline-flex items-center gap-0.5 text-warning-text">
                   <ArrowDown className="h-3 w-3" />
                   {status.aheadBehind.behind}
                 </span>
@@ -658,26 +658,26 @@ export function ChangesPanel({
       </div>
 
       {conflictNotice && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-950/25 px-4 py-1.5 text-[11px] text-emerald-200">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-success-border bg-success-soft px-4 py-1.5 text-caption text-success-text">
           <span className="min-w-0 flex-1">{conflictNotice}</span>
           <button
             type="button"
             onClick={() => setConflictNotice(null)}
-            className="shrink-0 rounded px-1.5 py-0.5 text-emerald-300 hover:bg-emerald-900/50 hover:text-white"
+            className="shrink-0 rounded px-1.5 py-0.5 text-success-text hover:bg-hover"
           >
             Dismiss
           </button>
         </div>
       )}
       {(selectionNotice || amendNotice) && (
-        <div className="flex shrink-0 flex-col gap-1 border-b border-amber-500/30 bg-amber-950/25 px-4 py-1.5 text-[11px] text-amber-200">
+        <div className="flex shrink-0 flex-col gap-1 border-b border-warning-border bg-warning-soft px-4 py-1.5 text-caption text-warning-text">
           {selectionNotice && (
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 flex-1">{selectionNotice}</span>
               <button
                 type="button"
                 onClick={() => setSelectionNotice(null)}
-                className="shrink-0 rounded px-1.5 py-0.5 text-amber-300 hover:bg-amber-900/50 hover:text-white"
+                className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
               >
                 Dismiss
               </button>
@@ -689,7 +689,7 @@ export function ChangesPanel({
               <button
                 type="button"
                 onClick={() => setAmendNotice(null)}
-                className="shrink-0 rounded px-1.5 py-0.5 text-amber-300 hover:bg-amber-900/50 hover:text-white"
+                className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
               >
                 Dismiss
               </button>
@@ -701,7 +701,7 @@ export function ChangesPanel({
       {/* Main split: file lists + commit box on left, DiffViewer on right */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left column */}
-        <div className="flex w-84 shrink-0 flex-col border-r border-slate-800 bg-[var(--tine-panel)]">
+        <div className="flex w-84 shrink-0 flex-col border-r border-border bg-panel">
           <div
             ref={changesListRef}
             onScroll={(event) => {
@@ -718,14 +718,14 @@ export function ChangesPanel({
           >
             {/* Conflicted files */}
             {conflicted.length > 0 && (
-              <section className="border-b border-rose-500/30 bg-rose-950/20">
+              <section className="border-b border-danger-border bg-danger-soft">
                 <div className="flex items-center justify-between px-3 py-1.5">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-rose-300 uppercase">
+                  <span className="inline-flex items-center gap-1.5 text-caption font-semibold tracking-wide text-danger-text uppercase">
                     <AlertTriangle className="h-3.5 w-3.5" />
                     Conflicts ({conflicted.length})
                   </span>
                 </div>
-                <ul className="divide-y divide-rose-500/20">
+                <ul className="divide-y divide-danger-border/40">
                   {conflicted.map((item) => (
                     <li
                       key={item.path}
@@ -752,16 +752,16 @@ export function ChangesPanel({
                           setConflictNotice(null);
                           setOpenConflictPath(item.path);
                         }}
-                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-rose-500/12 focus-visible:outline-rose-400"
+                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-hover focus-visible:outline-danger-icon"
                         title="Open the three-way conflict merge editor"
                       >
-                        <span className="min-w-0 flex-1 truncate font-mono text-rose-100" title={item.path}>
+                        <span className="min-w-0 flex-1 truncate font-mono text-danger-text" title={item.path}>
                           {item.path}
                         </span>
-                        <span className="shrink-0 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200">
+                        <span className="shrink-0 rounded border border-git-conflicted-border bg-git-conflicted-bg px-1.5 py-0.5 text-micro text-git-conflicted-text">
                           {conflictLabel(item.kind)}
                         </span>
-                        <span className="shrink-0 rounded border border-slate-600 bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
+                        <span className="shrink-0 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-micro font-medium text-text-strong">
                           Resolve
                         </span>
                       </button>
@@ -772,9 +772,9 @@ export function ChangesPanel({
             )}
 
             {/* Staged files */}
-            <section className="border-b border-slate-800">
-              <div className="flex items-center justify-between bg-slate-900/50 px-3 py-1.5">
-                <span className="text-[11px] font-semibold tracking-wide text-emerald-300 uppercase">
+            <section className="border-b border-border">
+              <div className="flex items-center justify-between bg-surface-subtle px-3 py-1.5">
+                <span className="text-caption font-semibold tracking-wide text-success-text uppercase">
                   Staged ({staged.length})
                 </span>
                 {staged.length > 0 && (
@@ -782,18 +782,18 @@ export function ChangesPanel({
                     type="button"
                     disabled={busyKey !== null}
                     onClick={() => void runAction("unstage-all", () => ipc.unstageAll(repoId))}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                    className="rounded px-1.5 py-0.5 text-caption text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-50"
                   >
                     Unstage All
                   </button>
                 )}
               </div>
               {staged.length === 0 ? (
-                <div className="px-3 py-3 text-[11px] text-slate-600 italic">
+                <div className="px-3 py-3 text-caption text-text-faint italic">
                   No staged changes
                 </div>
               ) : (
-                <ul className="divide-y divide-slate-800/50">
+                <ul className="divide-y divide-border-subtle">
                   {staged.map((entry) => {
                     const item: SelectedChange = { section: "staged", entry };
                     const isSel = selectionKey(selected) === selectionKey(item);
@@ -808,24 +808,24 @@ export function ChangesPanel({
                         }
                         className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
                           isSel
-                            ? "bg-emerald-500/15 text-white"
-                            : "text-slate-200 hover:bg-slate-800/60"
+                            ? "bg-selected text-text-strong"
+                            : "text-text hover:bg-hover"
                         }`}
                       >
                         <span
-                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-micro font-bold ${badge.className}`}
                         >
                           {badge.label}
                         </span>
                         <span
-                          className="min-w-0 flex-1 truncate font-mono text-[12px]"
+                          className="min-w-0 flex-1 truncate font-mono text-xs"
                           title={entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path}
                         >
                           {entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path}
                         </span>
                         {entry.isSubmodule && (
                           <span
-                            className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1 text-[9px] font-medium text-sky-200"
+                            className="shrink-0 rounded border border-info-border bg-info-soft px-1 text-[9px] font-medium text-info-text"
                             title="Submodule gitlink pointer"
                           >
                             SUB
@@ -836,7 +836,7 @@ export function ChangesPanel({
                             className={`shrink-0 rounded border px-1 text-[9px] font-medium ${
                               entry.lfsStatus
                                 ? lfsStatusMeta(entry.lfsStatus).className
-                                : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                                : "border-info-border bg-info-soft text-info-text"
                             }`}
                             title={`Git LFS · object ${formatLfsBytes(entry.lfsObjectSize)} · worktree ${formatLfsBytes(entry.lfsWorktreeSize)}`}
                           >
@@ -850,7 +850,7 @@ export function ChangesPanel({
                             e.stopPropagation();
                             handleUnstageEntry(entry);
                           }}
-                          className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-slate-700 hover:text-white group-hover:opacity-100 disabled:opacity-40"
+                          className="shrink-0 rounded p-0.5 text-text-muted opacity-0 transition hover:bg-active hover:text-text-strong group-hover:opacity-100 disabled:opacity-40"
                           title="Unstage file"
                         >
                           <Minus className="h-3.5 w-3.5" />
@@ -864,8 +864,8 @@ export function ChangesPanel({
 
             {/* Unstaged + Untracked files */}
             <section>
-              <div className="flex items-center justify-between bg-slate-900/50 px-3 py-1.5">
-                <span className="text-[11px] font-semibold tracking-wide text-amber-300 uppercase">
+              <div className="flex items-center justify-between bg-surface-subtle px-3 py-1.5">
+                <span className="text-caption font-semibold tracking-wide text-warning-text uppercase">
                   Unstaged ({unstagedCombined.length})
                 </span>
                 {unstagedCombined.length > 0 && (
@@ -873,17 +873,17 @@ export function ChangesPanel({
                     type="button"
                     disabled={busyKey !== null}
                     onClick={() => void runAction("stage-all", () => ipc.stageAll(repoId))}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                    className="rounded px-1.5 py-0.5 text-caption text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-50"
                   >
                     Stage All
                   </button>
                 )}
               </div>
               {unstagedCombined.length === 0 ? (
-                <div className="flex items-center gap-1.5 px-3 py-3 text-[11px] text-slate-600 italic">
+                <div className="flex items-center gap-1.5 px-3 py-3 text-caption text-text-faint italic">
                   {staged.length === 0 && conflicted.length === 0 ? (
                     <>
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500/60" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-success-icon" />
                       <span>Nothing to stage</span>
                     </>
                   ) : (
@@ -891,7 +891,7 @@ export function ChangesPanel({
                   )}
                 </div>
               ) : (
-                <ul className="divide-y divide-slate-800/50">
+                <ul className="divide-y divide-border-subtle">
                   {unstagedCombined.map((item) => {
                     const key = selectionKey(item)!;
                     const isSel = selectionKey(selected) === key;
@@ -912,24 +912,24 @@ export function ChangesPanel({
                         }
                         className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition ${
                           isSel
-                            ? "bg-amber-500/12 text-white"
-                            : "text-slate-200 hover:bg-slate-800/60"
+                            ? "bg-warning-soft text-text-strong"
+                            : "text-text hover:bg-hover"
                         }`}
                       >
                         <span
-                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-bold ${badge.className}`}
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-micro font-bold ${badge.className}`}
                         >
                           {badge.label}
                         </span>
                         <span
-                          className="min-w-0 flex-1 truncate font-mono text-[12px]"
+                          className="min-w-0 flex-1 truncate font-mono text-xs"
                           title={item.entry.path}
                         >
                           {item.entry.path}
                         </span>
                         {item.entry.isSubmodule && (
                           <span
-                            className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1 text-[9px] font-medium text-sky-200"
+                            className="shrink-0 rounded border border-info-border bg-info-soft px-1 text-[9px] font-medium text-info-text"
                             title="Submodule gitlink pointer (cannot discard directly)"
                           >
                             SUB
@@ -940,7 +940,7 @@ export function ChangesPanel({
                             className={`shrink-0 rounded border px-1 text-[9px] font-medium ${
                               item.entry.lfsStatus
                                 ? lfsStatusMeta(item.entry.lfsStatus).className
-                                : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                                : "border-info-border bg-info-soft text-info-text"
                             }`}
                             title={`Git LFS · object ${formatLfsBytes(item.entry.lfsObjectSize)} · worktree ${formatLfsBytes(item.entry.lfsWorktreeSize)}`}
                           >
@@ -957,10 +957,10 @@ export function ChangesPanel({
                                 e.stopPropagation();
                                 handleDiscardItem(item);
                               }}
-                              className={`rounded px-1 py-0.5 text-[10px] transition ${
+                              className={`rounded px-1 py-0.5 text-micro transition ${
                                 isConfirming
-                                  ? "bg-rose-600 font-semibold text-white"
-                                  : "text-slate-400 opacity-0 hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                                  ? "bg-danger-solid font-semibold text-danger-fg"
+                                  : "text-text-muted opacity-0 hover:bg-danger-soft hover:text-danger-text group-hover:opacity-100"
                               }`}
                               title={
                                 isConfirming
@@ -985,7 +985,7 @@ export function ChangesPanel({
                               e.stopPropagation();
                               handleStageEntry(item.entry);
                             }}
-                            className="rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-emerald-500/20 hover:text-emerald-300 group-hover:opacity-100 disabled:opacity-40"
+                            className="rounded p-0.5 text-text-muted opacity-0 transition hover:bg-success-soft hover:text-success-text group-hover:opacity-100 disabled:opacity-40"
                             title="Stage file"
                           >
                             <Plus className="h-3.5 w-3.5" />
@@ -1000,23 +1000,23 @@ export function ChangesPanel({
           </div>
 
           {/* Commit panel */}
-          <div className="shrink-0 border-t border-slate-800 bg-slate-950/90 p-3">
+          <div className="shrink-0 border-t border-border bg-chrome p-3">
             {commitNotice && (
-              <div className="mb-2 flex items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300">
+              <div className="mb-2 flex items-center gap-1.5 rounded border border-success-border bg-success-soft px-2.5 py-1 text-caption text-success-text">
                 <Check className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{commitNotice}</span>
               </div>
             )}
 
-            <div className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
+            <div className="mb-1 flex items-center justify-between text-caption text-text-muted">
               <span>Commit Message</span>
               <span
                 className={
                   firstLineLen > 72
-                    ? "text-amber-400"
+                    ? "text-warning-text"
                     : firstLineLen > 50
-                      ? "text-slate-300"
-                      : "text-slate-500"
+                      ? "text-text-secondary"
+                      : "text-text-faint"
                 }
               >
                 {firstLineLen}/72
@@ -1032,17 +1032,17 @@ export function ChangesPanel({
               onKeyDown={handleCommitKeyDown}
               rows={4}
               placeholder="Summary (first line)&#10;&#10;Optional detailed description..."
-              className="w-full resize-none rounded-md border border-slate-700/80 bg-slate-900 p-2 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500/70"
+              className="w-full resize-none rounded-md border border-input-border bg-input-bg p-2 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
             />
 
             <div className="mt-2 flex items-center justify-between gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary select-none">
                 <input
                   type="checkbox"
                   disabled={!status?.branchOid || committing}
                   checked={amend}
                   onChange={(e) => void handleToggleAmend(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-emerald-500"
+                  className="h-3.5 w-3.5 rounded border-input-border bg-input-bg accent-accent"
                 />
                 <span>Amend</span>
               </label>
@@ -1051,7 +1051,7 @@ export function ChangesPanel({
                 type="button"
                 disabled={!canCommit}
                 onClick={() => void handleCommit()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
                 title="Commit staged changes (Ctrl+Enter)"
               >
                 {committing ? (

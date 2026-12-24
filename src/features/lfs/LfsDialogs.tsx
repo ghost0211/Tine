@@ -44,22 +44,22 @@ function ModalFrame({
       onClick={(e) => {
         if (e.target === ref.current) onClose();
       }}
-      className={`m-auto w-[calc(100vw-2rem)] ${maxWidth} rounded-lg border border-slate-700 bg-[var(--tine-panel)] p-0 text-slate-100 shadow-2xl backdrop:bg-black/60`}
+      className={`m-auto w-[calc(100vw-2rem)] ${maxWidth} rounded-lg border border-border-strong bg-panel p-0 text-text shadow-2xl`}
     >
       <div className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3">
-          <h3 className="truncate text-sm font-semibold text-white">{title}</h3>
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+          <h3 className="truncate text-sm font-semibold text-text-strong">{title}</h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X size={15} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-xs">{children}</div>
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-2.5">
           {footer}
         </div>
       </div>
@@ -135,7 +135,7 @@ export function InitLfsDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
             Cancel
           </button>
@@ -143,7 +143,7 @@ export function InitLfsDialog({
             type="button"
             disabled={loading || submitting || !preview?.allowed}
             onClick={() => void confirm()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
             Initialize Locally
@@ -152,66 +152,66 @@ export function InitLfsDialog({
       }
     >
       <div className="space-y-3">
-        <p className="text-slate-300">
+        <p className="text-text-secondary">
           Tine only configures repository-local Git settings and never modifies your global Git
           configuration or overwrites custom hooks.
         </p>
 
-        <label className="flex items-start gap-2 rounded border border-slate-800 bg-slate-900/60 p-2.5 text-slate-200">
+        <label className="flex items-start gap-2 rounded border border-border bg-surface p-2.5 text-text">
           <input
             type="checkbox"
             checked={skipHooks}
             onChange={(e) => setSkipHooks(e.target.checked)}
-            className="mt-0.5 accent-emerald-500"
+            className="mt-0.5 accent-accent"
           />
           <span>
             <span className="font-medium">Configure filters only (--skip-repo)</span>
-            <span className="mt-0.5 block text-[11px] text-slate-400">
+            <span className="mt-0.5 block text-caption text-text-muted">
               Skip installing pre-push hooks (recommended when you maintain custom or shared hooks).
             </span>
           </span>
         </label>
 
         {loading && (
-          <div className="flex items-center gap-2 py-3 text-slate-400">
-            <Loader2 size={14} className="animate-spin" />
+          <div className="flex items-center gap-2 py-3 text-text-muted">
+            <Loader2 size={14} className="animate-spin text-accent-icon" />
             Inspecting repository configuration and hooks…
           </div>
         )}
 
         {error && (
-          <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2.5 text-rose-200">
+          <div className="rounded border border-danger-border bg-danger-soft p-2.5 text-danger-text">
             {error}
           </div>
         )}
 
         {preview && !loading && (
           <div className="space-y-2.5">
-            <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5 font-mono text-[11px] text-emerald-300">
+            <div className="rounded border border-border bg-surface p-2.5 font-mono text-caption text-accent-text">
               {preview.commandPreview}
             </div>
-            <dl className="grid grid-cols-[120px_1fr] gap-x-2 gap-y-1.5 text-[11px]">
-              <dt className="text-slate-500">Config scope</dt>
-              <dd className="text-slate-200">{preview.configScopeDescription}</dd>
-              <dt className="text-slate-500">Config file</dt>
-              <dd className="break-all font-mono text-slate-300">
+            <dl className="grid grid-cols-[120px_1fr] gap-x-2 gap-y-1.5 text-caption">
+              <dt className="text-text-faint">Config scope</dt>
+              <dd className="text-text">{preview.configScopeDescription}</dd>
+              <dt className="text-text-faint">Config file</dt>
+              <dd className="break-all font-mono text-text-secondary">
                 {preview.configFilePath ?? "—"}
               </dd>
-              <dt className="text-slate-500">Hook state</dt>
-              <dd className="text-slate-200">{lfsHookStateLabel(preview.hookState)}</dd>
-              <dt className="text-slate-500">pre-push path</dt>
-              <dd className="break-all font-mono text-slate-300">
+              <dt className="text-text-faint">Hook state</dt>
+              <dd className="text-text">{lfsHookStateLabel(preview.hookState)}</dd>
+              <dt className="text-text-faint">pre-push path</dt>
+              <dd className="break-all font-mono text-text-secondary">
                 {preview.prePushHookPath ?? "—"}
               </dd>
             </dl>
 
             {preview.existingFilterSummary.length > 0 && (
-              <div className="rounded border border-slate-800 bg-slate-900/50 p-2">
-                <p className="mb-1 text-[10px] font-semibold uppercase text-slate-400">
+              <div className="rounded border border-border bg-surface p-2">
+                <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
                   Existing filter configuration
                 </p>
                 {preview.existingFilterSummary.map((line) => (
-                  <p key={line} className="break-all font-mono text-[10px] text-slate-300">
+                  <p key={line} className="break-all font-mono text-micro text-text-secondary">
                     {line}
                   </p>
                 ))}
@@ -219,8 +219,8 @@ export function InitLfsDialog({
             )}
 
             {preview.blockReason && (
-              <div className="flex gap-2 rounded border border-rose-500/40 bg-rose-950/30 p-2.5 text-rose-200">
-                <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+              <div className="flex gap-2 rounded border border-danger-border bg-danger-soft p-2.5 text-danger-text">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger-icon" />
                 <span>{preview.blockReason}</span>
               </div>
             )}
@@ -228,19 +228,19 @@ export function InitLfsDialog({
             {preview.warnings.map((w) => (
               <div
                 key={w}
-                className="flex gap-2 rounded border border-amber-500/35 bg-amber-950/25 p-2 text-[11px] text-amber-200"
+                className="flex gap-2 rounded border border-warning-border bg-warning-soft p-2 text-caption text-warning-text"
               >
-                <Info size={13} className="mt-0.5 shrink-0" />
+                <Info size={13} className="mt-0.5 shrink-0 text-warning-icon" />
                 <span>{w}</span>
               </div>
             ))}
 
             {preview.manualInstructions && (
-              <div className="rounded border border-slate-700 bg-slate-950/80 p-2.5">
-                <p className="mb-1 text-[10px] font-semibold uppercase text-slate-400">
+              <div className="rounded border border-border-strong bg-surface p-2.5">
+                <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
                   Manual pre-push hook integration
                 </p>
-                <pre className="whitespace-pre-wrap break-all font-mono text-[10px] text-slate-300">
+                <pre className="whitespace-pre-wrap break-all font-mono text-micro text-text-secondary">
                   {preview.manualInstructions}
                 </pre>
               </div>
@@ -332,7 +332,7 @@ export function TrackPatternDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
             Cancel
           </button>
@@ -340,7 +340,7 @@ export function TrackPatternDialog({
             type="button"
             disabled={loading || submitting || Boolean(clientError) || !preview?.valid}
             onClick={() => void submit()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
             Add Tracking Rule
@@ -350,7 +350,7 @@ export function TrackPatternDialog({
     >
       <div className="space-y-3">
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-slate-300">
+          <label className="mb-1 block text-caption font-medium text-text-secondary">
             {literal ? "Literal repository-relative file path" : "Glob pattern"}
           </label>
           <input
@@ -359,7 +359,7 @@ export function TrackPatternDialog({
             value={pattern}
             onChange={(e) => setPattern(e.target.value)}
             placeholder={literal ? "assets/file [1].psd" : "*.psd or assets/**/*.bin"}
-            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500"
+            className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
           />
           {!literal && (
             <div className="mt-2 flex flex-wrap gap-1">
@@ -368,7 +368,7 @@ export function TrackPatternDialog({
                   key={ext}
                   type="button"
                   onClick={() => setPattern(ext)}
-                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-emerald-500/50 hover:text-emerald-200"
+                  className="rounded border border-border-strong bg-control-bg px-1.5 py-0.5 font-mono text-micro text-text-secondary hover:border-accent-border hover:text-accent-text"
                 >
                   {ext}
                 </button>
@@ -378,37 +378,37 @@ export function TrackPatternDialog({
         </div>
 
         <div className="flex flex-wrap gap-4">
-          <label className="inline-flex items-center gap-1.5 text-slate-200">
+          <label className="inline-flex items-center gap-1.5 text-text">
             <input
               type="checkbox"
               checked={literal}
               onChange={(e) => setLiteral(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-accent"
             />
             Literal filename (--filename)
           </label>
-          <label className="inline-flex items-center gap-1.5 text-slate-200">
+          <label className="inline-flex items-center gap-1.5 text-text">
             <input
               type="checkbox"
               checked={lockable}
               onChange={(e) => setLockable(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-accent"
             />
             Mark lockable
           </label>
         </div>
 
         {clientError && pattern.length > 0 && (
-          <p className="text-[11px] text-rose-300">{clientError}</p>
+          <p className="text-caption text-danger-text">{clientError}</p>
         )}
         {error && (
-          <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-rose-200">
+          <div className="rounded border border-danger-border bg-danger-soft p-2 text-danger-text">
             {error}
           </div>
         )}
         {loading && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <Loader2 size={13} className="animate-spin" />
+          <div className="flex items-center gap-2 text-text-muted">
+            <Loader2 size={13} className="animate-spin text-accent-icon" />
             Computing .gitattributes preview…
           </div>
         )}
@@ -418,17 +418,17 @@ export function TrackPatternDialog({
             {preview.errors.map((err) => (
               <div
                 key={err}
-                className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-[11px] text-rose-200"
+                className="rounded border border-danger-border bg-danger-soft p-2 text-caption text-danger-text"
               >
                 {err}
               </div>
             ))}
             {preview.diffPreview && (
               <div>
-                <p className="mb-1 text-[10px] font-semibold uppercase text-slate-400">
+                <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
                   Change to {preview.targetFile}
                 </p>
-                <pre className="overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-emerald-300">
+                <pre className="overflow-x-auto rounded border border-border bg-surface p-2 font-mono text-caption text-success-text">
                   {preview.diffPreview}
                 </pre>
               </div>
@@ -436,14 +436,14 @@ export function TrackPatternDialog({
             {preview.warnings.map((w) => (
               <div
                 key={w}
-                className="flex gap-2 rounded border border-amber-500/35 bg-amber-950/25 p-2 text-[11px] text-amber-200"
+                className="flex gap-2 rounded border border-warning-border bg-warning-soft p-2 text-caption text-warning-text"
               >
-                <Info size={13} className="mt-0.5 shrink-0" />
+                <Info size={13} className="mt-0.5 shrink-0 text-warning-icon" />
                 <span>{w}</span>
               </div>
             ))}
             {preview.affectedTrackedCount > 0 && (
-              <p className="text-[11px] text-slate-400">
+              <p className="text-caption text-text-muted">
                 Matching already-tracked files: {preview.affectedTrackedCount}
               </p>
             )}
@@ -512,7 +512,7 @@ export function UntrackPatternDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
             Cancel
           </button>
@@ -520,7 +520,7 @@ export function UntrackPatternDialog({
             type="button"
             disabled={loading || submitting || !preview?.valid}
             onClick={() => void confirm()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            className="inline-flex items-center gap-1.5 rounded-md bg-danger-solid px-3 py-1.5 text-xs font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
             Remove LFS Rule
@@ -530,13 +530,13 @@ export function UntrackPatternDialog({
     >
       <div className="space-y-3">
         {loading && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <Loader2 size={13} className="animate-spin" />
+          <div className="flex items-center gap-2 text-text-muted">
+            <Loader2 size={13} className="animate-spin text-accent-icon" />
             Checking affected attributes…
           </div>
         )}
         {error && (
-          <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-rose-200">
+          <div className="rounded border border-danger-border bg-danger-soft p-2 text-danger-text">
             {error}
           </div>
         )}
@@ -545,29 +545,29 @@ export function UntrackPatternDialog({
             {preview.errors.map((e) => (
               <div
                 key={e}
-                className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-[11px] text-rose-200"
+                className="rounded border border-danger-border bg-danger-soft p-2 text-caption text-danger-text"
               >
                 {e}
               </div>
             ))}
             {preview.diffPreview && (
-              <pre className="overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-amber-200">
+              <pre className="overflow-x-auto rounded border border-border bg-surface p-2 font-mono text-caption text-warning-text">
                 {preview.diffPreview}
               </pre>
             )}
             {preview.warnings.map((w) => (
               <div
                 key={w}
-                className="flex gap-2 rounded border border-amber-500/35 bg-amber-950/25 p-2 text-[11px] text-amber-200"
+                className="flex gap-2 rounded border border-warning-border bg-warning-soft p-2 text-caption text-warning-text"
               >
-                <Info size={13} className="mt-0.5 shrink-0" />
+                <Info size={13} className="mt-0.5 shrink-0 text-warning-icon" />
                 <span>{w}</span>
               </div>
             ))}
             {preview.otherCoveringRules.length > 0 && (
-              <div className="rounded border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
-                <p className="mb-1 font-semibold text-slate-300">Other LFS rules present:</p>
-                <ul className="space-y-0.5 font-mono text-[10px] text-slate-400">
+              <div className="rounded border border-border bg-surface p-2 text-caption">
+                <p className="mb-1 font-semibold text-text-secondary">Other LFS rules present:</p>
+                <ul className="space-y-0.5 font-mono text-micro text-text-muted">
                   {preview.otherCoveringRules.slice(0, 8).map((r) => (
                     <li key={r} className="truncate">
                       {r}
@@ -650,7 +650,7 @@ export function RenormalizeDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
             Cancel
           </button>
@@ -658,7 +658,7 @@ export function RenormalizeDialog({
             type="button"
             disabled={loading || submitting || !preview?.valid}
             onClick={() => void execute()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
             Renormalize {preview?.eligibleCount ?? 0} File(s)
@@ -667,19 +667,19 @@ export function RenormalizeDialog({
       }
     >
       <div className="space-y-3">
-        <p className="text-slate-300">
-          Runs <code className="rounded bg-slate-900 px-1 font-mono text-emerald-300">git add --renormalize -- &lt;paths&gt;</code>{" "}
+        <p className="text-text-secondary">
+          Runs <code className="rounded bg-surface-subtle px-1 font-mono text-accent-text">git add --renormalize -- &lt;paths&gt;</code>{" "}
           only for the selected files. It stages LFS pointers in the index without auto-committing
           or rewriting history.
         </p>
         {loading && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <Loader2 size={13} className="animate-spin" />
+          <div className="flex items-center gap-2 text-text-muted">
+            <Loader2 size={13} className="animate-spin text-accent-icon" />
             Inspecting selected files and index staging state…
           </div>
         )}
         {error && (
-          <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-rose-200">
+          <div className="rounded border border-danger-border bg-danger-soft p-2 text-danger-text">
             {error}
           </div>
         )}
@@ -688,15 +688,15 @@ export function RenormalizeDialog({
             {preview.warnings.map((w) => (
               <div
                 key={w}
-                className="flex gap-2 rounded border border-amber-500/35 bg-amber-950/25 p-2 text-[11px] text-amber-200"
+                className="flex gap-2 rounded border border-warning-border bg-warning-soft p-2 text-caption text-warning-text"
               >
-                <Info size={13} className="mt-0.5 shrink-0" />
+                <Info size={13} className="mt-0.5 shrink-0 text-warning-icon" />
                 <span>{w}</span>
               </div>
             ))}
-            <ul className="max-h-56 divide-y divide-slate-800 overflow-y-auto rounded border border-slate-800 bg-slate-950/50">
+            <ul className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded border border-border bg-surface">
               {preview.files.map((file) => (
-                <li key={file.path} className="flex items-start gap-2 px-2.5 py-2 text-[11px]">
+                <li key={file.path} className="flex items-start gap-2 px-2.5 py-2 text-caption">
                   <input
                     type="checkbox"
                     checked={selected.includes(file.path)}
@@ -707,22 +707,22 @@ export function RenormalizeDialog({
                           : prev.filter((p) => p !== file.path),
                       )
                     }
-                    className="mt-0.5 accent-emerald-500"
+                    className="mt-0.5 accent-accent"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate font-mono text-slate-200">{file.path}</span>
-                      <span className="shrink-0 text-[10px] text-slate-500">
+                      <span className="truncate font-mono text-text">{file.path}</span>
+                      <span className="shrink-0 text-micro text-text-faint">
                         {formatLfsBytes(file.worktreeSize)}
                       </span>
                       {file.eligible ? (
-                        <CheckCircle2 size={12} className="shrink-0 text-emerald-400" />
+                        <CheckCircle2 size={12} className="shrink-0 text-success-icon" />
                       ) : (
-                        <AlertTriangle size={12} className="shrink-0 text-rose-400" />
+                        <AlertTriangle size={12} className="shrink-0 text-danger-icon" />
                       )}
                     </div>
                     {file.blockReason && (
-                      <p className="mt-0.5 text-[10px] text-rose-300">{file.blockReason}</p>
+                      <p className="mt-0.5 text-micro text-danger-text">{file.blockReason}</p>
                     )}
                   </div>
                 </li>
@@ -760,7 +760,7 @@ export function LfsFetchDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
             Cancel
           </button>
@@ -768,7 +768,7 @@ export function LfsFetchDialog({
             type="button"
             disabled={!remote}
             onClick={() => onConfirm(remote, reference.trim() || null)}
-            className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500"
+            className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             Fetch Objects
           </button>
@@ -776,15 +776,15 @@ export function LfsFetchDialog({
       }
     >
       <div className="space-y-3">
-        <p className="text-slate-300">
+        <p className="text-text-secondary">
           Downloads Git LFS objects into the local cache only. The working tree is not modified.
         </p>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Remote</label>
+          <label className="mb-1 block text-caption text-text-muted">Remote</label>
           <select
             value={remote}
             onChange={(e) => setRemote(e.target.value)}
-            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 text-xs text-text"
           >
             {remotes.length === 0 && <option value="">No remotes configured</option>}
             {remotes.map((r) => (
@@ -795,7 +795,7 @@ export function LfsFetchDialog({
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">
+          <label className="mb-1 block text-caption text-text-muted">
             Branch / ref (optional — defaults to current HEAD)
           </label>
           <input
@@ -803,7 +803,7 @@ export function LfsFetchDialog({
             value={reference}
             onChange={(e) => setReference(e.target.value)}
             placeholder="HEAD or branch name"
-            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text"
           />
         </div>
       </div>
@@ -859,7 +859,7 @@ export function LfsPullDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
             Cancel
           </button>
@@ -867,7 +867,7 @@ export function LfsPullDialog({
             type="button"
             disabled={loading || !preview?.allowed}
             onClick={() => preview && onConfirm(remote, preview.snapshotId)}
-            className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             Pull LFS Objects
           </button>
@@ -875,17 +875,17 @@ export function LfsPullDialog({
       }
     >
       <div className="space-y-3">
-        <p className="text-slate-300">
+        <p className="text-text-secondary">
           Fetches missing Git LFS objects for the current HEAD and checks out safe pointer files
-          without running <code className="font-mono text-slate-200">git pull</code> or moving HEAD.
+          without running <code className="font-mono text-text">git pull</code> or moving HEAD.
           Modified and deleted files are protected.
         </p>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Remote</label>
+          <label className="mb-1 block text-caption text-text-muted">Remote</label>
           <select
             value={remote}
             onChange={(e) => setRemote(e.target.value)}
-            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 text-xs text-text"
           >
             {remotes.map((r) => (
               <option key={r.name} value={r.name}>
@@ -895,43 +895,43 @@ export function LfsPullDialog({
           </select>
         </div>
         {loading && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <Loader2 size={13} className="animate-spin" />
+          <div className="flex items-center gap-2 text-text-muted">
+            <Loader2 size={13} className="animate-spin text-accent-icon" />
             Checking working tree safety and missing objects…
           </div>
         )}
         {error && (
-          <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-rose-200">
+          <div className="rounded border border-danger-border bg-danger-soft p-2 text-danger-text">
             {error}
           </div>
         )}
         {preview && !loading && (
-          <div className="space-y-2 text-[11px]">
+          <div className="space-y-2 text-caption">
             <dl className="grid grid-cols-[140px_1fr] gap-y-1">
-              <dt className="text-slate-500">Endpoint</dt>
-              <dd className="break-all font-mono text-slate-200">
+              <dt className="text-text-faint">Endpoint</dt>
+              <dd className="break-all font-mono text-text">
                 {preview.endpointDisplay ?? "—"}
               </dd>
-              <dt className="text-slate-500">Proxy policy</dt>
-              <dd className="text-slate-200">{preview.proxyInfo.source}</dd>
-              <dt className="text-slate-500">Eligible pointer files</dt>
-              <dd className="text-emerald-300">{preview.eligiblePaths.length}</dd>
-              <dt className="text-slate-500">Missing from cache</dt>
-              <dd className="text-amber-300">{preview.missingCachePaths.length}</dd>
-              <dt className="text-slate-500">Protected (modified)</dt>
-              <dd className="text-slate-300">{preview.protectedModifiedPaths.length}</dd>
-              <dt className="text-slate-500">Protected (deleted)</dt>
-              <dd className="text-slate-300">{preview.protectedDeletedPaths.length}</dd>
+              <dt className="text-text-faint">Proxy policy</dt>
+              <dd className="text-text">{preview.proxyInfo.source}</dd>
+              <dt className="text-text-faint">Eligible pointer files</dt>
+              <dd className="text-success-text">{preview.eligiblePaths.length}</dd>
+              <dt className="text-text-faint">Missing from cache</dt>
+              <dd className="text-warning-text">{preview.missingCachePaths.length}</dd>
+              <dt className="text-text-faint">Protected (modified)</dt>
+              <dd className="text-text-secondary">{preview.protectedModifiedPaths.length}</dd>
+              <dt className="text-text-faint">Protected (deleted)</dt>
+              <dd className="text-text-secondary">{preview.protectedDeletedPaths.length}</dd>
             </dl>
             {preview.blockReason && (
-              <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2 text-rose-200">
+              <div className="rounded border border-danger-border bg-danger-soft p-2 text-danger-text">
                 {preview.blockReason}
               </div>
             )}
             {preview.warnings.map((w) => (
               <div
                 key={w}
-                className="rounded border border-amber-500/35 bg-amber-950/25 p-2 text-amber-200"
+                className="rounded border border-warning-border bg-warning-soft p-2 text-warning-text"
               >
                 {w}
               </div>
