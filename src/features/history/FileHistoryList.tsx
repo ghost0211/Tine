@@ -1,3 +1,4 @@
+import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Copy,
@@ -83,9 +84,7 @@ export function FileHistoryList({
     overscan: 10,
   });
 
-  useEffect(() => {
-    virtualizer.measure();
-  }, [rowHeight, virtualizer]);
+  useVirtualRowLayout(virtualizer, rowHeight);
   const virtualItems = virtualizer.getVirtualItems();
 
   useEffect(() => {

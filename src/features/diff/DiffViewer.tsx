@@ -1,3 +1,4 @@
+import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -165,9 +166,7 @@ export function DiffViewer({
     overscan: 24,
   });
 
-  useEffect(() => {
-    virtualizer.measure();
-  }, [lineHeight, hunkHeight, virtualizer]);
+  useVirtualRowLayout(virtualizer, lineHeight, hunkHeight, activeRows);
 
   if (!target && !history) {
     return (

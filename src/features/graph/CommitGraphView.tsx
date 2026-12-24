@@ -1,3 +1,4 @@
+import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -279,9 +280,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
     overscan: 16,
   });
 
-  useEffect(() => {
-    virtualizer.measure();
-  }, [rowHeight, virtualizer]);
+  useVirtualRowLayout(virtualizer, rowHeight);
 
   const virtualItems = virtualizer.getVirtualItems();
 

@@ -1,3 +1,4 @@
+import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -147,9 +148,7 @@ export function BlameViewer({
     overscan: 28,
   });
 
-  useEffect(() => {
-    virtualizer.measure();
-  }, [rowHeight, virtualizer]);
+  useVirtualRowLayout(virtualizer, rowHeight);
 
   useEffect(() => () => {
     previousSeqRef.current += 1;

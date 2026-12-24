@@ -1,3 +1,4 @@
+import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -166,9 +167,7 @@ export function LfsManagerDialog({
     overscan: 16,
   });
 
-  useEffect(() => {
-    virtualizer.measure();
-  }, [lfsRowHeight, virtualizer]);
+  useVirtualRowLayout(virtualizer, lfsRowHeight);
 
   const detailQuery = useQuery({
     queryKey: lfsDetailQueryKey(repoId, selectedPath ?? ""),
