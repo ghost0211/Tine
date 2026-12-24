@@ -321,6 +321,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
 
     try {
       const state = await adapter.getAppSettings(reload);
+      // WebView reloads reset JS globals while the Rust store stays alive.
+      editSeq = Math.max(editSeq, state.lastClientSeq);
       const appearance = normalizeAppearanceSettings(state.settings.appearance);
       // When Rust setup already applied a fixed Light/Dark window override before JS loaded,
       // matchMedia reflects the overridden window theme rather than the OS theme. Prefer the

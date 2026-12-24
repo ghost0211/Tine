@@ -1922,6 +1922,7 @@ export interface AppSettings {
 export interface AppSettingsState {
   settings: AppSettings;
   revision: number;
+  lastClientSeq: number;
   canSave: boolean;
   saveDisabledReason: string | null;
   notice: string | null;

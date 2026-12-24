@@ -58,6 +58,7 @@ import {
 import {
   formatPrimaryShortcut,
   hasOpenModal,
+  blocksBackgroundShortcut,
   isEditableTarget,
   matchAppShortcut,
 } from "@/app/shortcuts";
@@ -160,7 +161,11 @@ export function App() {
   const quickSwitcherOpen = useUiStore((s) => s.quickSwitcherOpen);
   const repoManagerOpen = useUiStore((s) => s.repoManagerOpen);
   const settingsOpen = useSettingsStore((s) => s.settingsOpen);
+  const settingsSaveError = useSettingsStore((s) => s.saveError);
   const settingsLoadNotice = useSettingsStore((s) => s.loadNotice);
+  const settingsNotice = settingsSaveError
+    ? `Settings could not be saved: ${settingsSaveError}`
+    : settingsLoadNotice;
 
   const config = useRepoConfigStore((s) => s.config);
   const configLoaded = useRepoConfigStore((s) => s.loaded);
@@ -798,6 +803,13 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (useSettingsStore.getState().settingsOpen) {
+        if (blocksBackgroundShortcut(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       const ui = useUiStore.getState();
       const action = matchAppShortcut(
         {
@@ -808,6 +820,7 @@ export function App() {
           shiftKey: event.shiftKey,
           altKey: event.altKey,
           isComposing: event.isComposing,
+          keyCode: event.keyCode,
           repeat: event.repeat,
         },
         {
@@ -987,13 +1000,13 @@ export function App() {
         />
       )}
 
-      {(settingsLoadNotice || configNotice || lastError) && (
+      {(settingsNotice || configNotice || lastError) && (
         <div className="flex flex-col">
-          {settingsLoadNotice && (
+          {settingsNotice && (
             <div className="flex items-start justify-between gap-3 border-b border-warning-border bg-warning-soft px-4 py-2 text-xs text-warning-text">
               <div className="flex min-w-0 items-start gap-2">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
-                <p className="min-w-0 break-words">{settingsLoadNotice}</p>
+                <p className="min-w-0 break-words">{settingsNotice}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -1005,6 +1018,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  hidden={Boolean(settingsSaveError)}
                   onClick={() => useSettingsStore.getState().clearLoadNotice()}
                   className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
                 >

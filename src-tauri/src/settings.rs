@@ -222,6 +222,7 @@ impl Default for AppSettings {
 pub struct AppSettingsState {
     pub settings: AppSettings,
     pub revision: u64,
+    pub last_client_seq: u64,
     pub can_save: bool,
     pub save_disabled_reason: Option<String>,
     pub notice: Option<String>,
@@ -393,6 +394,7 @@ struct SettingsStoreState {
     loaded: bool,
     revision: u64,
     last_client_seq: u64,
+    disk_snapshot: Option<Vec<u8>>,
     save_disabled_reason: Option<String>,
     notice: Option<String>,
 }
@@ -411,6 +413,7 @@ impl SettingsStore {
                 loaded: false,
                 revision: 0,
                 last_client_seq: 0,
+                disk_snapshot: None,
                 save_disabled_reason: None,
                 notice: None,
             }),
@@ -452,6 +455,7 @@ impl SettingsStore {
         AppSettingsState {
             settings: state.settings.clone(),
             revision: state.revision,
+            last_client_seq: state.last_client_seq,
             can_save: state.save_disabled_reason.is_none(),
             save_disabled_reason: state.save_disabled_reason.clone(),
             notice: state.notice.clone(),
@@ -467,6 +471,7 @@ impl SettingsStore {
             return AppSettingsState {
                 settings: AppSettings::default(),
                 revision: 0,
+                last_client_seq: 0,
                 can_save: false,
                 save_disabled_reason: Some("Application settings lock poisoned.".into()),
                 notice: Some("Failed to access application settings store.".into()),
@@ -478,8 +483,9 @@ impl SettingsStore {
         state.save_disabled_reason = None;
         state.notice = None;
 
-        match fs::read(&path) {
-            Ok(bytes) => match std::str::from_utf8(&bytes)
+        let disk = fs::read(&path);
+        match &disk {
+            Ok(bytes) => match std::str::from_utf8(bytes)
                 .map_err(|err| err.to_string())
                 .and_then(AppSettings::parse_json_str)
             {
@@ -504,7 +510,7 @@ impl SettingsStore {
                     state.notice = Some(message);
                 }
                 Err(reason) => {
-                    let backup = self.backup_corrupt_file(&bytes, &reason);
+                    let backup = self.backup_corrupt_file(bytes, &reason);
                     state.settings = AppSettings::default();
                     match backup {
                         Some(backup_path) => {
@@ -537,6 +543,7 @@ impl SettingsStore {
             }
         }
 
+        state.disk_snapshot = disk.ok();
         state.loaded = true;
         state.revision = state.revision.saturating_add(1);
         Self::snapshot_locked(&state)
@@ -553,6 +560,7 @@ impl SettingsStore {
             Err(_) => AppSettingsState {
                 settings: AppSettings::default(),
                 revision: 0,
+                last_client_seq: 0,
                 can_save: false,
                 save_disabled_reason: Some("Application settings lock poisoned.".into()),
                 notice: None,
@@ -565,14 +573,16 @@ impl SettingsStore {
         if let Some(reason) = &state.save_disabled_reason {
             return Err(SettingsError::Io(reason.clone()));
         }
-        if !state.loaded
-            && self
-                .path()
-                .try_exists()
-                .map_err(|err| SettingsError::Io(err.to_string()))?
-        {
+        // A different instance may have upgraded the file or added sections
+        // since startup. Never replace that file with our cached settings.
+        let current = match fs::read(self.path()) {
+            Ok(bytes) => Some(bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(SettingsError::Io(err.to_string())),
+        };
+        if !state.loaded || current != state.disk_snapshot {
             return Err(SettingsError::Io(
-                "Saving settings requires a successful load first.".into(),
+                "settings.json changed on disk. Restart Tine to load the new settings before saving.".into(),
             ));
         }
         Ok(())
@@ -591,6 +601,7 @@ impl SettingsStore {
         atomic_write(&self.dir, &self.path(), json.as_bytes()).map_err(|err| {
             SettingsError::Io(format!("failed to save application settings: {err}"))
         })?;
+        state.disk_snapshot = Some(json.into_bytes());
         state.settings = next;
         state.loaded = true;
         state.revision = state.revision.saturating_add(1);
@@ -931,6 +942,21 @@ mod tests {
         );
         assert!(store.reset_appearance(Some(2)).is_err());
         assert_eq!(fs::read_to_string(store.path()).unwrap(), future_json);
+    }
+
+    #[test]
+    fn external_changes_after_load_are_preserved_on_update_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf());
+        let update = sample_input("dark", 13, 12);
+        store.load();
+        for raw in [r#"{"version":1,"extension":42}"#, r#"{"version":99}"#] {
+            fs::write(store.path(), raw).unwrap();
+            assert!(store.update_appearance(&update, Some(1)).is_err());
+            assert!(store.reset_appearance(Some(2)).is_err());
+            assert_eq!(fs::read_to_string(store.path()).unwrap(), raw);
+            store.load();
+        }
     }
 
     #[test]

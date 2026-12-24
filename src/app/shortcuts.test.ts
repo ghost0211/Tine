@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  blocksBackgroundShortcut,
   formatPrimaryShortcut,
   isEditableTarget,
   isMacPlatform,
@@ -90,6 +91,25 @@ describe("global repository shortcuts", () => {
     // Reject indexes outside the currently open tab count.
     expect(matchAppShortcut(event("5", { ctrlKey: true }), context())).toBeNull();
     expect(matchAppShortcut(event("9", { ctrlKey: true }), context())).toBeNull();
+  });
+
+  it("blocks window-level conflict and refresh actions while preserving dialog keys", () => {
+    for (const key of [
+      event("s", { ctrlKey: true }),
+      event("S", { metaKey: true, shiftKey: true }),
+      event("f", { metaKey: true }),
+      event("F7", { shiftKey: true }),
+      event("F5"),
+    ]) {
+      expect(blocksBackgroundShortcut(key)).toBe(true);
+    }
+    for (const key of ["Tab", "Escape", "ArrowDown", "s"]) {
+      expect(blocksBackgroundShortcut(event(key))).toBe(false);
+    }
+  });
+
+  it("ignores legacy IME composition events for Settings", () => {
+    expect(matchAppShortcut(event(",", { ctrlKey: true, keyCode: 229 }), context())).toBeNull();
   });
 
   it("never steals shortcuts from editors, inputs, modals, the switcher or IME", () => {

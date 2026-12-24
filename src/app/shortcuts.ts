@@ -6,6 +6,7 @@ export interface ShortcutEventLike {
   shiftKey: boolean;
   altKey: boolean;
   isComposing?: boolean;
+  keyCode?: number;
   repeat?: boolean;
 }
 
@@ -27,6 +28,13 @@ export type AppShortcutAction =
 
 function hasPrimaryModifier(event: ShortcutEventLike): boolean {
   return event.ctrlKey || event.metaKey;
+}
+
+// Clicking non-interactive dialog content may move focus to document.body.
+// Block these window-level actions independently of the focused element.
+export function blocksBackgroundShortcut(event: ShortcutEventLike): boolean {
+  if (event.key === "F5" || event.key === "F7") return true;
+  return hasPrimaryModifier(event) && ["s", "f"].includes(event.key.toLowerCase());
 }
 
 export function isMacPlatform(
@@ -54,7 +62,7 @@ export function matchAppShortcut(
   event: ShortcutEventLike,
   context: ShortcutContext,
 ): AppShortcutAction | null {
-  if (event.isComposing || event.repeat) return null;
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
   if (context.quickSwitcherOpen || context.modalOpen) return null;
   if (context.editable) return null;
   if (event.altKey) return null;

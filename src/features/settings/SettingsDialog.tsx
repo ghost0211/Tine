@@ -198,7 +198,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const systemTheme = useSettingsStore((s) => s.systemTheme);
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
   const activeCategory = useSettingsStore((s) => s.activeCategory);
-  const canSave = useSettingsStore((s) => s.canSave);
+  const canSave = useSettingsStore((s) => s.loaded && !s.loading && s.canSave);
   const saveDisabledReason = useSettingsStore((s) => s.saveDisabledReason);
   const loadNotice = useSettingsStore((s) => s.loadNotice);
   const saveStatus = useSettingsStore((s) => s.saveStatus);
@@ -213,7 +213,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const clearLoadNotice = useSettingsStore((s) => s.clearLoadNotice);
   const flushPendingSave = useSettingsStore((s) => s.flushPendingSave);
 
-  const triggerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const navRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -226,18 +226,10 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   // Capture previously focused element and restore focus when dialog closes.
   useEffect(() => {
     const active = document.activeElement;
-    if (active instanceof HTMLElement) {
-      triggerRef.current = active;
-    }
     const activeTab = navRefs.current[useSettingsStore.getState().activeCategory];
     activeTab?.focus();
     return () => {
-      const target = triggerRef.current;
-      if (target && target.isConnected) {
-        window.requestAnimationFrame(() => {
-          if (target.isConnected) target.focus();
-        });
-      }
+      if (active instanceof HTMLElement && active.isConnected) active.focus();
     };
   }, []);
 
@@ -251,6 +243,20 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Tab" || event.key === "ISO_Left_Tab") {
+        const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
+          "button:enabled:not([tabindex='-1']), select:enabled, input:enabled",
+        );
+        if (!controls?.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (document.activeElement === (event.shiftKey ? first : last) ||
+            !dialogRef.current?.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -307,6 +313,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="tine-settings-title"
@@ -455,11 +462,12 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             })}
           </nav>
 
-          <div
+          <fieldset
+            disabled={!canSave}
             id={`settings-panel-${currentCategory.id}`}
             role="tabpanel"
             aria-labelledby={`settings-tab-${currentCategory.id}`}
-            className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-5"
           >
             {currentCategory.id === "appearance" ? (
               <div className="space-y-6">
@@ -949,7 +957,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                 </section>
               </div>
             )}
-          </div>
+          </fieldset>
         </div>
 
         {/* Footer */}

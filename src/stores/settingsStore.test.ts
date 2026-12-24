@@ -26,6 +26,7 @@ function makeState(
       },
     },
     revision: 1,
+    lastClientSeq: 0,
     canSave: true,
     saveDisabledReason: null,
     notice: null,
@@ -151,6 +152,18 @@ describe("settingsStore", () => {
     expect(useSettingsStore.getState().saveStatus).toBe("saved");
     expect(useSettingsStore.getState().persisted.theme).toBe("light");
     expect(useSettingsStore.getState().persisted.uiFontSize).toBe(16);
+  });
+
+  it("continues the backend sequence after a WebView reload", async () => {
+    const save = vi.fn(async (next: AppearanceSettings, _seq?: number) => makeState(next));
+    __setSettingsAdapterForTests(createMockAdapter({
+      getAppSettings: async () => makeState({}, { lastClientSeq: 41 }),
+      updateAppearanceSettings: save,
+    }));
+    await useSettingsStore.getState().loadSettings();
+    useSettingsStore.getState().setTheme("light");
+    await useSettingsStore.getState().flushPendingSave();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ theme: "light" }), 42);
   });
 
   it("coalesces rapid sequential edits and preserves the final user choice", async () => {

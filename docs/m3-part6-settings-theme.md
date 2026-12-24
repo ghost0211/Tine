@@ -35,7 +35,7 @@
 - **主窗口顶部栏**：右上角 `Settings` 按钮（含 `lucide-react` `Settings` 图标、Tooltip、无障碍 `aria-label` 与平台快捷键提示）。
 - **无仓库欢迎页（`WelcomeScreen`）**：主操作区 `Settings…` 按钮（附带快捷键徽标），未打开任何仓库时也可直接配置主题与字体。
 - **配置异常提示条**：当启动检测到损坏配置或未来版本保护时，顶部警告横幅提供快捷 `Settings` 按钮直达设置中心。
-- **全局快捷键**：Windows / Linux 使用 `Ctrl+,`，macOS 使用 `Cmd+,`（由 `src/app/shortcuts.ts` 的 `matchGlobalShortcut` 统一解析）。
+- **全局快捷键**：Windows / Linux 使用 `Ctrl+,`，macOS 使用 `Cmd+,`（由 `src/app/shortcuts.ts` 的 `matchAppShortcut` 统一解析）。
 
 ### 快捷键与模态保护
 
@@ -87,7 +87,7 @@
 
 | 字段 | 默认值 | 允许范围 / 枚举 | 校验与回退策略 |
 | --- | --- | --- | --- |
-| `version` | `1` | 正整数 | 缺失默认 `1`；`> 1` 触发未来版本只读保护；`0` 或非整数按损坏/非法处理 |
+| `version` | `1` | 非负整数 | 缺失默认 `1`，`0` 按旧版兼容读取，`> 1` 触发未来版本只读保护，非整数按损坏处理 |
 | `appearance.theme` | `"system"` | `"system"` \| `"light"` \| `"dark"` | 读取非法值时回退 `"system"` 并提示；写入非法值时拒绝并返回 `InvalidInput` |
 | `appearance.uiFontFamily` | `"system"` | 预设 ID 或 1–120 字符安全字体名 | 拒绝控制字符及 `;{}()"'\/<>`\` 等 CSS 注入字符；读取非法值回退 `"system"` |
 | `appearance.uiFontSize` | `13` | 整数 `11..=18`（px） | 读取越界回退 `13`；写入越界返回 `InvalidInput` |
@@ -98,7 +98,7 @@
 
 - **首次升级无 `settings.json`**：不阻止启动、不强制写入文件，直接使用紧凑桌面默认配置（`theme: "system"`、`uiFontSize: 13`、`codeFontSize: 12`），直到用户首次修改设置时才按需落盘。
 - **缺失字段**：部分字段缺失时自动补齐合理默认值，保留已有合法字段与未知扩展字段。
-- **损坏配置**：读取或 UTF-8 / JSON 解析失败时，将原始损坏文件原子备份为同目录 `settings.json.corrupt-<timestamp>-<seq>`，加载默认配置并向界面返回非阻塞警告；若备份本身失败，则自动禁用保存以免覆盖原始文件。
+- **损坏配置**：文件读取失败时禁用保存。UTF-8 / JSON 解析失败时，将原始损坏文件备份为同目录 `settings.json.corrupt-<timestamp>-<seq>`，加载默认配置并向界面返回非阻塞警告；若备份本身失败，则自动禁用保存以免覆盖原始文件。
 - **未来版本保护**：检测到 `version > 1` 时，尽量从文件中尽力读取兼容的 `appearance` 字段供展示，同时将 `canSave` 置为 `false` 并拒绝所有写入/重置操作，绝不静默覆盖高版本配置。
 - **与 `repos.json` 互不干扰**：`SettingsStore` 与 `ConfigStore` 拥有独立文件、独立互斥锁与独立状态，互不影响旧版 `repos.json` 读取与保存。
 
@@ -106,12 +106,12 @@
 
 ## 5. 配置原子写与失败保护
 
-在 `src-tauri/src/config.rs` 中抽取通用 `pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String>` 供 `ConfigStore`（`repos.json`）与 `SettingsStore`（`settings.json`）共享，保持原有 `repos.json` 行为零回归：
+在 `src-tauri/src/config.rs` 中抽取通用 `pub fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()>` 供 `ConfigStore`（`repos.json`）与 `SettingsStore`（`settings.json`）共享，保持原有 `repos.json` 行为零回归：
 
 1. 自动确保父目录存在。
-2. 在同目录创建唯一临时文件（`.<name>.tmp-<pid>-<timestamp>-<counter>`）。
+2. 在同目录创建唯一临时文件（`.<name>.tmp-<pid>-<counter>`）。
 3. 写入完整字节并调用 `file.sync_all()` 刷盘。
-4. 执行原子替换：Unix 使用 `fs::rename` 并对父目录执行 `sync_all()`；Windows 使用 `rename` 并在目标占用时采用有限次退避重试 + 备份交换语义（必要时回滚原文件）。
+4. 执行原子替换：Unix 使用 `fs::rename` 并对父目录执行 `sync_all()`；Windows 使用 `rename` 并在目标占用时采用有限次退避重试，不预先删除目标文件。
 5. 任意步骤失败时自动清理残留临时文件，保留原有效配置文件不被破坏。
 6. **并发与乱序保护**：Rust `SettingsStore` 内部持有互斥锁串行读写，并跟踪单调递增的 `last_client_seq`；前端 `settingsStore` 维护单飞写队列与递增 `editSeq`，连续快速修改自动合并（coalescing），过期/乱序请求在后端直接返回最新状态而不覆盖较新的用户选择。
 
@@ -121,7 +121,7 @@
 
 ### Tauri Commands（`src-tauri/src/commands/settings.rs`）
 
-- `get_app_settings(reload?: boolean) -> AppSettingsState`：返回当前设置快照、`revision`、`canSave`、`saveDisabledReason`、`notice` 以及 Rust 启动期在覆盖窗口主题前采集的 `systemTheme`。
+- `get_app_settings(reload?: boolean) -> AppSettingsState`：返回当前设置快照、`lastClientSeq`、`revision`、`canSave`、`saveDisabledReason`、`notice` 以及 Rust 启动期在覆盖窗口主题前采集的 `systemTheme`。
 - `update_appearance_settings(appearance, clientSeq?) -> AppSettingsState`：校验并持久化外观设置，保留顶层与嵌套未知字段。
 - `reset_appearance_settings(clientSeq?) -> AppSettingsState`：仅将 `appearance` 恢复为默认值（保留 `appearance.extra` 与其他顶层配置段）。
 - `sync_window_theme(theme) -> WindowThemeSyncResult`：同步原生 Tauri 窗口主题（`System -> None`、`Light -> Some(Light)`、`Dark -> Some(Dark)`），切回 `System` 时返回 OS 主题辅助对账。
@@ -204,7 +204,7 @@
 
 ## 12. 虚拟列表与提交图布局处理
 
-通过 `src/lib/layoutMetrics.ts` 将所有动态行高与列宽集中管理，并在 5 个 TanStack Virtual 虚拟列表中监听字号变化主动调用 `virtualizer.measure()`：
+`src/lib/layoutMetrics.ts` 统一计算行高与列宽。5 个 TanStack Virtual 列表通过 `useVirtualRowLayout` 在字号变化前记录首个可见行及行内偏移比例，重新测量后按新高度恢复位置。Diff 切换内容时也会刷新缓存，避免相同行数下沿用旧的 Hunk 高度。
 
 | 组件 | 高度 / 列宽函数 | 默认值（UI 13px / Code 12px） | 最小值（11px / 10px） | 最大值（18px / 24px） |
 | --- | --- | --- | --- | --- |
@@ -247,28 +247,29 @@
 
 ## 14. 自动化测试结果
 
-以下全部命令均在当前仓库实测通过（退出码 0）：
+以下为独立核验修复后的 Linux 本地实测结果。
 
 | 检查项 | 命令 | 结果 |
 | --- | --- | --- |
 | TypeScript 严格类型检查 | `pnpm typecheck` | 通过（0 错误） |
-| 前端 Vitest 单元测试 | `pnpm test` | **27 个测试文件、171 条测试全部通过**（较基线新增 4 个文件、+23 条测试） |
+| 前端 Vitest 单元测试 | `pnpm test` | **28 个测试文件、177 条测试全部通过**（较基线新增 5 个文件、+29 条测试） |
 | 前端生产构建 | `pnpm build` | 通过 |
 | Rust 代码格式检查 | `cargo fmt --all -- --check` | 通过 |
 | Rust Clippy 静态检查 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过（0 警告） |
-| Rust 全量单元与集成测试 | `cargo test --workspace` | **313 条测试全部通过**（`tine_lib` 44 条含新增 12 条 settings 测试，`tine-git` 269 条；0 失败） |
+| Rust 全量单元与集成测试 | `cargo test --workspace` | **314 条测试全部通过**（`tine_lib` 45 条含 13 条 settings 测试，`tine-git` 269 条，嵌套进程重复报告不另计） |
 | Git 空白字符与冲突检查 | `git diff --check` | 通过 |
-| 强制 Git LFS 集成测试 | `TINE_REQUIRE_GIT_LFS=1 cargo test --workspace` | 未运行：当前 Linux 开发环境未安装 `git-lfs`（`command -v git-lfs` 为空） |
+| 强制 Git LFS 集成测试 | `TINE_REQUIRE_GIT_LFS=1 cargo test --workspace` | 通过，临时 PATH 中使用 Git LFS 3.4.1，与上一行合并执行 |
 
 ### 本阶段新增自动化测试覆盖
 
-- **Rust（`src-tauri/src/settings.rs`，12 条）**：首次加载无文件、保存与重读、缺失字段默认值、非法主题与越界字号拒绝、顶层未知字段保留、嵌套未知字段保留、损坏 JSON 备份与恢复、未来版本只读保护、单调序号并发/乱序写入保护、只读目录保存失败保留原有效配置、恢复外观默认值保留其他配置段、`settings.json` 与 `repos.json` 互相隔离。
-- **前端（+23 条）**：
+- **Rust（`src-tauri/src/settings.rs`，13 条）**：运行期文件外部修改保护、首次加载无文件、保存与重读、缺失字段默认值、非法主题与越界字号拒绝、顶层未知字段保留、嵌套未知字段保留、损坏 JSON 备份与恢复、未来版本只读保护、单调序号并发/乱序写入保护、只读目录保存失败保留原有效配置、恢复外观默认值保留其他配置段、`settings.json` 与 `repos.json` 互相隔离。
+- **前端（+29 条）**：
   - `src/lib/settingsModel.test.ts`（5 条）：默认值、字体与字号合法性校验、防 CSS 注入字符过滤、非法配置归一化回退、字体栈与 CJK 回退解析。
   - `src/lib/theme.test.ts`（8 条）：三模式解析、`src/index.css` 明暗 Token 完整性与 `SEMANTIC_THEME_PALETTES` 同步校验、WCAG 2.1 AA（正文 `>= 4.5:1`、8 轨提交图 `>= 3.0:1`）对比度测试、DOM 同步、StrictMode 监听注册与清理、`layoutMetrics` 行高列宽缩放校验。
-  - `src/stores/settingsStore.test.ts`（7 条）：加载与失败降级、保存失败后的 `retrySave` 与 `revertToPersisted`、连续快速修改合并（coalescing）、固定模式忽略 OS 变化、Rust 采集 OS 主题防固定模式切回 System 卡住、恢复默认、与 `uiStore` / `repoConfigStore` 状态隔离。
+  - `src/stores/settingsStore.test.ts`（8 条）：WebView 重载后续接序号、加载与失败降级、保存失败后的 `retrySave` 与 `revertToPersisted`、连续快速修改合并（coalescing）、固定模式忽略 OS 变化、Rust 采集 OS 主题防固定模式切回 System 卡住、恢复默认、与 `uiStore` / `repoConfigStore` 状态隔离。
   - `src/features/conflict/editorTheme.test.ts`（2 条）：双主题语法高亮 WCAG AA 对比度验证、CodeMirror 6 `Compartment` 动态重配置保留未保存编辑/选区/冲突块状态/Undo & Redo 历史。
-  - `src/app/shortcuts.test.ts`（扩展至 4 条）：Windows/Linux `Ctrl+,` 与 macOS `Cmd+,` 匹配，以及输入框 / IME / 模态 / 右键菜单上下文保护。
+  - `src/lib/useVirtualRowLayout.test.ts`（3 条）覆盖提交行缩放、不同高度的 Hunk 与代码行、空列表及滚动起点。
+  - `src/app/shortcuts.test.ts`（扩展至 6 条）：设置弹窗阻止后台操作、Windows/Linux `Ctrl+,` 与 macOS `Cmd+,` 匹配，以及输入框 / IME / 模态 / 右键菜单上下文保护。
 
 ---
 
@@ -315,9 +316,9 @@
 
 ## 17. 已知限制与未验证平台
 
-1. **Windows / macOS 真机未实测**：本轮桌面验证仅在 Linux x86_64（WebKitGTK + Xvfb）完成。Windows 原子替换重试逻辑、原生标题栏深浅同步（`DwmSetWindowAttribute`）与 macOS `Cmd+,` / `NSAppearance` 同步已按跨平台接口实现并通过 Rust/前端自动化测试，待后续在 Windows / macOS 真机实测确认。
+1. **Windows / macOS 真机未实测**：本轮桌面验证仅在 Linux x86_64（WebKitGTK + Xvfb）完成。Windows 原子替换重试逻辑、两平台原生标题栏和 macOS `Cmd+,` 仍待真机验证。
 2. **Linux 无头环境动态 OS Portal 主题切换**：Xvfb 会话内缺少真实桌面环境（GNOME/KDE）在线切换 `org.freedesktop.portal.Settings` `color-scheme` 的实时触发源，因此运行期外部 OS 主题热切换的监听链路通过 `theme.test.ts` 与 `settingsStore.test.ts` 自动化覆盖，而应用内 `Dark → System` 恢复真实 `OS: Light` 已在真实桌面实测验证。
-3. **`TINE_REQUIRE_GIT_LFS=1`**：当前开发机未安装 `git-lfs` 二进制，因此仅运行了常规 `cargo test --workspace`（313 条全绿）；未安装 Git LFS 时的降级 UI 在 Light / Dark 下已实测。
+3. **Git LFS**：初次交付验证了未安装时的降级界面。独立核验使用临时 PATH 中的 Git LFS 3.4.1 运行强制集成测试，未修改系统安装。
 4. **字体可用性依赖本机安装**：预设字体（如 Inter、JetBrains Mono、Fira Code 等）不会联网下载；当用户机器未安装指定字体时，自动无报错回退至跨平台系统及 CJK 字体栈。
 
 ---
@@ -327,3 +328,12 @@
 - **配置扩展**：`AppSettings`（Rust）与 `settings.json` 已保留顶层扩展字段，后续可按版本兼容策略增量新增 `shortcuts`、`language`、`git`、`diff`、`updates`、`diagnostics` 配置段，并与 `appearance` 独立重置。
 - **分类注册表**：`src/features/settings/settingsRegistry.ts` 已为 `general`、`shortcuts`、`language`、`git`、`diff`、`updates`、`diagnostics` 预留强类型 `SettingsCategoryId` 与元数据条目；实现某分类后仅需将 `enabled` 设为 `true` 并在 `SettingsDialog` 中接入对应面板组件即可，无需改动设置中心框架。
 - **国际化准备**：设置中心固定文案已集中至 `SETTINGS_COPY` 与注册表元数据，后续接入 i18n（如 `i18next`）时可直接替换为翻译键，并沿用本阶段语义 Token 与字号缩放体系，保障不同语言文本长度下的布局稳定。
+
+## 19. 独立核验与回归记录
+
+本次从交付提交 `59602f8` 开始，在 Linux x86_64 的独立 Xvfb 会话中运行重新构建、解包的 DEB。使用临时 XDG 配置目录、500 条线性提交的仓库及一个处于合并冲突状态的仓库。第 15、16 节为原交付阶段的桌面记录，本轮针对以下问题复测。
+
+- **滚动位置**。把 `Change 455` 滚到首行，将 UI 字号从 13 调到 18，修复前首行变成 `Change 467`。修复后首行仍为 `Change 455`，滚动偏移从 1440px 调整为 1935px，重置后恢复 1440px，三次记录的锚点 OID 一致。五处虚拟列表共用该逻辑。混合行高 Diff 的行内偏移由自动化测试验证。
+- **模态键盘保护**。在冲突结果末尾输入草稿，打开 Settings，点击标题附近空白处，再按 `Ctrl+S`。修复前草稿被写入工作树。修复后在窗口捕获阶段拦截后台保存、解决、搜索、冲突导航和刷新操作。实测 `Ctrl+S`、`Ctrl+Shift+S`、`F7`、`F5` 后文件与原始副本逐字节一致，Git 状态仍为 `UU`。关闭弹窗前后切换明暗主题、调至 24px 代码字号，草稿保留，撤销与重做有效。
+- **保存一致性**。WebView 重载后从后端返回的 `lastClientSeq` 续接序号。写入或重置前比较文件与最近读取或保存的字节快照。在运行期将文件换成版本 99 后拖动滑块并立即关闭，主窗口仍显示保存失败提示，版本 99 文件原样保留。重启后界面只读，点击主题及滑块均未改变配置。此检查不提供跨进程文件锁。
+- **测试计数**。首次并行运行时，已有的代理连接失败分类测试有一次断言失败。串行重跑和最终并行全量测试均通过，未改动代理实现及其测试。最终共 314 条 Rust 测试，计数排除了子进程重复报告的一条子模块用例。前端 28 个文件共 177 条测试通过。
