@@ -321,7 +321,7 @@ sequenceDiagram
 ### 4.7 本地持久化与可观测性
 
 - **配置存储**：放在系统标准应用配置目录（Tauri `app_config_dir()`）：
-  - `settings.json`：主题、字体、Git 路径、Diff 偏好、快捷键覆盖等；
+  - `settings.json`：主题、UI/代码字体与字号等全局应用偏好（M3 Part 6 已落地，预留 Git 路径、Diff 偏好、快捷键、语言等扩展段）；
   - `repos.json`：最近打开仓库、书签分组、每仓库代理及界面状态。
   - 所有写入均采用 **写临时文件 → `fsync` → 原子 `rename`**，防止异常断电损坏配置。
 - **日志与诊断**：
@@ -417,6 +417,15 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 2. **安全操作与快照保护**：仓库级初始化拒绝 `--force` 与覆盖自定义/共享 Hook，支持 `--skip-repo` 并检测部分写入；追踪规则仅自动编辑根 `.gitattributes`（保护注释、无关属性及已有暂存/未暂存改动）；`renormalize` 使用 `--literal-pathspecs` 并阻止部分暂存与冲突。Fetch 不改工作区（无默认 `--all`）；Pull/Checkout 采用下载后二次快照校验并逐路径核验指针已替换且未恢复删除文件或覆盖本地修改。
 3. **代理穿透、并发锁与脱敏**：复用 M3 Part 2 代理引擎并修复 `cli::network::sync_with_proxy`，使触发 `git-lfs` Hook 的 `push`/`pull`/`fetch` 同步注入 `http.<lfs_endpoint>.proxy` 与 origin 覆盖；通过 `LfsWriteLease`（`common_write_lock` → `lfs_storage_lock` → `repo write_lock`）与 `LfsTaskGuard` 协调并发、取消、空闲超时（60 s）与进程树回收，全面脱敏凭据与签名查询参数。
 4. **前端集成与性能**：Sidebar 增加 `LfsSection`，按需懒加载 `LfsManagerDialog`（Overview / 虚拟化 Files / Tracking Rules / Activity）与 `LfsDialogs`；集成至 Local Changes、Diff Viewer（禁止 LFS 行/块 patch）、`HistoricalFileViewer`（只读下载至缓存）与 `ConflictResolutionView`。
+
+### 4.13 全局设置中心与主题系统（M3 Part 6 实现）
+
+详细架构、配置兼容策略、颜色审计、测试及桌面实测结果见 [M3 Part 6 文档](m3-part6-settings-theme.md)。
+
+1. **配置与持久化（`src-tauri/src/settings.rs`）**：复用抽取自 `config.rs` 的共享 `atomic_write` 实现独立 `settings.json` 存储，与 `repos.json` 解耦；内置严格字段校验（主题枚举、字体安全字符与长度、UI 11–18px / 代码 10–24px）、顶层与嵌套未知字段 `#[serde(flatten)]` 保留、损坏配置自动备份（`settings.json.corrupt-*`）、未来版本只读保护以及 `client_seq` 单调防乱序机制。
+2. **主题解析与原生同步**：Rust 启动阶段在 `window.set_theme` 覆盖前预先采集真实 OS 主题供前端对账，避免固定 Dark/Light 切回 System 时停留在覆盖主题；前端 `settingsStore` 与 `subscribeSystemTheme` 以引用计数监听 `prefers-color-scheme` 及 Tauri `onThemeChanged`（兼容 React StrictMode），并同步更新 `data-theme`、`color-scheme` 与 CSS Variables。
+3. **语义化 Token 与 CodeMirror 动态适配**：基于 Tailwind CSS 4 `@theme inline` 与 `--tine-*` 变量建立明暗语义色板（覆盖基础层、交互状态、Git 状态、Diff、Blame 与 8 轨道提交图，满足 WCAG AA 对比度），完成全应用组件迁移；`ConflictPane` / `ConflictResultEditor` / `HistoricalFileViewer` 通过 CodeMirror 6 `Compartment` 就地重配置双主题与双套语法高亮，切换主题不丢失未保存内容、选区及撤销/重做历史。
+4. **可配置排版与布局联动**：`settingsModel.ts` 提供跨平台 + CJK 回退字体预设，`layoutMetrics.ts` 为全部 5 个虚拟列表（CommitGraph、Diff、Blame、FileHistory、LFS Files）与 `GraphLaneCell` SVG 动态计算行高与列宽并调用 `virtualizer.measure()`；设置中心（`SettingsDialog`、`settingsRegistry.ts`）通过主窗口按钮、`WelcomeScreen` 与 `Ctrl/Cmd+,` 唤起，保留后续快捷键、国际化、Git、Diff、更新与诊断分类扩展点。
 
 ## 5. 前端架构设计
 

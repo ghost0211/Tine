@@ -27,6 +27,7 @@
   - [x] **M3 Part 3**：Git Submodule 子模块管理（组合状态、三方 Gitlink OID、Init/Update/Update to Remote/Sync/Add/Deinit/Remove、嵌套懒加载、独立标签打开、Local Changes 指针视图、每子模块代理隔离与父子无死锁写锁）（[实现与验证记录](docs/m3-part3-submodules.md)）
   - [x] **M3 Part 4**：Git Worktree 工作树管理（工作树枚举与身份模型、分支占用感知、4 模式创建、独立标签与代理隔离、Lock/Unlock/Move/Safe Remove/Prune、共享仓库写锁、`repos.json` 路径迁移与跨工作树协同刷新）（[实现与验证记录](docs/m3-part4-worktrees.md)）
   - [x] **M3 Part 5**：Git LFS 大文件管理（可选外部依赖检测与降级引导、纯 Rust 指针解析、本地安全初始化、`.gitattributes` 追踪规则与重规范化保护、1,000+ 文件虚拟化列表与详情、Fetch/Pull/Checkout/历史只读下载、每仓库代理隔离与 `sync_with_proxy` 修复、Local Changes / Diff / History / Conflict 集成）（[实现与验证记录](docs/m3-part5-lfs.md)）
+  - [x] **M3 Part 6**：全局设置中心与主题系统（独立 `settings.json` 原子持久化与兼容保护、System / Light / Dark 三模式语义化主题、全应用与 CodeMirror 6 动态明暗适配、可配置 UI / 代码字体字号与虚拟列表/提交图自适应）（[实现与验证记录](docs/m3-part6-settings-theme.md)）
 
 ### M1 当前进度
 
@@ -92,6 +93,15 @@
 - 代理隔离、并发与脱敏：复用 M3 Part 2 代理机制覆盖 LFS Endpoint 与对象传输，修复 `cli::network::sync_with_proxy` 使 `git push`/`pull`/`fetch` 触发 `git-lfs` Hook 时同步注入 LFS URL 代理覆盖；通过 `LfsWriteLease`（`common_write_lock` → `lfs_storage_lock` → `repo write_lock`）与 `LfsTaskGuard` 协调并发、任务取消与 `process_wrap` 进程树回收，全面脱敏凭据、Header 与带签名查询参数。
 
 详细架构、数据模型、CLI 映射、代理验证（含 loopback 旁路说明）、测试与 Xvfb DEB 实测结果见 [M3 Part 5 文档](docs/m3-part5-lfs.md)。
+
+### M3 Part 6 已完成功能
+
+- 应用级全局设置中心：主窗口顶部栏、`WelcomeScreen` 与快捷键（Windows/Linux `Ctrl+,`、macOS `Cmd+,`）统一进入；提供 `Appearance` 与 `Code & Diff` 分类（为后续快捷键、语言、Git、Diff、更新与诊断预留注册表扩展点），支持实时预览、键盘导航、`Escape` 关闭与焦点恢复、保存状态反馈（含失败重试/回退）以及仅重置外观设置的 **Reset Appearance Defaults**。
+- 独立 `settings.json` 持久化（与 `repos.json` 隔离）：在 Tauri `app_config_dir()` 下采用临时文件 + `fsync` + 原子替换写入；支持首次无文件升级、字段类型与范围校验、顶层及嵌套未知扩展字段保留、损坏配置自动备份恢复、未来版本只读保护，以及单调序号并发防乱序覆盖。
+- System / Light / Dark 三模式与语义化主题体系：基于 Tailwind CSS 4 `@theme inline` + CSS Variables 建立完整明暗语义 Token（含 WCAG AA 对比度与 8 色提交图双主题轨道色板），区分操作系统主题与窗口固定覆盖、同步 `color-scheme` 与原生窗口主题；完成全应用页面与弹窗迁移并通过颜色审计。
+- CodeMirror 6 动态双主题与可配置排版：三方冲突编辑器与历史文件查看器通过 `Compartment` 就地重配置明暗主题与语法高亮，不丢失未保存内容、选区或撤销/重做历史；支持跨平台与 CJK 回退的 UI 字体/字号（11–18px）与代码字体/字号（10–24px），并动态联动全部虚拟列表行高与提交图 SVG 连线几何，切换外观不中断工作区与后台任务。
+
+详细架构、`settings.json` 契约、颜色审计、自动化测试与 Xvfb DEB 桌面实测结果见 [M3 Part 6 文档](docs/m3-part6-settings-theme.md)。
 
 ### M2 已完成功能
 
