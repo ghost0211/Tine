@@ -1901,3 +1901,33 @@ export interface LfsConflictMeta {
   ours: LfsConflictStageMeta | null;
   theirs: LfsConflictStageMeta | null;
 }
+
+export type ThemeMode = "system" | "light" | "dark";
+export type ResolvedTheme = "light" | "dark";
+
+export interface AppearanceSettings {
+  theme: ThemeMode;
+  uiFontFamily: string;
+  uiFontSize: number;
+  codeFontFamily: string;
+  codeFontSize: number;
+}
+
+export interface AppSettings {
+  version: number;
+  appearance: AppearanceSettings;
+  [key: string]: unknown;
+}
+
+export interface AppSettingsState {
+  settings: AppSettings;
+  revision: number;
+  canSave: boolean;
+  saveDisabledReason: string | null;
+  notice: string | null;
+  systemTheme?: ResolvedTheme | null;
+}
+
+export interface WindowThemeSyncResult {
+  systemTheme: ResolvedTheme | null;
+}

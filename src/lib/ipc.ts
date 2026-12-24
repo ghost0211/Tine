@@ -2,6 +2,8 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
+  AppSettingsState,
+  AppearanceSettings,
   BlameRequest,
   BlameResult,
   CommandLogEntry,
@@ -82,6 +84,8 @@ import type {
   LfsRulePreview,
   LfsRulesSnapshot,
   LfsTransferOutcome,
+  ThemeMode,
+  WindowThemeSyncResult,
 } from "./types";
 
 export function normalizeAppError(err: unknown): AppError {
@@ -957,4 +961,24 @@ export const ipc = {
 
   cancelLfsTask: (repoId: string, taskId: string): Promise<boolean> =>
     call<boolean>("cancel_lfs_task", { repoId, taskId }),
+
+  getAppSettings: (reload = false): Promise<AppSettingsState> =>
+    call<AppSettingsState>("get_app_settings", { reload }),
+
+  updateAppearanceSettings: (
+    appearance: AppearanceSettings,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_appearance_settings", {
+      appearance,
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetAppearanceSettings: (clientSeq?: number): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_appearance_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
+  syncWindowTheme: (theme: ThemeMode): Promise<WindowThemeSyncResult> =>
+    call<WindowThemeSyncResult>("sync_window_theme", { theme }),
 };

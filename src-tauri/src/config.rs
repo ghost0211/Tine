@@ -1266,8 +1266,13 @@ fn sync_file(path: &Path) -> std::io::Result<()> {
 
 pub fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
+    let base_name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| CONFIG_FILE_NAME.to_string());
     let temp_name = format!(
-        ".{CONFIG_FILE_NAME}.tmp-{}-{}",
+        ".{base_name}.tmp-{}-{}",
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     );
@@ -1279,10 +1284,7 @@ pub fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        if let Err(err) = fs::rename(&temp_path, target) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(err);
-        }
+        replace_file_atomically(&temp_path, target)?;
         // Persist the directory entry on Unix. Windows does not allow opening
         // directories for sync with std::fs::File.
         #[cfg(unix)]
@@ -1297,6 +1299,37 @@ pub fn atomic_write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<
         let _ = fs::remove_file(&temp_path);
     }
     write_result
+}
+
+fn replace_file_atomically(temp_path: &Path, target: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // On Windows, antivirus or file indexers can briefly hold a handle to `target`
+        // during atomic replacement. Retry transient sharing/permission errors briefly
+        // without deleting `target` first so an existing valid file is never lost.
+        const MAX_ATTEMPTS: usize = 4;
+        for attempt in 0..MAX_ATTEMPTS {
+            match fs::rename(temp_path, target) {
+                Ok(()) => return Ok(()),
+                Err(err)
+                    if attempt + 1 < MAX_ATTEMPTS
+                        && matches!(
+                            err.kind(),
+                            std::io::ErrorKind::PermissionDenied
+                                | std::io::ErrorKind::AlreadyExists
+                        ) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(15 * (attempt as u64 + 1)));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        fs::rename(temp_path, target)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp_path, target)
+    }
 }
 
 pub type SharedConfigStore = Arc<ConfigStore>;

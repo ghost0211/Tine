@@ -13,6 +13,7 @@ use tine_git::types::{GraphQuery, RefInfo, RepoInfo};
 use uuid::Uuid;
 
 use crate::config::{ConfigStore, SharedConfigStore};
+use crate::settings::{SettingsStore, SharedSettingsStore};
 
 const MAX_ACTIVE_GRAPH_SESSIONS: usize = 8;
 const MAX_ACTIVE_HISTORY_SESSIONS: usize = 16;
@@ -262,6 +263,8 @@ pub struct AppState {
     log_store: Arc<CommandLogStore>,
     git_executable: RwLock<PathBuf>,
     config_store: RwLock<Option<SharedConfigStore>>,
+    settings_store: RwLock<Option<SharedSettingsStore>>,
+    initial_os_theme: RwLock<Option<String>>,
 }
 
 /// Lease holding write locks across a parent repository and any open affected
@@ -375,12 +378,15 @@ impl AppState {
             log_store: Arc::new(CommandLogStore::new()),
             git_executable: RwLock::new(PathBuf::from("git")),
             config_store: RwLock::new(None),
+            settings_store: RwLock::new(None),
+            initial_os_theme: RwLock::new(None),
         }
     }
 
     pub fn with_config_dir(dir: PathBuf) -> Self {
         let state = Self::new();
-        state.set_config_store(Arc::new(ConfigStore::new(dir)));
+        state.set_config_store(Arc::new(ConfigStore::new(dir.clone())));
+        state.set_settings_store(Arc::new(SettingsStore::new(dir)));
         state
     }
 
@@ -391,7 +397,14 @@ impl AppState {
     }
 
     pub fn init_config_store(&self, dir: PathBuf) {
-        self.set_config_store(Arc::new(ConfigStore::new(dir)));
+        self.set_config_store(Arc::new(ConfigStore::new(dir.clone())));
+        self.set_settings_store(Arc::new(SettingsStore::new(dir)));
+    }
+
+    pub fn set_settings_store(&self, store: SharedSettingsStore) {
+        if let Ok(mut slot) = self.settings_store.write() {
+            *slot = Some(store);
+        }
     }
 
     pub fn config_store(&self) -> Result<SharedConfigStore> {
@@ -400,6 +413,27 @@ impl AppState {
             .ok()
             .and_then(|slot| slot.clone())
             .ok_or_else(|| GitError::Internal("repository configuration is not initialized".into()))
+    }
+
+    pub fn settings_store(&self) -> Result<SharedSettingsStore> {
+        self.settings_store
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or_else(|| GitError::Internal("application settings are not initialized".into()))
+    }
+
+    pub fn set_initial_os_theme(&self, theme: String) {
+        if let Ok(mut slot) = self.initial_os_theme.write() {
+            *slot = Some(theme);
+        }
+    }
+
+    pub fn initial_os_theme(&self) -> Option<String> {
+        self.initial_os_theme
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     pub fn set_git_executable(&self, path: PathBuf) {

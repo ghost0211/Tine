@@ -1,0 +1,271 @@
+import type {
+  AppSettings,
+  AppearanceSettings,
+  ThemeMode,
+} from "@/lib/types";
+
+export const APP_SETTINGS_VERSION = 1;
+
+export const DEFAULT_UI_FONT_FAMILY = "system";
+export const DEFAULT_UI_FONT_SIZE = 13;
+export const MIN_UI_FONT_SIZE = 11;
+export const MAX_UI_FONT_SIZE = 18;
+
+export const DEFAULT_CODE_FONT_FAMILY = "default";
+export const DEFAULT_CODE_FONT_SIZE = 12;
+export const MIN_CODE_FONT_SIZE = 10;
+export const MAX_CODE_FONT_SIZE = 24;
+
+export const MAX_FONT_FAMILY_CHARS = 120;
+
+export interface FontPreset {
+  id: string;
+  label: string;
+  description: string;
+  cssStack: string;
+}
+
+const UI_FALLBACK_STACK =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans", Roboto, Helvetica, Arial, sans-serif';
+
+const CODE_FALLBACK_STACK =
+  'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", "Sarasa Mono SC", "PingFang SC", "Microsoft YaHei", monospace';
+
+export const UI_FONT_PRESETS: readonly FontPreset[] = [
+  {
+    id: "system",
+    label: "System Default",
+    description: "Follows platform UI font with CJK fallback",
+    cssStack: UI_FALLBACK_STACK,
+  },
+  {
+    id: "inter",
+    label: "Inter",
+    description: "Clean geometric sans-serif for dense toolbars",
+    cssStack: `"Inter", ${UI_FALLBACK_STACK}`,
+  },
+  {
+    id: "noto-sans",
+    label: "Noto Sans",
+    description: "Balanced Latin and CJK typography",
+    cssStack: `"Noto Sans", "Noto Sans CJK SC", "Noto Sans SC", ${UI_FALLBACK_STACK}`,
+  },
+  {
+    id: "segoe-ui",
+    label: "Segoe UI / SF Pro",
+    description: "Humanist desktop UI sans-serif",
+    cssStack: `"Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`,
+  },
+  {
+    id: "ubuntu",
+    label: "Ubuntu / Cantarell",
+    description: "Linux desktop sans-serif family",
+    cssStack: `"Ubuntu", "Cantarell", "DejaVu Sans", "Noto Sans CJK SC", ${UI_FALLBACK_STACK}`,
+  },
+];
+
+export const CODE_FONT_PRESETS: readonly FontPreset[] = [
+  {
+    id: "default",
+    label: "System Monospace",
+    description: "Platform default monospace stack",
+    cssStack: CODE_FALLBACK_STACK,
+  },
+  {
+    id: "jetbrains-mono",
+    label: "JetBrains Mono",
+    description: "High-legibility developer monospace",
+    cssStack: `"JetBrains Mono", ${CODE_FALLBACK_STACK}`,
+  },
+  {
+    id: "fira-code",
+    label: "Fira Code",
+    description: "Crisp monospace optimized for diffs",
+    cssStack: `"Fira Code", "Fira Mono", ${CODE_FALLBACK_STACK}`,
+  },
+  {
+    id: "cascadia-mono",
+    label: "Cascadia Mono",
+    description: "Modern Windows / cross-platform terminal monospace",
+    cssStack: `"Cascadia Mono", "Cascadia Code", ${CODE_FALLBACK_STACK}`,
+  },
+  {
+    id: "source-code-pro",
+    label: "Source Code Pro",
+    description: "Neutral editorial monospace",
+    cssStack: `"Source Code Pro", ${CODE_FALLBACK_STACK}`,
+  },
+  {
+    id: "ibm-plex-mono",
+    label: "IBM Plex Mono",
+    description: "Distinctive technical monospace",
+    cssStack: `"IBM Plex Mono", ${CODE_FALLBACK_STACK}`,
+  },
+];
+
+export function defaultAppearanceSettings(): AppearanceSettings {
+  return {
+    theme: "system",
+    uiFontFamily: DEFAULT_UI_FONT_FAMILY,
+    uiFontSize: DEFAULT_UI_FONT_SIZE,
+    codeFontFamily: DEFAULT_CODE_FONT_FAMILY,
+    codeFontSize: DEFAULT_CODE_FONT_SIZE,
+  };
+}
+
+export function defaultAppSettings(): AppSettings {
+  return {
+    version: APP_SETTINGS_VERSION,
+    appearance: defaultAppearanceSettings(),
+  };
+}
+
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return value === "system" || value === "light" || value === "dark";
+}
+
+const UNSAFE_FONT_CHAR_RE = /[;{}()"'\\/<>`\u0000-\u001f\u007f]/;
+
+export function validateFontFamilyInput(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if ([...trimmed].length > MAX_FONT_FAMILY_CHARS) return null;
+  if (UNSAFE_FONT_CHAR_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function isValidUiFontSize(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_UI_FONT_SIZE &&
+    value <= MAX_UI_FONT_SIZE
+  );
+}
+
+export function isValidCodeFontSize(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_CODE_FONT_SIZE &&
+    value <= MAX_CODE_FONT_SIZE
+  );
+}
+
+export function clampUiFontSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_UI_FONT_SIZE;
+  return Math.max(
+    MIN_UI_FONT_SIZE,
+    Math.min(MAX_UI_FONT_SIZE, Math.round(value)),
+  );
+}
+
+export function clampCodeFontSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CODE_FONT_SIZE;
+  return Math.max(
+    MIN_CODE_FONT_SIZE,
+    Math.min(MAX_CODE_FONT_SIZE, Math.round(value)),
+  );
+}
+
+export function normalizeAppearanceSettings(raw: unknown): AppearanceSettings {
+  const defaults = defaultAppearanceSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const theme = isThemeMode(obj.theme) ? obj.theme : defaults.theme;
+  const uiFontFamily =
+    validateFontFamilyInput(obj.uiFontFamily) ?? defaults.uiFontFamily;
+  const uiFontSize = isValidUiFontSize(obj.uiFontSize)
+    ? obj.uiFontSize
+    : defaults.uiFontSize;
+  const codeFontFamily =
+    validateFontFamilyInput(obj.codeFontFamily) ?? defaults.codeFontFamily;
+  const codeFontSize = isValidCodeFontSize(obj.codeFontSize)
+    ? obj.codeFontSize
+    : defaults.codeFontSize;
+  return {
+    theme,
+    uiFontFamily,
+    uiFontSize,
+    codeFontFamily,
+    codeFontSize,
+  };
+}
+
+export function validateAppearanceSettings(
+  input: AppearanceSettings,
+): string | null {
+  if (!isThemeMode(input.theme)) {
+    return "Theme must be System, Light, or Dark.";
+  }
+  if (!validateFontFamilyInput(input.uiFontFamily)) {
+    return `Interface font family must be 1–${MAX_FONT_FAMILY_CHARS} safe characters.`;
+  }
+  if (!isValidUiFontSize(input.uiFontSize)) {
+    return `Interface font size must be an integer between ${MIN_UI_FONT_SIZE} and ${MAX_UI_FONT_SIZE}px.`;
+  }
+  if (!validateFontFamilyInput(input.codeFontFamily)) {
+    return `Code font family must be 1–${MAX_FONT_FAMILY_CHARS} safe characters.`;
+  }
+  if (!isValidCodeFontSize(input.codeFontSize)) {
+    return `Code font size must be an integer between ${MIN_CODE_FONT_SIZE} and ${MAX_CODE_FONT_SIZE}px.`;
+  }
+  return null;
+}
+
+export function normalizeAppSettings(raw: unknown): AppSettings {
+  const defaults = defaultAppSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const version =
+    typeof obj.version === "number" &&
+    Number.isInteger(obj.version) &&
+    obj.version >= 1
+      ? obj.version
+      : APP_SETTINGS_VERSION;
+  return {
+    ...obj,
+    version,
+    appearance: normalizeAppearanceSettings(obj.appearance),
+  };
+}
+
+export function appearanceEqual(
+  a: AppearanceSettings,
+  b: AppearanceSettings,
+): boolean {
+  return (
+    a.theme === b.theme &&
+    a.uiFontFamily === b.uiFontFamily &&
+    a.uiFontSize === b.uiFontSize &&
+    a.codeFontFamily === b.codeFontFamily &&
+    a.codeFontSize === b.codeFontSize
+  );
+}
+
+export function resolveUiFontStack(fontFamily: string): string {
+  const valid = validateFontFamilyInput(fontFamily) ?? DEFAULT_UI_FONT_FAMILY;
+  const preset = UI_FONT_PRESETS.find((item) => item.id === valid);
+  if (preset) return preset.cssStack;
+  return `"${valid}", ${UI_FALLBACK_STACK}`;
+}
+
+export function resolveCodeFontStack(fontFamily: string): string {
+  const valid = validateFontFamilyInput(fontFamily) ?? DEFAULT_CODE_FONT_FAMILY;
+  const preset = CODE_FONT_PRESETS.find((item) => item.id === valid);
+  if (preset) return preset.cssStack;
+  return `"${valid}", ${CODE_FALLBACK_STACK}`;
+}
+
+export function isUiFontPreset(id: string): boolean {
+  return UI_FONT_PRESETS.some((item) => item.id === id);
+}
+
+export function isCodeFontPreset(id: string): boolean {
+  return CODE_FONT_PRESETS.some((item) => item.id === id);
+}

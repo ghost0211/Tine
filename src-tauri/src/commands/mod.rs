@@ -4,6 +4,7 @@ pub mod conflict;
 pub mod history;
 pub mod lfs;
 pub mod rebase;
+pub mod settings;
 pub mod submodule;
 pub mod worktree;
 

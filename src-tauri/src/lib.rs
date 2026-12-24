@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod config;
+pub mod settings;
 pub mod state;
 mod watcher;
 
@@ -25,7 +26,26 @@ pub fn run() {
         .setup(|app| {
             match app.path().app_config_dir() {
                 Ok(dir) => {
-                    app.state::<Arc<AppState>>().init_config_store(dir);
+                    let state = app.state::<Arc<AppState>>();
+                    state.init_config_store(dir);
+                    if let Ok(settings_store) = state.settings_store() {
+                        let loaded = settings_store.load();
+                        if let Some(window) = app.get_webview_window("main") {
+                            // Capture the real OS theme BEFORE applying any fixed window theme override,
+                            // so switching from fixed Dark/Light back to System knows the un-overridden OS theme.
+                            if let Ok(os_theme) = window.theme() {
+                                state.set_initial_os_theme(commands::settings::format_tauri_theme(
+                                    os_theme,
+                                ));
+                            }
+                            if let Some(tauri_theme) =
+                                loaded.settings.appearance.theme.to_tauri_theme()
+                                && let Err(err) = window.set_theme(Some(tauri_theme))
+                            {
+                                tracing::debug!("Initial window theme sync skipped: {err}");
+                            }
+                        }
+                    }
                 }
                 Err(err) => {
                     tracing::warn!("Unable to resolve application config directory: {err}");
@@ -40,6 +60,10 @@ pub fn run() {
             commands::config::get_repo_proxy_config,
             commands::config::set_repo_proxy_config,
             commands::config::test_repo_proxy,
+            commands::settings::get_app_settings,
+            commands::settings::update_appearance_settings,
+            commands::settings::reset_appearance_settings,
+            commands::settings::sync_window_theme,
             commands::detect_git_env,
             commands::reveal_repo_path,
             commands::open_repo,
