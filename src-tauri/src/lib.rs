@@ -63,6 +63,8 @@ pub fn run() {
             commands::settings::get_app_settings,
             commands::settings::update_appearance_settings,
             commands::settings::reset_appearance_settings,
+            commands::settings::update_shortcut_settings,
+            commands::settings::reset_shortcut_settings,
             commands::settings::sync_window_theme,
             commands::detect_git_env,
             commands::reveal_repo_path,

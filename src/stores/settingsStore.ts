@@ -1,12 +1,25 @@
 import { create } from "zustand";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  ALL_COMMAND_IDS,
+  COMMAND_DEFINITION_MAP,
+  isKnownCommandId,
+} from "@/commands/commandDefinitions";
+import type { CommandId } from "@/commands/commandTypes";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
   appearanceEqual,
+  computeEffectiveShortcuts,
   defaultAppearanceSettings,
+  defaultShortcutSettings,
   normalizeAppearanceSettings,
+  normalizeShortcutSettings,
+  shortcutsEqual,
   validateAppearanceSettings,
+  validateShortcutBindings,
 } from "@/lib/settingsModel";
+import { isMacShortcutPlatform } from "@/lib/shortcutModel";
+import { formatShortcut, normalizeShortcutString } from "@/lib/shortcutParser";
 import {
   applyAppearanceToDocument,
   detectMediaSystemTheme,
@@ -17,6 +30,7 @@ import type {
   AppSettingsState,
   AppearanceSettings,
   ResolvedTheme,
+  ShortcutSettings,
   ThemeMode,
 } from "@/lib/types";
 
@@ -41,6 +55,14 @@ export interface SettingsPersistenceAdapter {
     clientSeq?: number,
   ) => Promise<AppSettingsState>;
   resetAppearanceSettings: (clientSeq?: number) => Promise<AppSettingsState>;
+  updateShortcutSettings?: (
+    shortcuts: Pick<ShortcutSettings, "bindings">,
+    clientSeq?: number,
+  ) => Promise<AppSettingsState>;
+  resetShortcutSettings?: (
+    commandIds?: readonly string[],
+    clientSeq?: number,
+  ) => Promise<AppSettingsState>;
   syncWindowTheme: (
     theme: ThemeMode,
   ) => Promise<{ systemTheme: ResolvedTheme | null }>;
@@ -53,12 +75,19 @@ const defaultAdapter: SettingsPersistenceAdapter = {
     ipc.updateAppearanceSettings(appearance, clientSeq),
   resetAppearanceSettings: (clientSeq) =>
     ipc.resetAppearanceSettings(clientSeq),
+  updateShortcutSettings: (shortcuts, clientSeq) =>
+    ipc.updateShortcutSettings(shortcuts, clientSeq),
+  resetShortcutSettings: (commandIds, clientSeq) =>
+    ipc.resetShortcutSettings(commandIds, clientSeq),
   syncWindowTheme: (theme) => ipc.syncWindowTheme(theme),
 };
 
 interface SettingsStoreState {
   persisted: AppearanceSettings;
   appearance: AppearanceSettings;
+  persistedShortcuts: ShortcutSettings;
+  shortcuts: ShortcutSettings;
+  effectiveShortcuts: Record<CommandId, string | null>;
   systemTheme: ResolvedTheme;
   resolvedTheme: ResolvedTheme;
   loaded: boolean;
@@ -67,6 +96,10 @@ interface SettingsStoreState {
   canSave: boolean;
   saveDisabledReason: string | null;
   loadNotice: string | null;
+  appearanceSaveStatus: SettingsSaveStatus;
+  appearanceSaveError: string | null;
+  shortcutsSaveStatus: SettingsSaveStatus;
+  shortcutsSaveError: string | null;
   saveStatus: SettingsSaveStatus;
   saveError: string | null;
   settingsOpen: boolean;
@@ -79,8 +112,21 @@ interface SettingsStoreState {
   ) => void;
   setTheme: (theme: ThemeMode) => void;
   resetAppearance: () => Promise<void>;
+  setCommandShortcut: (
+    commandId: CommandId,
+    shortcut: string,
+    options?: { unbindCommandIds?: readonly CommandId[] },
+  ) => void;
+  clearCommandShortcut: (commandId: CommandId) => void;
+  resetCommandShortcut: (
+    commandId: CommandId,
+    options?: { unbindCommandIds?: readonly CommandId[] },
+  ) => void;
+  resetAllShortcuts: () => Promise<void>;
   retrySave: () => Promise<void>;
   revertToPersisted: () => void;
+  revertAppearanceToPersisted: () => void;
+  revertShortcutsToPersisted: () => void;
   setSystemTheme: (next: ResolvedTheme) => void;
   openSettings: (category?: SettingsCategoryId) => void;
   closeSettings: () => void;
@@ -90,21 +136,92 @@ interface SettingsStoreState {
 }
 
 let adapter: SettingsPersistenceAdapter = defaultAdapter;
-let editSeq = 0;
-let persistedSeq = 0;
-let pendingSaveMode: "update" | "reset" | null = null;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Shared monotonic sequence sent to Rust across ALL settings partitions.
+let dispatchSeq = 0;
+
+// Independent per-partition edit trackers coordinated by a single save queue.
+let appearanceEditSeq = 0;
+let appearancePersistedSeq = 0;
+let appearancePending: "update" | "reset" | null = null;
+let appearanceTimer: ReturnType<typeof setTimeout> | null = null;
+
+let shortcutsEditSeq = 0;
+let shortcutsPersistedSeq = 0;
+let shortcutsPending: "update" | "reset" | null = null;
+let shortcutsTimer: ReturnType<typeof setTimeout> | null = null;
+
 let inFlightPromise: Promise<void> | null = null;
 let windowSyncSeq = 0;
 let syncingWindowOverride = false;
 let systemThemeUnsubscribe: (() => void) | null = null;
 let systemThemeSubscriberCount = 0;
 
-function clearSaveTimer() {
-  if (saveTimer !== null) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
+function clearAppearanceTimer() {
+  if (appearanceTimer !== null) {
+    clearTimeout(appearanceTimer);
+    appearanceTimer = null;
   }
+}
+
+function clearShortcutsTimer() {
+  if (shortcutsTimer !== null) {
+    clearTimeout(shortcutsTimer);
+    shortcutsTimer = null;
+  }
+}
+
+function deriveAggregateSaveState(
+  appearanceStatus: SettingsSaveStatus,
+  appearanceError: string | null,
+  shortcutsStatus: SettingsSaveStatus,
+  shortcutsError: string | null,
+): { saveStatus: SettingsSaveStatus; saveError: string | null } {
+  // Never allow one partition's success to mask the other partition's failure.
+  if (appearanceStatus === "error" || shortcutsStatus === "error") {
+    const messages = [appearanceError, shortcutsError].filter(
+      (msg): msg is string => Boolean(msg),
+    );
+    const unique = [...new Set(messages)];
+    return {
+      saveStatus: "error",
+      saveError: unique.length > 0 ? unique.join(" ") : "Failed to save settings.",
+    };
+  }
+  if (appearanceStatus === "saving" || shortcutsStatus === "saving") {
+    return { saveStatus: "saving", saveError: null };
+  }
+  if (appearanceStatus === "saved" || shortcutsStatus === "saved") {
+    return { saveStatus: "saved", saveError: null };
+  }
+  return { saveStatus: "idle", saveError: null };
+}
+
+function setPartitionSaveState(patch: {
+  appearanceSaveStatus?: SettingsSaveStatus;
+  appearanceSaveError?: string | null;
+  shortcutsSaveStatus?: SettingsSaveStatus;
+  shortcutsSaveError?: string | null;
+}) {
+  useSettingsStore.setState((state) => {
+    const aStatus = patch.appearanceSaveStatus ?? state.appearanceSaveStatus;
+    const aError =
+      patch.appearanceSaveError !== undefined
+        ? patch.appearanceSaveError
+        : state.appearanceSaveError;
+    const sStatus = patch.shortcutsSaveStatus ?? state.shortcutsSaveStatus;
+    const sError =
+      patch.shortcutsSaveError !== undefined
+        ? patch.shortcutsSaveError
+        : state.shortcutsSaveError;
+    return {
+      appearanceSaveStatus: aStatus,
+      appearanceSaveError: aError,
+      shortcutsSaveStatus: sStatus,
+      shortcutsSaveError: sError,
+      ...deriveAggregateSaveState(aStatus, aError, sStatus, sError),
+    };
+  });
 }
 
 async function syncNativeWindowTheme(
@@ -112,25 +229,19 @@ async function syncNativeWindowTheme(
   previousMode: ThemeMode | null,
 ): Promise<void> {
   if (!adapter.isDesktop()) return;
-  // Avoid touching native GTK/OS theme at initial load when already following System.
   if (previousMode === null && mode === "system") return;
   const seq = ++windowSyncSeq;
-  // Only block self-triggered theme events when applying a fixed override.
-  // When returning to System, allow onThemeChanged / matchMedia to deliver the real OS theme.
   const isFixedOverride = mode !== "system";
-  if (isFixedOverride) {
-    syncingWindowOverride = true;
-  } else {
-    syncingWindowOverride = false;
-  }
+  syncingWindowOverride = isFixedOverride;
   try {
     const result = await adapter.syncWindowTheme(mode);
     if (seq !== windowSyncSeq) return;
     if (mode === "system") {
-      // Allow WebView media queries to settle after set_theme(None),
-      // then reconcile the real OS theme so switching Dark -> System never gets stuck.
       await new Promise<void>((resolve) => {
-        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        if (
+          typeof window !== "undefined" &&
+          typeof window.requestAnimationFrame === "function"
+        ) {
           window.requestAnimationFrame(() => resolve());
         } else {
           setTimeout(resolve, 0);
@@ -156,113 +267,289 @@ async function syncNativeWindowTheme(
   }
 }
 
+function hasReadyPendingWork(): boolean {
+  return (
+    (appearancePending !== null && appearanceTimer === null) ||
+    (shortcutsPending !== null && shortcutsTimer === null)
+  );
+}
+
+async function processAppearanceSave(): Promise<void> {
+  const mode = appearancePending;
+  appearancePending = null;
+  if (!mode) return;
+
+  const capturedEditSeq = appearanceEditSeq;
+  const targetAppearance = { ...useSettingsStore.getState().appearance };
+
+  const validationError = validateAppearanceSettings(targetAppearance);
+  if (validationError) {
+    setPartitionSaveState({
+      appearanceSaveStatus: "error",
+      appearanceSaveError: validationError,
+    });
+    return;
+  }
+
+  if (!useSettingsStore.getState().canSave) {
+    const reason =
+      useSettingsStore.getState().saveDisabledReason ??
+      "Saving settings is currently disabled.";
+    setPartitionSaveState({
+      appearanceSaveStatus: "error",
+      appearanceSaveError: reason,
+    });
+    return;
+  }
+
+  setPartitionSaveState({
+    appearanceSaveStatus: "saving",
+    appearanceSaveError: null,
+  });
+
+  if (!adapter.isDesktop()) {
+    appearancePersistedSeq = Math.max(appearancePersistedSeq, capturedEditSeq);
+    const isLatest =
+      appearanceEditSeq === capturedEditSeq && appearancePending === null;
+    useSettingsStore.setState((state) => {
+      const aStatus: SettingsSaveStatus = isLatest ? "saved" : "saving";
+      return {
+        persisted: targetAppearance,
+        revision: state.revision + 1,
+        appearanceSaveStatus: aStatus,
+        appearanceSaveError: null,
+        ...deriveAggregateSaveState(
+          aStatus,
+          null,
+          state.shortcutsSaveStatus,
+          state.shortcutsSaveError,
+        ),
+      };
+    });
+    return;
+  }
+
+  const clientSeq = ++dispatchSeq;
+  try {
+    const response =
+      mode === "reset"
+        ? await adapter.resetAppearanceSettings(clientSeq)
+        : await adapter.updateAppearanceSettings(targetAppearance, clientSeq);
+    const savedAppearance = normalizeAppearanceSettings(
+      response.settings.appearance,
+    );
+    const savedShortcuts = normalizeShortcutSettings(
+      response.settings.shortcuts,
+    );
+    appearancePersistedSeq = Math.max(appearancePersistedSeq, capturedEditSeq);
+
+    const isLatestAppearance =
+      appearanceEditSeq === capturedEditSeq && appearancePending === null;
+
+    useSettingsStore.setState((state) => {
+      const nextAppearance = isLatestAppearance
+        ? savedAppearance
+        : state.appearance;
+      const nextResolved = resolveEffectiveTheme(
+        nextAppearance.theme,
+        state.systemTheme,
+      );
+      if (isLatestAppearance) {
+        applyAppearanceToDocument(nextAppearance, nextResolved);
+      }
+      // Never overwrite an active/pending shortcuts preview from an appearance save response.
+      const syncShortcutsPersisted =
+        shortcutsPending === null &&
+        shortcutsTimer === null &&
+        state.shortcutsSaveStatus !== "saving" &&
+        state.shortcutsSaveStatus !== "error";
+      const aStatus: SettingsSaveStatus = isLatestAppearance
+        ? "saved"
+        : "saving";
+      return {
+        persisted: savedAppearance,
+        appearance: nextAppearance,
+        resolvedTheme: nextResolved,
+        ...(syncShortcutsPersisted
+          ? { persistedShortcuts: savedShortcuts }
+          : {}),
+        revision: response.revision,
+        canSave: response.canSave,
+        saveDisabledReason: response.saveDisabledReason,
+        appearanceSaveStatus: aStatus,
+        appearanceSaveError: null,
+        ...deriveAggregateSaveState(
+          aStatus,
+          null,
+          state.shortcutsSaveStatus,
+          state.shortcutsSaveError,
+        ),
+      };
+    });
+  } catch (err) {
+    const appErr = normalizeAppError(err);
+    if (appearanceEditSeq === capturedEditSeq) {
+      setPartitionSaveState({
+        appearanceSaveStatus: "error",
+        appearanceSaveError: appErr.message,
+      });
+    }
+  }
+}
+
+async function processShortcutsSave(): Promise<void> {
+  const mode = shortcutsPending;
+  shortcutsPending = null;
+  if (!mode) return;
+
+  const capturedEditSeq = shortcutsEditSeq;
+  const targetBindings = { ...useSettingsStore.getState().shortcuts.bindings };
+
+  const validationError = validateShortcutBindings(targetBindings);
+  if (validationError) {
+    setPartitionSaveState({
+      shortcutsSaveStatus: "error",
+      shortcutsSaveError: validationError,
+    });
+    return;
+  }
+
+  if (!useSettingsStore.getState().canSave) {
+    const reason =
+      useSettingsStore.getState().saveDisabledReason ??
+      "Saving settings is currently disabled.";
+    setPartitionSaveState({
+      shortcutsSaveStatus: "error",
+      shortcutsSaveError: reason,
+    });
+    return;
+  }
+
+  setPartitionSaveState({
+    shortcutsSaveStatus: "saving",
+    shortcutsSaveError: null,
+  });
+
+  if (!adapter.isDesktop() || !adapter.updateShortcutSettings) {
+    shortcutsPersistedSeq = Math.max(shortcutsPersistedSeq, capturedEditSeq);
+    const isLatest =
+      shortcutsEditSeq === capturedEditSeq && shortcutsPending === null;
+    useSettingsStore.setState((state) => {
+      const sStatus: SettingsSaveStatus = isLatest ? "saved" : "saving";
+      return {
+        persistedShortcuts: { bindings: targetBindings },
+        revision: state.revision + 1,
+        shortcutsSaveStatus: sStatus,
+        shortcutsSaveError: null,
+        ...deriveAggregateSaveState(
+          state.appearanceSaveStatus,
+          state.appearanceSaveError,
+          sStatus,
+          null,
+        ),
+      };
+    });
+    return;
+  }
+
+  const clientSeq = ++dispatchSeq;
+  try {
+    const response =
+      mode === "reset" && adapter.resetShortcutSettings
+        ? await adapter.resetShortcutSettings(ALL_COMMAND_IDS, clientSeq)
+        : await adapter.updateShortcutSettings(
+            { bindings: targetBindings },
+            clientSeq,
+          );
+    const savedShortcuts = normalizeShortcutSettings(
+      response.settings.shortcuts,
+    );
+    const savedAppearance = normalizeAppearanceSettings(
+      response.settings.appearance,
+    );
+    shortcutsPersistedSeq = Math.max(shortcutsPersistedSeq, capturedEditSeq);
+
+    const isLatestShortcuts =
+      shortcutsEditSeq === capturedEditSeq && shortcutsPending === null;
+
+    useSettingsStore.setState((state) => {
+      const nextShortcuts = isLatestShortcuts ? savedShortcuts : state.shortcuts;
+      const syncAppearancePersisted =
+        appearancePending === null &&
+        appearanceTimer === null &&
+        state.appearanceSaveStatus !== "saving" &&
+        state.appearanceSaveStatus !== "error";
+      const sStatus: SettingsSaveStatus = isLatestShortcuts
+        ? "saved"
+        : "saving";
+      return {
+        persistedShortcuts: savedShortcuts,
+        shortcuts: nextShortcuts,
+        effectiveShortcuts: computeEffectiveShortcuts(nextShortcuts),
+        ...(syncAppearancePersisted ? { persisted: savedAppearance } : {}),
+        revision: response.revision,
+        canSave: response.canSave,
+        saveDisabledReason: response.saveDisabledReason,
+        shortcutsSaveStatus: sStatus,
+        shortcutsSaveError: null,
+        ...deriveAggregateSaveState(
+          state.appearanceSaveStatus,
+          state.appearanceSaveError,
+          sStatus,
+          null,
+        ),
+      };
+    });
+  } catch (err) {
+    const appErr = normalizeAppError(err);
+    if (shortcutsEditSeq === capturedEditSeq) {
+      setPartitionSaveState({
+        shortcutsSaveStatus: "error",
+        shortcutsSaveError: appErr.message,
+      });
+    }
+  }
+}
+
 async function drainSaveQueue(): Promise<void> {
   if (inFlightPromise) {
     await inFlightPromise;
+    if (hasReadyPendingWork()) {
+      await drainSaveQueue();
+    }
     return;
   }
 
   const run = async () => {
-    while (pendingSaveMode !== null) {
-      const mode = pendingSaveMode;
-      pendingSaveMode = null;
-      const targetSeq = editSeq;
-      const targetAppearance = { ...useSettingsStore.getState().appearance };
-
-      const validationError = validateAppearanceSettings(targetAppearance);
-      if (validationError) {
-        useSettingsStore.setState({
-          saveStatus: "error",
-          saveError: validationError,
-        });
-        return;
+    while (hasReadyPendingWork()) {
+      if (appearancePending !== null && appearanceTimer === null) {
+        await processAppearanceSave();
       }
-
-      if (!useSettingsStore.getState().canSave) {
-        const reason =
-          useSettingsStore.getState().saveDisabledReason ??
-          "Saving settings is currently disabled.";
-        useSettingsStore.setState({
-          saveStatus: "error",
-          saveError: reason,
-        });
-        return;
-      }
-
-      useSettingsStore.setState({ saveStatus: "saving", saveError: null });
-
-      if (!adapter.isDesktop()) {
-        persistedSeq = Math.max(persistedSeq, targetSeq);
-        useSettingsStore.setState((state) => ({
-          persisted: targetAppearance,
-          revision: state.revision + 1,
-          saveStatus: persistedSeq === editSeq ? "saved" : "saving",
-          saveError: null,
-        }));
-        continue;
-      }
-
-      try {
-        const response =
-          mode === "reset"
-            ? await adapter.resetAppearanceSettings(targetSeq)
-            : await adapter.updateAppearanceSettings(targetAppearance, targetSeq);
-        const savedAppearance = normalizeAppearanceSettings(
-          response.settings.appearance,
-        );
-        persistedSeq = Math.max(persistedSeq, targetSeq);
-
-        // Only update live appearance if no newer user edit arrived while saving.
-        const isLatest = editSeq === targetSeq && pendingSaveMode === null;
-        useSettingsStore.setState((state) => {
-          const nextAppearance = isLatest ? savedAppearance : state.appearance;
-          const nextResolved = resolveEffectiveTheme(
-            nextAppearance.theme,
-            state.systemTheme,
-          );
-          if (isLatest) {
-            applyAppearanceToDocument(nextAppearance, nextResolved);
-          }
-          return {
-            persisted: savedAppearance,
-            appearance: nextAppearance,
-            resolvedTheme: nextResolved,
-            revision: response.revision,
-            canSave: response.canSave,
-            saveDisabledReason: response.saveDisabledReason,
-            saveStatus: isLatest ? "saved" : "saving",
-            saveError: null,
-          };
-        });
-      } catch (err) {
-        const appErr = normalizeAppError(err);
-        // Stop draining on failure unless another edit explicitly re-queued a save.
-        if (editSeq === targetSeq) {
-          useSettingsStore.setState({
-            saveStatus: "error",
-            saveError: appErr.message,
-          });
-        }
+      if (shortcutsPending !== null && shortcutsTimer === null) {
+        await processShortcutsSave();
       }
     }
   };
 
   inFlightPromise = run().finally(() => {
     inFlightPromise = null;
-    if (pendingSaveMode !== null && saveTimer === null) {
+    if (hasReadyPendingWork()) {
       void drainSaveQueue();
     }
   });
   await inFlightPromise;
 }
 
-function enqueueSave(mode: "update" | "reset", debounceMs = 0): void {
-  pendingSaveMode = mode;
-  clearSaveTimer();
+function enqueueAppearanceSave(mode: "update" | "reset", debounceMs = 0): void {
+  appearancePending = mode;
+  clearAppearanceTimer();
   if (debounceMs > 0) {
-    useSettingsStore.setState({ saveStatus: "saving", saveError: null });
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
+    setPartitionSaveState({
+      appearanceSaveStatus: "saving",
+      appearanceSaveError: null,
+    });
+    appearanceTimer = setTimeout(() => {
+      appearanceTimer = null;
       void drainSaveQueue();
     }, debounceMs);
   } else {
@@ -270,12 +557,39 @@ function enqueueSave(mode: "update" | "reset", debounceMs = 0): void {
   }
 }
 
+function enqueueShortcutsSave(mode: "update" | "reset", debounceMs = 0): void {
+  shortcutsPending = mode;
+  clearShortcutsTimer();
+  if (debounceMs > 0) {
+    setPartitionSaveState({
+      shortcutsSaveStatus: "saving",
+      shortcutsSaveError: null,
+    });
+    shortcutsTimer = setTimeout(() => {
+      shortcutsTimer = null;
+      void drainSaveQueue();
+    }, debounceMs);
+  } else {
+    void drainSaveQueue();
+  }
+}
+
+function cloneBindings(
+  bindings: Readonly<Record<string, string | null>>,
+): Record<string, string | null> {
+  return { ...bindings };
+}
+
 const initialSystemTheme = detectMediaSystemTheme();
 const initialAppearance = defaultAppearanceSettings();
+const initialShortcuts = defaultShortcutSettings();
 
 export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   persisted: initialAppearance,
   appearance: initialAppearance,
+  persistedShortcuts: initialShortcuts,
+  shortcuts: initialShortcuts,
+  effectiveShortcuts: computeEffectiveShortcuts(initialShortcuts),
   systemTheme: initialSystemTheme,
   resolvedTheme: resolveEffectiveTheme(
     initialAppearance.theme,
@@ -287,6 +601,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   canSave: true,
   saveDisabledReason: null,
   loadNotice: null,
+  appearanceSaveStatus: "idle",
+  appearanceSaveError: null,
+  shortcutsSaveStatus: "idle",
+  shortcutsSaveError: null,
   saveStatus: "idle",
   saveError: null,
   settingsOpen: false,
@@ -299,7 +617,12 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
 
     const currentSystem = detectMediaSystemTheme();
     if (!adapter.isDesktop()) {
-      const appearance = get().loaded ? get().appearance : defaultAppearanceSettings();
+      const appearance = get().loaded
+        ? get().appearance
+        : defaultAppearanceSettings();
+      const shortcuts = get().loaded
+        ? get().shortcuts
+        : defaultShortcutSettings();
       const resolvedTheme = resolveEffectiveTheme(
         appearance.theme,
         currentSystem,
@@ -308,6 +631,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       set({
         persisted: appearance,
         appearance,
+        persistedShortcuts: shortcuts,
+        shortcuts,
+        effectiveShortcuts: computeEffectiveShortcuts(shortcuts),
         systemTheme: currentSystem,
         resolvedTheme,
         loaded: true,
@@ -322,11 +648,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     try {
       const state = await adapter.getAppSettings(reload);
       // WebView reloads reset JS globals while the Rust store stays alive.
-      editSeq = Math.max(editSeq, state.lastClientSeq);
+      dispatchSeq = Math.max(dispatchSeq, state.lastClientSeq);
       const appearance = normalizeAppearanceSettings(state.settings.appearance);
-      // When Rust setup already applied a fixed Light/Dark window override before JS loaded,
-      // matchMedia reflects the overridden window theme rather than the OS theme. Prefer the
-      // un-overridden OS theme captured by Rust before set_theme() ran.
+      const shortcuts = normalizeShortcutSettings(state.settings.shortcuts);
       const nativeOsTheme =
         state.systemTheme === "dark" || state.systemTheme === "light"
           ? state.systemTheme
@@ -343,6 +667,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       set({
         persisted: appearance,
         appearance,
+        persistedShortcuts: shortcuts,
+        shortcuts,
+        effectiveShortcuts: computeEffectiveShortcuts(shortcuts),
         systemTheme: effectiveSystemTheme,
         resolvedTheme,
         loaded: true,
@@ -351,6 +678,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         canSave: state.canSave,
         saveDisabledReason: state.saveDisabledReason,
         loadNotice: state.notice,
+        appearanceSaveStatus: "idle",
+        appearanceSaveError: null,
+        shortcutsSaveStatus: "idle",
+        shortcutsSaveError: null,
         saveStatus: "idle",
         saveError: null,
       });
@@ -360,11 +691,15 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     } catch (err) {
       const appErr = normalizeAppError(err);
       const fallback = defaultAppearanceSettings();
+      const fallbackShortcuts = defaultShortcutSettings();
       const resolvedTheme = resolveEffectiveTheme(fallback.theme, currentSystem);
       applyAppearanceToDocument(fallback, resolvedTheme);
       set({
         persisted: fallback,
         appearance: fallback,
+        persistedShortcuts: fallbackShortcuts,
+        shortcuts: fallbackShortcuts,
+        effectiveShortcuts: computeEffectiveShortcuts(fallbackShortcuts),
         systemTheme: currentSystem,
         resolvedTheme,
         loaded: true,
@@ -372,6 +707,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         canSave: false,
         saveDisabledReason: appErr.message,
         loadNotice: `Failed to load application settings: ${appErr.message}. Using defaults.`,
+        appearanceSaveStatus: "idle",
+        appearanceSaveError: null,
+        shortcutsSaveStatus: "idle",
+        shortcutsSaveError: null,
         saveStatus: "idle",
         saveError: null,
       });
@@ -387,25 +726,39 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     };
     const validationError = validateAppearanceSettings(next);
     if (validationError) {
-      set({ saveStatus: "error", saveError: validationError });
+      setPartitionSaveState({
+        appearanceSaveStatus: "error",
+        appearanceSaveError: validationError,
+      });
       return;
     }
-    if (appearanceEqual(state.appearance, next) && state.saveStatus !== "error") {
+    if (
+      appearanceEqual(state.appearance, next) &&
+      state.appearanceSaveStatus !== "error"
+    ) {
       return;
     }
 
-    editSeq += 1;
+    appearanceEditSeq += 1;
     const resolvedTheme = resolveEffectiveTheme(next.theme, state.systemTheme);
     applyAppearanceToDocument(next, resolvedTheme);
-    set({
+    set((current) => ({
       appearance: next,
       resolvedTheme,
-      saveError: null,
-    });
+      appearanceSaveError: null,
+      ...deriveAggregateSaveState(
+        current.appearanceSaveStatus === "error"
+          ? "idle"
+          : current.appearanceSaveStatus,
+        null,
+        current.shortcutsSaveStatus,
+        current.shortcutsSaveError,
+      ),
+    }));
     if (next.theme !== previousMode) {
       void syncNativeWindowTheme(next.theme, previousMode);
     }
-    enqueueSave("update", options?.debounceMs ?? 0);
+    enqueueAppearanceSave("update", options?.debounceMs ?? 0);
   },
 
   setTheme: (theme) => {
@@ -416,7 +769,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     const state = get();
     const previousMode = state.appearance.theme;
     const defaults = defaultAppearanceSettings();
-    editSeq += 1;
+    appearanceEditSeq += 1;
     const resolvedTheme = resolveEffectiveTheme(
       defaults.theme,
       state.systemTheme,
@@ -425,44 +778,226 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     set({
       appearance: defaults,
       resolvedTheme,
-      saveError: null,
     });
     if (defaults.theme !== previousMode) {
       void syncNativeWindowTheme(defaults.theme, previousMode);
     }
-    enqueueSave("reset", 0);
+    enqueueAppearanceSave("reset", 0);
+    await drainSaveQueue();
+  },
+
+  setCommandShortcut: (commandId, shortcut, options) => {
+    const def = COMMAND_DEFINITION_MAP.get(commandId);
+    if (!def || !def.allowCustomShortcut) return;
+    const canonical = normalizeShortcutString(shortcut);
+    if (!canonical) {
+      setPartitionSaveState({
+        shortcutsSaveStatus: "error",
+        shortcutsSaveError: `Invalid shortcut '${shortcut}'.`,
+      });
+      return;
+    }
+
+    const state = get();
+    const nextBindings = cloneBindings(state.shortcuts.bindings);
+    if (canonical === def.defaultShortcut) {
+      delete nextBindings[commandId];
+    } else {
+      nextBindings[commandId] = canonical;
+    }
+
+    // Atomically unbind conflicting commands in the same persistence update.
+    for (const otherId of options?.unbindCommandIds ?? []) {
+      if (otherId === commandId) continue;
+      const otherDef = COMMAND_DEFINITION_MAP.get(otherId);
+      if (!otherDef) continue;
+      if (otherDef.defaultShortcut === null) {
+        delete nextBindings[otherId];
+      } else {
+        nextBindings[otherId] = null;
+      }
+    }
+
+    const nextShortcuts: ShortcutSettings = { bindings: nextBindings };
+    if (
+      shortcutsEqual(state.shortcuts, nextShortcuts) &&
+      state.shortcutsSaveStatus !== "error"
+    ) {
+      return;
+    }
+
+    shortcutsEditSeq += 1;
+    set({
+      shortcuts: nextShortcuts,
+      effectiveShortcuts: computeEffectiveShortcuts(nextShortcuts),
+    });
+    enqueueShortcutsSave("update", 0);
+  },
+
+  clearCommandShortcut: (commandId) => {
+    const def = COMMAND_DEFINITION_MAP.get(commandId);
+    if (!def || !def.allowCustomShortcut) return;
+
+    const state = get();
+    const nextBindings = cloneBindings(state.shortcuts.bindings);
+    if (def.defaultShortcut === null) {
+      delete nextBindings[commandId];
+    } else {
+      nextBindings[commandId] = null;
+    }
+
+    const nextShortcuts: ShortcutSettings = { bindings: nextBindings };
+    if (
+      shortcutsEqual(state.shortcuts, nextShortcuts) &&
+      state.shortcutsSaveStatus !== "error"
+    ) {
+      return;
+    }
+
+    shortcutsEditSeq += 1;
+    set({
+      shortcuts: nextShortcuts,
+      effectiveShortcuts: computeEffectiveShortcuts(nextShortcuts),
+    });
+    enqueueShortcutsSave("update", 0);
+  },
+
+  resetCommandShortcut: (commandId, options) => {
+    const def = COMMAND_DEFINITION_MAP.get(commandId);
+    if (!def) return;
+
+    const state = get();
+    const nextBindings = cloneBindings(state.shortcuts.bindings);
+    delete nextBindings[commandId];
+
+    for (const otherId of options?.unbindCommandIds ?? []) {
+      if (otherId === commandId) continue;
+      const otherDef = COMMAND_DEFINITION_MAP.get(otherId);
+      if (!otherDef) continue;
+      if (otherDef.defaultShortcut === null) {
+        delete nextBindings[otherId];
+      } else {
+        nextBindings[otherId] = null;
+      }
+    }
+
+    const nextShortcuts: ShortcutSettings = { bindings: nextBindings };
+    if (
+      shortcutsEqual(state.shortcuts, nextShortcuts) &&
+      state.shortcutsSaveStatus !== "error"
+    ) {
+      return;
+    }
+
+    shortcutsEditSeq += 1;
+    set({
+      shortcuts: nextShortcuts,
+      effectiveShortcuts: computeEffectiveShortcuts(nextShortcuts),
+    });
+    enqueueShortcutsSave("update", 0);
+  },
+
+  resetAllShortcuts: async () => {
+    const state = get();
+    // Preserve unrecognized future command IDs while restoring all known commands to defaults.
+    const nextBindings: Record<string, string | null> = {};
+    for (const [id, value] of Object.entries(state.shortcuts.bindings)) {
+      if (!isKnownCommandId(id)) {
+        nextBindings[id] = value;
+      }
+    }
+    const nextShortcuts: ShortcutSettings = { bindings: nextBindings };
+    shortcutsEditSeq += 1;
+    set({
+      shortcuts: nextShortcuts,
+      effectiveShortcuts: computeEffectiveShortcuts(nextShortcuts),
+    });
+    enqueueShortcutsSave("reset", 0);
     await drainSaveQueue();
   },
 
   retrySave: async () => {
-    clearSaveTimer();
-    editSeq += 1;
-    pendingSaveMode = "update";
+    clearAppearanceTimer();
+    clearShortcutsTimer();
+    const state = get();
+    const retryAppearance =
+      state.appearanceSaveStatus === "error" ||
+      !appearanceEqual(state.appearance, state.persisted);
+    const retryShortcuts =
+      state.shortcutsSaveStatus === "error" ||
+      !shortcutsEqual(state.shortcuts, state.persistedShortcuts);
+
+    if (retryAppearance) {
+      appearanceEditSeq += 1;
+      appearancePending = "update";
+    }
+    if (retryShortcuts) {
+      shortcutsEditSeq += 1;
+      shortcutsPending = "update";
+    }
+    if (!retryAppearance && !retryShortcuts) {
+      appearanceEditSeq += 1;
+      appearancePending = "update";
+    }
     await drainSaveQueue();
   },
 
-  revertToPersisted: () => {
-    clearSaveTimer();
-    pendingSaveMode = null;
+  revertAppearanceToPersisted: () => {
+    clearAppearanceTimer();
+    appearancePending = null;
     const state = get();
     const previousMode = state.appearance.theme;
     const restored = { ...state.persisted };
-    editSeq += 1;
-    persistedSeq = editSeq;
+    appearanceEditSeq += 1;
+    appearancePersistedSeq = appearanceEditSeq;
     const resolvedTheme = resolveEffectiveTheme(
       restored.theme,
       state.systemTheme,
     );
     applyAppearanceToDocument(restored, resolvedTheme);
-    set({
+    set((current) => ({
       appearance: restored,
       resolvedTheme,
-      saveStatus: "idle",
-      saveError: null,
-    });
+      appearanceSaveStatus: "idle",
+      appearanceSaveError: null,
+      ...deriveAggregateSaveState(
+        "idle",
+        null,
+        current.shortcutsSaveStatus,
+        current.shortcutsSaveError,
+      ),
+    }));
     if (restored.theme !== previousMode) {
       void syncNativeWindowTheme(restored.theme, previousMode);
     }
+  },
+
+  revertShortcutsToPersisted: () => {
+    clearShortcutsTimer();
+    shortcutsPending = null;
+    const state = get();
+    const restored: ShortcutSettings = {
+      bindings: cloneBindings(state.persistedShortcuts.bindings),
+    };
+    shortcutsEditSeq += 1;
+    shortcutsPersistedSeq = shortcutsEditSeq;
+    set((current) => ({
+      shortcuts: restored,
+      effectiveShortcuts: computeEffectiveShortcuts(restored),
+      shortcutsSaveStatus: "idle",
+      shortcutsSaveError: null,
+      ...deriveAggregateSaveState(
+        current.appearanceSaveStatus,
+        current.appearanceSaveError,
+        "idle",
+        null,
+      ),
+    }));
+  },
+
+  revertToPersisted: () => {
+    get().revertAppearanceToPersisted();
+    get().revertShortcutsToPersisted();
   },
 
   setSystemTheme: (next) => {
@@ -493,12 +1028,14 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   clearLoadNotice: () => set({ loadNotice: null }),
 
   flushPendingSave: async () => {
-    if (saveTimer !== null) {
-      clearSaveTimer();
+    const hadTimers = appearanceTimer !== null || shortcutsTimer !== null;
+    clearAppearanceTimer();
+    clearShortcutsTimer();
+    if (hadTimers || hasReadyPendingWork()) {
       await drainSaveQueue();
     } else if (inFlightPromise) {
       await inFlightPromise;
-      if (pendingSaveMode !== null) {
+      if (hasReadyPendingWork()) {
         await drainSaveQueue();
       }
     }
@@ -506,8 +1043,42 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
 }));
 
 /**
+ * Subscribe to the live formatted shortcut label for a command (e.g. `Ctrl+R` or `⌘R`).
+ * Returns `null` when the command is unbound.
+ */
+export function useCommandShortcutLabel(
+  commandId: CommandId,
+  mac = isMacShortcutPlatform(),
+): string | null {
+  const canonical = useSettingsStore((s) => s.effectiveShortcuts[commandId]);
+  return formatShortcut(canonical, mac);
+}
+
+/**
+ * Imperatively read the current formatted shortcut label for a command
+ * (used in non-React contexts such as watcher warnings).
+ */
+export function getFormattedCommandShortcut(
+  commandId: CommandId,
+  mac = isMacShortcutPlatform(),
+): string | null {
+  const canonical = useSettingsStore.getState().effectiveShortcuts[commandId];
+  return formatShortcut(canonical, mac);
+}
+
+/**
+ * Format a tooltip combining a base label with the live shortcut when bound.
+ * Example: `formatShortcutTitle("Refresh", "repository.refresh")` -> `"Refresh (Ctrl+R)"` or `"Refresh"`.
+ */
+export function formatWithShortcut(
+  label: string,
+  shortcutLabel: string | null,
+): string {
+  return shortcutLabel ? `${label} (${shortcutLabel})` : label;
+}
+
+/**
  * Ref-counted OS theme subscription safe for React StrictMode double mounts.
- * Ensures at most one active matchMedia + Tauri onThemeChanged listener exists.
  */
 export function attachSystemThemeListener(): () => void {
   systemThemeSubscriberCount += 1;
@@ -553,11 +1124,16 @@ export function __setSettingsAdapterForTests(
 export function __resetSettingsStoreForTests(
   systemTheme: ResolvedTheme = "dark",
 ): void {
-  clearSaveTimer();
-  pendingSaveMode = null;
+  clearAppearanceTimer();
+  clearShortcutsTimer();
+  appearancePending = null;
+  shortcutsPending = null;
   inFlightPromise = null;
-  editSeq = 0;
-  persistedSeq = 0;
+  dispatchSeq = 0;
+  appearanceEditSeq = 0;
+  appearancePersistedSeq = 0;
+  shortcutsEditSeq = 0;
+  shortcutsPersistedSeq = 0;
   windowSyncSeq = 0;
   syncingWindowOverride = false;
   if (systemThemeUnsubscribe) {
@@ -566,9 +1142,13 @@ export function __resetSettingsStoreForTests(
   }
   systemThemeSubscriberCount = 0;
   const defaults = defaultAppearanceSettings();
+  const defaultShortcuts = defaultShortcutSettings();
   useSettingsStore.setState({
     persisted: defaults,
     appearance: defaults,
+    persistedShortcuts: defaultShortcuts,
+    shortcuts: defaultShortcuts,
+    effectiveShortcuts: computeEffectiveShortcuts(defaultShortcuts),
     systemTheme,
     resolvedTheme: resolveEffectiveTheme(defaults.theme, systemTheme),
     loaded: false,
@@ -577,6 +1157,10 @@ export function __resetSettingsStoreForTests(
     canSave: true,
     saveDisabledReason: null,
     loadNotice: null,
+    appearanceSaveStatus: "idle",
+    appearanceSaveError: null,
+    shortcutsSaveStatus: "idle",
+    shortcutsSaveError: null,
     saveStatus: "idle",
     saveError: null,
     settingsOpen: false,

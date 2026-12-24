@@ -4,6 +4,7 @@ import type {
   AppError,
   AppSettingsState,
   AppearanceSettings,
+  ShortcutSettings,
   BlameRequest,
   BlameResult,
   CommandLogEntry,
@@ -976,6 +977,24 @@ export const ipc = {
 
   resetAppearanceSettings: (clientSeq?: number): Promise<AppSettingsState> =>
     call<AppSettingsState>("reset_appearance_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
+  updateShortcutSettings: (
+    shortcuts: Pick<ShortcutSettings, "bindings">,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_shortcut_settings", {
+      shortcuts: { bindings: shortcuts.bindings },
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetShortcutSettings: (
+    commandIds?: readonly string[],
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_shortcut_settings", {
+      commandIds: commandIds ? [...commandIds] : null,
       clientSeq: clientSeq ?? null,
     }),
 

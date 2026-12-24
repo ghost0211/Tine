@@ -1913,9 +1913,15 @@ export interface AppearanceSettings {
   codeFontSize: number;
 }
 
+export interface ShortcutSettings {
+  bindings: Record<string, string | null>;
+  [key: string]: unknown;
+}
+
 export interface AppSettings {
   version: number;
   appearance: AppearanceSettings;
+  shortcuts?: ShortcutSettings;
   [key: string]: unknown;
 }
 

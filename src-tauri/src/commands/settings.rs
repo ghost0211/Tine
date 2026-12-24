@@ -4,7 +4,9 @@ use serde::Serialize;
 use tauri::State;
 use tine_git::error::{GitError, SerializableError};
 
-use crate::settings::{AppSettingsState, AppearanceUpdateInput, SettingsError, ThemeMode};
+use crate::settings::{
+    AppSettingsState, AppearanceUpdateInput, SettingsError, ShortcutsUpdateInput, ThemeMode,
+};
 use crate::state::AppState;
 
 fn map_settings_error(err: SettingsError) -> SerializableError {
@@ -78,6 +80,36 @@ pub async fn reset_appearance_settings(
         .settings_store()
         .map_err(|err| err.to_serializable())?;
     tokio::task::spawn_blocking(move || store.reset_appearance(client_seq))
+        .await
+        .map_err(|err| GitError::Internal(err.to_string()).to_serializable())?
+        .map_err(map_settings_error)
+}
+
+#[tauri::command]
+pub async fn update_shortcut_settings(
+    state: State<'_, Arc<AppState>>,
+    shortcuts: ShortcutsUpdateInput,
+    client_seq: Option<u64>,
+) -> Result<AppSettingsState, SerializableError> {
+    let store = state
+        .settings_store()
+        .map_err(|err| err.to_serializable())?;
+    tokio::task::spawn_blocking(move || store.update_shortcuts(&shortcuts, client_seq))
+        .await
+        .map_err(|err| GitError::Internal(err.to_string()).to_serializable())?
+        .map_err(map_settings_error)
+}
+
+#[tauri::command]
+pub async fn reset_shortcut_settings(
+    state: State<'_, Arc<AppState>>,
+    command_ids: Option<Vec<String>>,
+    client_seq: Option<u64>,
+) -> Result<AppSettingsState, SerializableError> {
+    let store = state
+        .settings_store()
+        .map_err(|err| err.to_serializable())?;
+    tokio::task::spawn_blocking(move || store.reset_shortcuts(command_ids.as_deref(), client_seq))
         .await
         .map_err(|err| GitError::Internal(err.to_string()).to_serializable())?
         .map_err(map_settings_error)

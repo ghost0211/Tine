@@ -67,6 +67,7 @@ interface UiState {
   commandLogOpen: boolean;
   lastError: AppError | null;
   quickSwitcherOpen: boolean;
+  commandPaletteOpen: boolean;
   repoManagerOpen: boolean;
 
   upsertOpenedRepo: (
@@ -109,6 +110,7 @@ interface UiState {
   toggleCommandLog: () => void;
   setCommandLogOpen: (open: boolean) => void;
   setQuickSwitcherOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   setRepoManagerOpen: (open: boolean) => void;
 }
 
@@ -132,6 +134,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   commandLogOpen: false,
   lastError: null,
   quickSwitcherOpen: false,
+  commandPaletteOpen: false,
   repoManagerOpen: false,
 
   upsertOpenedRepo: (repo, options) => {
@@ -373,5 +376,6 @@ export const useUiStore = create<UiState>((set, get) => ({
   toggleCommandLog: () => set((s) => ({ commandLogOpen: !s.commandLogOpen })),
   setCommandLogOpen: (open) => set({ commandLogOpen: open }),
   setQuickSwitcherOpen: (open) => set({ quickSwitcherOpen: open }),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setRepoManagerOpen: (open) => set({ repoManagerOpen: open }),
 }));

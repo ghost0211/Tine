@@ -24,6 +24,9 @@ pub const MIN_CODE_FONT_SIZE: u16 = 10;
 pub const MAX_CODE_FONT_SIZE: u16 = 24;
 
 pub const MAX_FONT_FAMILY_CHARS: usize = 120;
+pub const MAX_COMMAND_ID_CHARS: usize = 80;
+pub const MAX_SHORTCUT_CHARS: usize = 64;
+pub const MAX_SHORTCUT_BINDINGS: usize = 512;
 
 static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -193,8 +196,254 @@ impl AppearanceUpdateInput {
     }
 }
 
+/// Customizable keyboard shortcut overrides stored in `settings.json`.
+/// Missing command IDs use application defaults; explicit `None` (`null`) unbinds a command.
+/// Unknown keys inside `shortcuts` (including legacy M3 Part 6 fields) are preserved verbatim.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutSettings {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, Option<String>>,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl ShortcutSettings {
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty() && self.extra.is_empty()
+    }
+}
+
+/// Validated update payload sent from the frontend when saving keyboard shortcut overrides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutsUpdateInput {
+    pub bindings: BTreeMap<String, Option<String>>,
+}
+
+pub fn validate_command_id(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Command ID cannot be empty.".into());
+    }
+    if trimmed.chars().count() > MAX_COMMAND_ID_CHARS {
+        return Err(format!(
+            "Command ID exceeds maximum length of {MAX_COMMAND_ID_CHARS} characters."
+        ));
+    }
+    let mut chars = trimmed.chars();
+    let Some(first) = chars.next() else {
+        return Err("Command ID cannot be empty.".into());
+    };
+    if !first.is_ascii_alphanumeric() {
+        return Err(format!("Invalid command ID '{trimmed}'."));
+    }
+    if !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-')) {
+        return Err(format!(
+            "Command ID '{trimmed}' contains unsupported characters."
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn normalize_shortcut_key_token(raw: &str) -> Option<&'static str> {
+    let trimmed = if raw == " " { " " } else { raw.trim() };
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() == 1 {
+        let byte = trimmed.as_bytes()[0];
+        if byte.is_ascii_alphabetic() {
+            const LETTERS: [&str; 26] = [
+                "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
+                "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+            ];
+            return Some(LETTERS[(byte.to_ascii_uppercase() - b'A') as usize]);
+        }
+        if byte.is_ascii_digit() {
+            const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+            return Some(DIGITS[(byte - b'0') as usize]);
+        }
+    }
+
+    match trimmed.to_ascii_lowercase().as_str() {
+        "f1" => Some("F1"),
+        "f2" => Some("F2"),
+        "f3" => Some("F3"),
+        "f4" => Some("F4"),
+        "f5" => Some("F5"),
+        "f6" => Some("F6"),
+        "f7" => Some("F7"),
+        "f8" => Some("F8"),
+        "f9" => Some("F9"),
+        "f10" => Some("F10"),
+        "f11" => Some("F11"),
+        "f12" => Some("F12"),
+        "space" | "spacebar" | " " => Some("Space"),
+        "enter" | "return" => Some("Enter"),
+        "escape" | "esc" => Some("Escape"),
+        "tab" | "iso_left_tab" => Some("Tab"),
+        "backspace" => Some("Backspace"),
+        "delete" | "del" => Some("Delete"),
+        "arrowup" | "up" => Some("ArrowUp"),
+        "arrowdown" | "down" => Some("ArrowDown"),
+        "arrowleft" | "left" => Some("ArrowLeft"),
+        "arrowright" | "right" => Some("ArrowRight"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "pageup" | "pgup" => Some("PageUp"),
+        "pagedown" | "pgdn" => Some("PageDown"),
+        "comma" | "," => Some("Comma"),
+        "period" | "." => Some("Period"),
+        "slash" | "/" => Some("Slash"),
+        "backslash" | "\\" => Some("Backslash"),
+        "semicolon" | ";" => Some("Semicolon"),
+        "quote" | "'" => Some("Quote"),
+        "bracketleft" | "[" => Some("BracketLeft"),
+        "bracketright" | "]" => Some("BracketRight"),
+        "minus" | "-" => Some("Minus"),
+        "equal" | "=" => Some("Equal"),
+        "backquote" | "`" => Some("Backquote"),
+        "numpad0" | "num0" => Some("Numpad0"),
+        "numpad1" | "num1" => Some("Numpad1"),
+        "numpad2" | "num2" => Some("Numpad2"),
+        "numpad3" | "num3" => Some("Numpad3"),
+        "numpad4" | "num4" => Some("Numpad4"),
+        "numpad5" | "num5" => Some("Numpad5"),
+        "numpad6" | "num6" => Some("Numpad6"),
+        "numpad7" | "num7" => Some("Numpad7"),
+        "numpad8" | "num8" => Some("Numpad8"),
+        "numpad9" | "num9" => Some("Numpad9"),
+        "numpadadd" | "num+" => Some("NumpadAdd"),
+        "numpadsubtract" | "num-" => Some("NumpadSubtract"),
+        "numpadmultiply" | "num*" => Some("NumpadMultiply"),
+        "numpaddivide" | "num/" => Some("NumpadDivide"),
+        "numpaddecimal" | "num." => Some("NumpadDecimal"),
+        "numpadenter" | "numenter" => Some("NumpadEnter"),
+        _ => None,
+    }
+}
+
+/// Validates and normalizes a single-chord shortcut string into canonical form
+/// (`Mod+Ctrl+Alt+Shift+Meta+<Key>`). Rejects modifier-only chords, empty segments,
+/// multi-key sequences, and arbitrary strings or scripts.
+pub fn normalize_shortcut_chord(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_SHORTCUT_CHARS {
+        return Err(format!("Invalid shortcut binding '{raw}'."));
+    }
+
+    let mut tokens: Vec<&str> = Vec::new();
+    let bytes = trimmed.as_bytes();
+    let mut cursor = 0usize;
+    while cursor < bytes.len() {
+        let rest = &trimmed[cursor..];
+        if rest.len() >= 4
+            && rest[..4].eq_ignore_ascii_case("num+")
+            && (rest.len() == 4 || rest.as_bytes()[4] == b'+')
+        {
+            tokens.push("Num+");
+            cursor += 4;
+            if cursor < bytes.len() && bytes[cursor] == b'+' {
+                cursor += 1;
+            }
+            continue;
+        }
+        if let Some(rel_plus) = rest.find('+') {
+            let segment = &rest[..rel_plus];
+            if segment.trim().is_empty() {
+                return Err(format!("Invalid shortcut binding '{raw}'."));
+            }
+            tokens.push(segment);
+            cursor += rel_plus + 1;
+            if cursor == bytes.len() {
+                return Err(format!("Invalid shortcut binding '{raw}'."));
+            }
+        } else {
+            tokens.push(rest);
+            break;
+        }
+    }
+
+    if tokens.is_empty() {
+        return Err(format!("Invalid shortcut binding '{raw}'."));
+    }
+
+    let mut has_mod = false;
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut has_shift = false;
+    let mut has_meta = false;
+    let mut key: Option<&'static str> = None;
+
+    for token in tokens {
+        let cleaned = if token == " " { " " } else { token.trim() };
+        match cleaned.to_ascii_lowercase().as_str() {
+            "mod" | "primary" => has_mod = true,
+            "ctrl" | "control" => has_ctrl = true,
+            "alt" | "option" | "opt" => has_alt = true,
+            "shift" => has_shift = true,
+            "meta" | "cmd" | "command" | "super" | "win" => has_meta = true,
+            _ => {
+                if key.is_some() {
+                    return Err(format!(
+                        "Shortcut '{raw}' cannot contain multiple primary keys."
+                    ));
+                }
+                key =
+                    Some(normalize_shortcut_key_token(cleaned).ok_or_else(|| {
+                        format!("Unsupported key '{cleaned}' in shortcut '{raw}'.")
+                    })?);
+            }
+        }
+    }
+
+    let Some(final_key) = key else {
+        return Err(format!("Shortcut '{raw}' must include a non-modifier key."));
+    };
+
+    let mut parts: Vec<&str> = Vec::with_capacity(6);
+    if has_mod {
+        parts.push("Mod");
+    }
+    if has_ctrl {
+        parts.push("Ctrl");
+    }
+    if has_alt {
+        parts.push("Alt");
+    }
+    if has_shift {
+        parts.push("Shift");
+    }
+    if has_meta {
+        parts.push("Meta");
+    }
+    parts.push(final_key);
+    Ok(parts.join("+"))
+}
+
+impl ShortcutsUpdateInput {
+    pub fn validate(&self) -> Result<BTreeMap<String, Option<String>>, String> {
+        if self.bindings.len() > MAX_SHORTCUT_BINDINGS {
+            return Err(format!(
+                "Shortcut bindings exceed maximum count of {MAX_SHORTCUT_BINDINGS}."
+            ));
+        }
+        let mut normalized = BTreeMap::new();
+        for (raw_id, raw_binding) in &self.bindings {
+            let cmd_id = validate_command_id(raw_id)?;
+            let next_binding = match raw_binding {
+                None => None,
+                Some(chord) => Some(normalize_shortcut_chord(chord)?),
+            };
+            normalized.insert(cmd_id, next_binding);
+        }
+        Ok(normalized)
+    }
+}
+
 /// Top-level application settings persisted in `settings.json`.
-/// Unknown top-level sections and unknown nested keys inside `appearance`
+/// Unknown top-level sections and unknown nested keys inside `appearance` and `shortcuts`
 /// are preserved verbatim for forward compatibility.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -203,6 +452,8 @@ pub struct AppSettings {
     pub version: u32,
     #[serde(default)]
     pub appearance: AppearanceSettings,
+    #[serde(default, skip_serializing_if = "ShortcutSettings::is_empty")]
+    pub shortcuts: ShortcutSettings,
     #[serde(flatten, default)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -212,6 +463,7 @@ impl Default for AppSettings {
         Self {
             version: APP_SETTINGS_VERSION,
             appearance: AppearanceSettings::default(),
+            shortcuts: ShortcutSettings::default(),
             extra: BTreeMap::new(),
         }
     }
@@ -330,6 +582,60 @@ fn parse_appearance_object(
     appearance
 }
 
+fn parse_shortcuts_object(
+    map: &Map<String, Value>,
+    warnings: &mut Vec<String>,
+) -> ShortcutSettings {
+    let mut shortcuts = ShortcutSettings::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "bindings" => match value.as_object() {
+                Some(bindings_map) => {
+                    for (raw_id, raw_val) in bindings_map {
+                        if shortcuts.bindings.len() >= MAX_SHORTCUT_BINDINGS {
+                            warnings.push(format!(
+                                "shortcuts.bindings exceeded {MAX_SHORTCUT_BINDINGS} entries; extra entries were ignored."
+                            ));
+                            break;
+                        }
+                        let Ok(cmd_id) = validate_command_id(raw_id) else {
+                            warnings
+                                .push(format!("Ignored invalid shortcut command ID '{raw_id}'."));
+                            continue;
+                        };
+                        if raw_val.is_null() {
+                            shortcuts.bindings.insert(cmd_id, None);
+                        } else if let Some(chord) = raw_val.as_str() {
+                            match normalize_shortcut_chord(chord) {
+                                Ok(canonical) => {
+                                    shortcuts.bindings.insert(cmd_id, Some(canonical));
+                                }
+                                Err(_) => {
+                                    warnings.push(format!(
+                                        "Invalid shortcut binding for '{cmd_id}' was ignored and reverted to default."
+                                    ));
+                                }
+                            }
+                        } else {
+                            warnings.push(format!(
+                                "Invalid shortcut value for '{cmd_id}' was ignored and reverted to default."
+                            ));
+                        }
+                    }
+                }
+                None => {
+                    warnings
+                        .push("shortcuts.bindings was not a JSON object and was ignored.".into());
+                }
+            },
+            _ => {
+                shortcuts.extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    shortcuts
+}
+
 impl AppSettings {
     fn parse_json_str(raw: &str) -> Result<ParseOutcome, String> {
         let value: Value = serde_json::from_str(raw).map_err(|err| err.to_string())?;
@@ -360,6 +666,16 @@ impl AppSettings {
                         warnings.push(
                             "appearance section was not a JSON object and reset to defaults."
                                 .into(),
+                        );
+                    }
+                },
+                "shortcuts" => match val.as_object() {
+                    Some(map) => {
+                        settings.shortcuts = parse_shortcuts_object(map, &mut warnings);
+                    }
+                    None => {
+                        warnings.push(
+                            "shortcuts section was not a JSON object and reset to defaults.".into(),
                         );
                     }
                 },
@@ -666,6 +982,71 @@ impl SettingsStore {
             extra: preserved_extra,
             ..AppearanceSettings::default()
         };
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    /// Validates and atomically updates only `shortcuts.bindings`, preserving
+    /// `appearance`, unknown keys inside `shortcuts`, and all other top-level sections.
+    pub fn update_shortcuts(
+        &self,
+        input: &ShortcutsUpdateInput,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let validated = input.validate().map_err(SettingsError::InvalidInput)?;
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        next.shortcuts.bindings = validated;
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    /// Resets shortcut bindings to defaults while preserving `appearance`,
+    /// unknown keys inside `shortcuts`, and every other top-level section.
+    /// When `command_ids` is provided, only those command IDs are removed so
+    /// unrecognized future command IDs remain intact.
+    pub fn reset_shortcuts(
+        &self,
+        command_ids: Option<&[String]>,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        if let Some(ids) = command_ids {
+            for id in ids {
+                validate_command_id(id).map_err(SettingsError::InvalidInput)?;
+            }
+        }
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        match command_ids {
+            Some(ids) => {
+                for id in ids {
+                    next.shortcuts.bindings.remove(id.trim());
+                }
+            }
+            None => {
+                next.shortcuts.bindings.clear();
+            }
+        }
         self.persist_locked(&mut state, next, client_seq)
     }
 }
@@ -1139,5 +1520,266 @@ mod tests {
         let raw: Value = serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
         assert_eq!(raw["appearance"]["customAppearanceExt"], "keep-me");
         assert_eq!(raw["diff"]["contextLines"], 5);
+    }
+
+    #[test]
+    fn shortcuts_save_reload_unbind_and_preserve_legacy_and_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf());
+        fs::write(
+            store.path(),
+            r#"{
+                "version": 1,
+                "appearance": { "theme": "dark", "uiFontSize": 15 },
+                "shortcuts": {
+                    "openSettings": "Ctrl+,",
+                    "futureNested": { "multiChord": true },
+                    "bindings": {
+                        "future.command": "Mod+Shift+Y"
+                    }
+                },
+                "language": "zh-CN"
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = store.load();
+        assert!(loaded.can_save);
+        assert!(loaded.notice.is_none());
+        assert_eq!(
+            loaded.settings.shortcuts.bindings.get("future.command"),
+            Some(&Some("Mod+Shift+Y".to_string()))
+        );
+        assert_eq!(
+            loaded.settings.shortcuts.extra.get("openSettings"),
+            Some(&serde_json::json!("Ctrl+,"))
+        );
+
+        let mut bindings = loaded.settings.shortcuts.bindings.clone();
+        bindings.insert("repository.refresh".into(), Some("shift+mod+r".into()));
+        bindings.insert("changes.stageSelected".into(), None);
+
+        let saved = store
+            .update_shortcuts(&ShortcutsUpdateInput { bindings }, Some(1))
+            .unwrap();
+        assert_eq!(
+            saved.settings.shortcuts.bindings.get("repository.refresh"),
+            Some(&Some("Mod+Shift+R".to_string()))
+        );
+        assert_eq!(
+            saved
+                .settings
+                .shortcuts
+                .bindings
+                .get("changes.stageSelected"),
+            Some(&None)
+        );
+        assert_eq!(
+            saved.settings.shortcuts.bindings.get("future.command"),
+            Some(&Some("Mod+Shift+Y".to_string()))
+        );
+        // Appearance and legacy/unknown fields untouched
+        assert_eq!(saved.settings.appearance.theme, ThemeMode::Dark);
+        assert_eq!(saved.settings.appearance.ui_font_size, 15);
+
+        let raw: Value = serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert_eq!(raw["shortcuts"]["openSettings"], "Ctrl+,");
+        assert_eq!(raw["shortcuts"]["futureNested"]["multiChord"], true);
+        assert_eq!(
+            raw["shortcuts"]["bindings"]["repository.refresh"],
+            "Mod+Shift+R"
+        );
+        assert!(raw["shortcuts"]["bindings"]["changes.stageSelected"].is_null());
+        assert_eq!(
+            raw["shortcuts"]["bindings"]["future.command"],
+            "Mod+Shift+Y"
+        );
+        assert_eq!(raw["language"], "zh-CN");
+
+        // Reset known command IDs -> preserves unknown command ID, legacy fields, and appearance
+        let known = vec![
+            "repository.refresh".to_string(),
+            "changes.stageSelected".to_string(),
+        ];
+        let after_reset = store.reset_shortcuts(Some(&known), Some(2)).unwrap();
+        assert!(
+            !after_reset
+                .settings
+                .shortcuts
+                .bindings
+                .contains_key("repository.refresh")
+        );
+        assert!(
+            !after_reset
+                .settings
+                .shortcuts
+                .bindings
+                .contains_key("changes.stageSelected")
+        );
+        assert_eq!(
+            after_reset
+                .settings
+                .shortcuts
+                .bindings
+                .get("future.command"),
+            Some(&Some("Mod+Shift+Y".to_string()))
+        );
+        assert_eq!(after_reset.settings.appearance.theme, ThemeMode::Dark);
+        assert_eq!(after_reset.settings.appearance.ui_font_size, 15);
+
+        let reloaded = SettingsStore::new(dir.path().to_path_buf()).load();
+        assert_eq!(reloaded.settings, after_reset.settings);
+    }
+
+    #[test]
+    fn shortcuts_sanitize_invalid_values_on_load_and_reject_unsafe_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf());
+        fs::write(
+            store.path(),
+            r#"{
+                "version": 1,
+                "appearance": { "theme": "light" },
+                "shortcuts": {
+                    "bindings": {
+                        "repository.refresh": "Mod+R",
+                        "bad.chord": "$(rm -rf /)",
+                        "bad.type": 42,
+                        "mod.only": "Ctrl+Shift",
+                        "bad cmd id!": "Mod+K",
+                        "changes.stageSelected": null
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = store.load();
+        assert!(loaded.can_save);
+        assert!(loaded.notice.is_some());
+        assert_eq!(loaded.settings.appearance.theme, ThemeMode::Light);
+        assert_eq!(
+            loaded.settings.shortcuts.bindings.get("repository.refresh"),
+            Some(&Some("Mod+R".to_string()))
+        );
+        assert_eq!(
+            loaded
+                .settings
+                .shortcuts
+                .bindings
+                .get("changes.stageSelected"),
+            Some(&None)
+        );
+        assert!(!loaded.settings.shortcuts.bindings.contains_key("bad.chord"));
+        assert!(!loaded.settings.shortcuts.bindings.contains_key("bad.type"));
+        assert!(!loaded.settings.shortcuts.bindings.contains_key("mod.only"));
+
+        // Non-object shortcuts section degrades gracefully without wiping appearance
+        fs::write(
+            store.path(),
+            r#"{ "version": 1, "appearance": { "theme": "dark" }, "shortcuts": "corrupted" }"#,
+        )
+        .unwrap();
+        let degraded = store.load();
+        assert!(degraded.can_save);
+        assert!(degraded.notice.is_some());
+        assert_eq!(degraded.settings.appearance.theme, ThemeMode::Dark);
+        assert!(degraded.settings.shortcuts.bindings.is_empty());
+
+        // Reject invalid chords and shell injection attempts on update
+        for bad_chord in ["", "Ctrl", "Mod+A+B", "Ctrl+$(whoami)", "Mod+UnknownKey"] {
+            let mut bindings = BTreeMap::new();
+            bindings.insert("repository.refresh".into(), Some(bad_chord.into()));
+            assert!(
+                matches!(
+                    store.update_shortcuts(&ShortcutsUpdateInput { bindings }, None),
+                    Err(SettingsError::InvalidInput(_))
+                ),
+                "expected InvalidInput for '{bad_chord}'"
+            );
+        }
+        let mut bad_id_bindings = BTreeMap::new();
+        bad_id_bindings.insert("bad id; rm -rf".into(), Some("Mod+R".into()));
+        assert!(matches!(
+            store.update_shortcuts(
+                &ShortcutsUpdateInput {
+                    bindings: bad_id_bindings
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn interleaved_appearance_and_shortcuts_share_sequence_and_protect_disk_and_repos_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf());
+        let repo_store = ConfigStore::new(dir.path().to_path_buf());
+        repo_store.save(RepoConfig::default()).unwrap();
+        let repos_before = fs::read_to_string(repo_store.path()).unwrap();
+
+        store.load();
+        store
+            .update_appearance(&sample_input("light", 16, 15), Some(1))
+            .unwrap();
+        let mut bindings = BTreeMap::new();
+        bindings.insert("repository.refresh".into(), Some("Mod+R".into()));
+        let after_shortcuts = store
+            .update_shortcuts(
+                &ShortcutsUpdateInput {
+                    bindings: bindings.clone(),
+                },
+                Some(2),
+            )
+            .unwrap();
+        assert_eq!(after_shortcuts.last_client_seq, 2);
+        assert_eq!(after_shortcuts.settings.appearance.theme, ThemeMode::Light);
+        assert_eq!(
+            after_shortcuts
+                .settings
+                .shortcuts
+                .bindings
+                .get("repository.refresh"),
+            Some(&Some("Mod+R".to_string()))
+        );
+
+        // Stale seq 1 from appearance must NOT overwrite seq 2 state
+        let stale = store
+            .update_appearance(&sample_input("dark", 11, 10), Some(1))
+            .unwrap();
+        assert_eq!(stale.settings.appearance.theme, ThemeMode::Light);
+        assert_eq!(stale.last_client_seq, 2);
+
+        // External file change blocks shortcut updates & resets
+        let external = r#"{"version":99,"appearance":{"theme":"dark"}}"#;
+        fs::write(store.path(), external).unwrap();
+        assert!(
+            store
+                .update_shortcuts(
+                    &ShortcutsUpdateInput {
+                        bindings: bindings.clone()
+                    },
+                    Some(3)
+                )
+                .is_err()
+        );
+        assert!(store.reset_shortcuts(None, Some(4)).is_err());
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), external);
+
+        // Loading future version disables shortcut writes as well
+        let future = store.load();
+        assert!(!future.can_save);
+        assert!(
+            store
+                .update_shortcuts(&ShortcutsUpdateInput { bindings }, Some(5))
+                .is_err()
+        );
+        assert!(store.reset_shortcuts(None, Some(6)).is_err());
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), external);
+
+        // repos.json never touched by shortcuts
+        assert_eq!(fs::read_to_string(repo_store.path()).unwrap(), repos_before);
+        assert!(!repos_before.contains("shortcuts"));
     }
 }

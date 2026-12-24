@@ -1,6 +1,12 @@
+import {
+  COMMAND_DEFINITIONS,
+} from "@/commands/commandDefinitions";
+import type { CommandId } from "@/commands/commandTypes";
+import { normalizeShortcutString } from "@/lib/shortcutParser";
 import type {
   AppSettings,
   AppearanceSettings,
+  ShortcutSettings,
   ThemeMode,
 } from "@/lib/types";
 
@@ -264,6 +270,120 @@ export function resolveCodeFontStack(fontFamily: string): string {
 
 export function isUiFontPreset(id: string): boolean {
   return UI_FONT_PRESETS.some((item) => item.id === id);
+}
+
+export function defaultShortcutSettings(): ShortcutSettings {
+  return {
+    bindings: {},
+  };
+}
+
+const VALID_COMMAND_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
+
+export function isValidCommandIdFormat(id: unknown): id is string {
+  return typeof id === "string" && VALID_COMMAND_ID_RE.test(id.trim());
+}
+
+export function normalizeShortcutSettings(raw: unknown): ShortcutSettings {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaultShortcutSettings();
+  }
+  const obj = raw as Record<string, unknown>;
+  const bindings: Record<string, string | null> = {};
+  const rawBindings = obj.bindings;
+  if (
+    typeof rawBindings === "object" &&
+    rawBindings !== null &&
+    !Array.isArray(rawBindings)
+  ) {
+    for (const [rawId, rawVal] of Object.entries(
+      rawBindings as Record<string, unknown>,
+    )) {
+      if (!isValidCommandIdFormat(rawId)) continue;
+      const id = rawId.trim();
+      if (rawVal === null) {
+        bindings[id] = null;
+      } else if (typeof rawVal === "string") {
+        const canonical = normalizeShortcutString(rawVal);
+        if (canonical) {
+          bindings[id] = canonical;
+        }
+      }
+    }
+  }
+  return { bindings };
+}
+
+export function validateShortcutBindings(
+  bindings: Readonly<Record<string, string | null>>,
+): string | null {
+  const entries = Object.entries(bindings);
+  if (entries.length > 512) {
+    return "Too many shortcut bindings configured (maximum 512).";
+  }
+  for (const [id, value] of entries) {
+    if (!isValidCommandIdFormat(id)) {
+      return `Invalid command identifier '${id}'.`;
+    }
+    if (value !== null) {
+      if (typeof value !== "string" || !normalizeShortcutString(value)) {
+        return `Invalid shortcut '${String(value)}' for command '${id}'.`;
+      }
+    }
+  }
+  return null;
+}
+
+export function shortcutsEqual(
+  a: Pick<ShortcutSettings, "bindings">,
+  b: Pick<ShortcutSettings, "bindings">,
+): boolean {
+  const keysA = Object.keys(a.bindings);
+  const keysB = Object.keys(b.bindings);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!(key in b.bindings)) return false;
+    if (a.bindings[key] !== b.bindings[key]) return false;
+  }
+  return true;
+}
+
+/**
+ * Compute the full effective shortcut map (`CommandId -> canonical chord | null`)
+ * by layering user overrides on top of static command defaults.
+ * - Absent key in `overrides.bindings`: uses `def.defaultShortcut`.
+ * - Valid string in `overrides.bindings`: uses normalized user shortcut.
+ * - Explicit `null` in `overrides.bindings`: unbound (`null`).
+ */
+export function computeEffectiveShortcuts(
+  overrides: Pick<ShortcutSettings, "bindings">,
+): Record<CommandId, string | null> {
+  const effective = {} as Record<CommandId, string | null>;
+  for (const def of COMMAND_DEFINITIONS) {
+    if (Object.prototype.hasOwnProperty.call(overrides.bindings, def.id)) {
+      const value = overrides.bindings[def.id];
+      if (value === null) {
+        effective[def.id] = null;
+      } else {
+        effective[def.id] = normalizeShortcutString(value) ?? def.defaultShortcut;
+      }
+    } else {
+      effective[def.id] = def.defaultShortcut;
+    }
+  }
+  return effective;
+}
+
+export function hasCustomShortcutOverrides(
+  overrides: Pick<ShortcutSettings, "bindings">,
+): boolean {
+  for (const def of COMMAND_DEFINITIONS) {
+    if (Object.prototype.hasOwnProperty.call(overrides.bindings, def.id)) {
+      const value = overrides.bindings[def.id];
+      if (value !== def.defaultShortcut) return true;
+    }
+  }
+  return false;
 }
 
 export function isCodeFontPreset(id: string): boolean {
