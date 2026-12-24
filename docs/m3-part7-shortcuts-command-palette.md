@@ -208,7 +208,7 @@ src/
 5. **文本输入控件与 CodeMirror**：保护 `<input>`、`<textarea>`、`<select>`、`contentEditable`、`role="textbox"` 与 `.cm-editor`，仅对显式声明 `allowInEditable`（如 `commitMessage` 的 `Mod+Enter`、`conflictEditor` 的冲突命令）且携带修饰键或功能键的命令放行，且永不劫持 `Mod+C/X/V/A/Z` 与单字符输入。
 6. **原生交互控件保护**：焦点位于 `<button>`、链接、复选框或单选框时，裸 `Space`/`Enter` 交由浏览器原生激活，绝不误暂存文件。
 7. **最具体活动上下文优先**：按特异性排序（`conflictEditor: 60` > `commitMessage/graphSearch: 55` > `diffLineSelection: 50` > `stagedList/unstagedList: 45` > `changesFileList/diff/blame: 40` > `commitGraph/localChanges/fileHistory: 30` > `repository/repoTabs: 20` > `welcome: 15` > `global: 10`）。
-8. **高优先级阻断禁止回退**：若高特异性活动上下文匹配了当前按键但处于忙态或条件未满足，直接阻止，绝不静默回退执行低优先级的同键命令。
+8. **高优先级阻断禁止回退**：若高特异性活动上下文匹配了当前按键但处于忙态或条件未满足，直接阻止，不执行低优先级的同键命令。若最高优先级仍有多个匹配项，暂停分发该组合键，用户可在设置中消除冲突。
 
 ---
 
@@ -237,13 +237,14 @@ src/
 
 - **入口**：`Ctrl+Shift+P` / `Cmd+Shift+P`、主窗口顶部工具栏 `Commands` 图标按钮、`WelcomeScreen` 主操作区 `Command Palette…` 按钮（均动态展示当前绑定）。
 - **6 级稳定排序**（`scoreCommandPaletteItem`）：
-  1. 精确标题匹配（6000）
+  1. 精确标题匹配（含多词标题，始终排在首位）
   2. 标题前缀匹配（5000+）
   3. 标题词首前缀匹配（4000+）
   4. 标题子串匹配（3000+）
   5. 标题模糊子序列匹配（2000+，连续字符与词边界加权）
   6. 绑定快捷键、关键词/别名、分类、命令 ID、描述及多关键词组合匹配（1000+）
 - **空搜索排序**：可用命令优先于禁用命令；当前会话最近成功执行的命令 ID 靠前（带 `Recent` 标签，仅存内存命令 ID，绝不记录 Commit Message、文件内容或代理凭据）；同分时保持注册表确定性顺序。
+- **有搜索词时**，默认选中得分最高的结果。若 `Stage Selected File` 已禁用，按回车会显示原因，不会跳到 `Unstage Selected File`。
 - **交互与焦点恢复**：支持 `↑/↓`、`Home/End`、`PageUp/PageDown`、`Enter`、`Escape`、鼠标悬停/点击及 CJK IME 组合保护；禁用项清晰显示原因且按 `Enter` 不执行；取消面板时使用 `focus({ preventScroll: true })` 安全恢复原焦点（不破坏 CodeMirror 选区/草稿/滚动），执行会打开弹窗或切换视图/焦点的命令时不反向抢夺焦点。
 
 ---
@@ -272,7 +273,7 @@ src/
 ### 覆盖语义与向后兼容
 
 - **只持久化覆盖项**：缺失键沿用默认快捷键；合法规范键使用自定义绑定；显式 `null` 表示用户主动解绑；恢复默认时从 `bindings` 移除。
-- **兼容 M3 Part 6 旧字段与未知扩展**：`ShortcutSettings` 包含 `#[serde(flatten)] extra: BTreeMap<String, Value>`，旧测试/旧配置中的 `"shortcuts": { "openSettings": "Ctrl+," }` 及未来嵌套扩展字段原样保留；未识别但格式合法的命令 ID（如 `"future.command": "Mod+Shift+Y"`）跨更新与重置全部保留。
+- **兼容 M3 Part 6 旧字段与未知扩展**：`ShortcutSettings` 包含 `#[serde(flatten)] extra: BTreeMap<String, Value>`，旧测试/旧配置中的 `"shortcuts": { "openSettings": "Ctrl+," }` 及未来嵌套扩展字段原样保留；未识别但格式合法的命令 ID（如 `"future.command": "Mod+Shift+Y"`）跨更新与重置全部保留。合法 ID 下的对象或数组形式绑定会触发提示，只保留在磁盘上，不会进入运行时。读取配置时同样检查编辑器保留组合键和焦点导航键。
 - **安全边界与容错**：Rust 端对命令 ID（`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$`）和组合键白名单做严格校验，拒绝任意 Shell 字符、脚本、多键序列和非法类型；读取到损坏条目时安全忽略并回退默认（同时提示非阻塞警告），不破坏其余配置；继续沿用原子写 + `fsync`、损坏备份、外部变更检测、未来版本（`version > 1`）只读保护以及与 `repos.json` 的完全隔离。
 
 ---
@@ -290,8 +291,10 @@ src/
 
 ## 13. Git 写操作与过期上下文保护
 
-- **Command Palette 上下文快照**：打开面板前即调用 `captureCommandSnapshot()` 冻结 `repoId`、视图、选中文件与区域、选中提交 OID、冲突路径以及 Diff 的 `targetKey` / `patchId` / 选区计数。
+- **Command Palette 上下文快照**：打开面板前即调用 `captureCommandSnapshot()` 冻结 `repoId`、视图、选中文件与区域、选中提交 OID、冲突路径以及 Diff 的 `targetKey`、`patchId`、选区引用和计数。相同行数的另一组选区也会使原命令失效。
 - **执行前二次实时校验**：执行前重新核对活动仓库是否变更或关闭、冲突文件是否变更、Diff `patchId` 是否过期、选中文件/提交是否仍匹配以及是否存在其他弹窗抢占控制权；过期命令直接拦截并给出明确警示，绝不将旧仓库命令误施于新仓库。
+- **文件列表焦点**。默认 `Space` 只在文件列表内处理整文件暂存和取消暂存。选中行仍可见时，点击标题或切到 Diff 会退出文件列表快捷键上下文。
+- **面板打开期间发生外部修改**。会改变仓库状态的仓库命令在执行前检查状态查询是否更新、失效或正在刷新。对有完整文本补丁的单文件暂存和取消暂存，后端取得仓库写锁后还会重新计算对应工作区或索引补丁，发现差异则拒绝写入。普通按钮和直接快捷键沿用原有行为。
 - **危险操作不降级确认**：Cherry-pick、Revert、Interactive Rebase、Discard、Create Branch、Save Stash、Fetch/Pull/Push 等命令均默认无快捷键，且触发时统一进入既有预览/确认弹窗，绝不跳过任何安全门禁。
 - **防重复写入**：全局分发器默认拦截 `event.repeat`，结合现有 `busyKey` / `committing` / `busyRef` 与后端每仓库写锁，长按 `Space` 或 `Ctrl+Enter` 不会造成反复暂存或重复提交。
 
@@ -329,32 +332,46 @@ src/
 | 检查项 | 命令 | 结果 |
 | --- | --- | --- |
 | TypeScript 严格检查 | `pnpm typecheck` | 通过（0 错误） |
-| 前端 Vitest 单元测试 | `pnpm test` | **33 个测试文件、210 项测试全部通过**（较基线 28 文件 177 项新增 **5 个文件、+33 项测试**） |
-| 前端生产构建 | `pnpm build` | 通过 |
+| 前端 Vitest 单元测试 | `pnpm test` | **33 个测试文件、215 项测试全部通过**（较基线 28 文件 177 项新增 **5 个文件、+38 项测试**） |
+| 前端生产构建 | `pnpm build` | 通过，Vite 提示主包压缩前约 580 kB，超过 500 kB 提示阈值 |
 | Rust 代码格式检查 | `cargo fmt --all -- --check` | 通过 |
 | Rust Clippy 静态检查 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过（0 警告） |
-| Rust 全量单元与集成测试（含强制 Git LFS） | `TINE_REQUIRE_GIT_LFS=1 cargo test --workspace`（临时 PATH 中 Git LFS 3.4.1） | **317 项测试全部通过**（`tine_lib` 48 项含 16 项 settings 测试，`tine-git` 269 项，排除嵌套子进程重复报告；较基线 +3 项） |
+| Rust 全量单元与集成测试（含强制 Git LFS） | `TINE_REQUIRE_GIT_LFS=1 cargo test --workspace`（临时 PATH 中 Git LFS 3.4.1） | **319 项测试全部通过**（`tine_lib` 50 项含 17 项 settings 测试，`tine-git` 269 项，排除嵌套子进程重复报告；较基线 +5 项） |
 | Git 空白与冲突标记检查 | `git diff --check` | 通过 |
 | 语义颜色审计（新增 UI） | 扫描 `src/features/commands/` 与 `KeyboardShortcutsPanel.tsx` | 0 处硬编码 Tailwind 原始色板或 `#hex` 字面量 |
 
-合计 **527 项自动化测试全部通过**（0 失败，0 跳过）。
+合计 **534 项自动化测试全部通过**（0 失败，0 跳过）。
 
 ### 本阶段新增自动化测试清单
 
 - `src/lib/shortcutModel.test.ts`（7 项）：解析/序列化往返、非法/注入/纯修饰键拒绝、跨平台修饰键映射与指纹等价、Win/Linux 与 macOS 展示、WebKit `ISO_Left_Tab`/CJK 标点/顶排与小键盘区分、IME/keyCode 229/AltGraph/repeat/`defaultPrevented` 保护、录制便携 `Mod` 归一。
-- `src/commands/commandRegistry.test.ts`（8 项）：59 个命令 ID 唯一性与默认零冲突、StrictMode 双挂载/注销、活动仓库与挂起仓库隔离、**M3 Part 6 回归用例**（Settings 盖住 ConflictEditor 且焦点在 `document.body` 时屏蔽全部默认与自定义快捷键）、录制器/输入框/CodeMirror 优先级、高优先级阻断禁止回退、Command Palette 过期快照拦截、错误捕获。
+- `src/commands/commandRegistry.test.ts`（9 项）：59 个命令 ID 唯一性与默认零冲突、StrictMode 双挂载/注销、活动仓库与挂起仓库隔离、**M3 Part 6 回归用例**（Settings 盖住 ConflictEditor 且焦点在 `document.body` 时屏蔽全部默认与自定义快捷键）、录制器/输入框/CodeMirror 优先级、高优先级阻断禁止回退、Command Palette 过期快照拦截、错误捕获、WebKitGTK 反向焦点循环。
 - `src/commands/commandConflict.test.ts`（6 项）：上下文重叠与互斥矩阵、互斥上下文复用、精确/顺序/大小写/别名/跨平台迁移冲突、恢复默认引发冲突检测、系统保留键与编辑器安全校验、快捷键面板搜索与 4 类筛选。
-- `src/features/commands/commandPaletteModel.test.ts`（4 项）：空搜索可用+最近优先排序、6 级打分与多词/模糊/快捷键反查、空结果与导航/焦点恢复规则、禁用项越过默认选中。
-- `src/commands/gitWorkflowShortcuts.test.ts`（4 项）：`Space` 单次暂存与防 `repeat` 震荡、部分暂存 Staged/Unstaged 区分、Diff 焦点不误触整文件暂存、原生控件保护、`Ctrl+Enter` 防重复提交、改绑 `Mod+R` 使 `F5` 失效并阻断整页刷新、只读历史 Diff 与挂起仓库隔离。
+- `src/features/commands/commandPaletteModel.test.ts`（4 项）：空搜索可用+最近优先排序、6 级打分与多词/模糊/快捷键反查、空结果与导航/焦点恢复规则、禁用的精确命中项不会误选反向操作。
+- `src/commands/gitWorkflowShortcuts.test.ts`（7 项）：焦点移出、补丁与选区过期、同级快捷键冲突、`Space` 单次暂存与防 `repeat` 震荡、部分暂存 Staged/Unstaged 区分、Diff 焦点不误触整文件暂存、原生控件保护、`Ctrl+Enter` 防重复提交、改绑 `Mod+R` 使 `F5` 失效并阻断整页刷新、只读历史 Diff 与挂起仓库隔离。
 - `src/stores/settingsStore.test.ts`（+3 项，共 11 项）：防抖字号滑块与立即快捷键交叉保存、外观与快捷键重置相互隔离且保留未知命令 ID、单分区失败不被另一分区成功掩盖及原子冲突替换。
-- `src/lib/settingsModel.test.ts`（+1 项，共 6 项）：快捷键覆盖归一化、校验与有效绑定合并。
-- `src-tauri/src/settings.rs`（+3 项，共 16 项）：快捷键保存/重读/显式 `null` 解绑/旧字段与未知 ID 保留、非法与注入字符串净化与拒绝、外观与快捷键共享序号/外部修改/未来版本只读保护及 `repos.json` 隔离。
+- `src/lib/settingsModel.test.ts`（+2 项，共 7 项）：持久化绑定的保留键检查、快捷键覆盖归一化、校验与有效绑定合并。
+- `src-tauri/src/settings.rs`（+4 项，共 17 项）：结构化绑定保留、快捷键保存/重读/显式 `null` 解绑/旧字段与未知 ID 保留、非法与注入字符串净化与拒绝、外观与快捷键共享序号/外部修改/未来版本只读保护及 `repos.json` 隔离。
+- `src-tauri/src/commands/mod.rs`（+1 项）验证单文件命令分别复核工作区与暂存区内容。
 
 ---
 
 ## 17. 真实桌面验证记录
 
-### 验证环境与方法
+### 独立复核与修复后复测
+
+在 Linux x86_64 的 1360×860 Xvfb 会话中，使用重新打包的 DEB、隔离配置和三个临时仓库进行复核。下表记录本轮复测。后文 A–I 与第 18 节保留开发阶段的原始记录。
+
+| 检查场景 | 修复后的实测结果 |
+| --- | --- |
+| 文件列表焦点 | 选中文件再单击标题，按空格后索引仍为空。回到文件列表按空格可暂存，再按可取消暂存。 |
+| 禁用的命令 | 文件已暂存时搜索完整的 `Stage Selected File` 并回车，面板显示禁用原因，索引内容不变。 |
+| 面板打开后改写同一路径 | 在另一个进程中追加文本，分别立即执行和等待刷新后执行暂存。两次均提示内容过期，`git diff --cached` 为空。重新打开面板后可正常暂存。 |
+| 部分暂存与仓库隔离 | 在两个改动块中只选第一处的删除行和新增行，执行 `Stage Selected Lines` 后 `git status --short` 为 `MM`，缓存差异仅包含第一处。在另一个仓库按 `Ctrl+Enter` 只新增一个提交，原仓库 HEAD 未变。 |
+| 快捷键设置 | 把刷新改为 `Ctrl+R`，重启后绑定仍有效。再次录制 `Ctrl+Shift+R`，按 `Tab`、`Shift+Tab` 和回车成功保存。外观扩展、旧快捷键字段和未知命令仍在。 |
+| 冲突编辑器 | 在结果区输入草稿，打开设置或命令面板，再按保存及保存并解决快捷键。通过 `cmp` 确认磁盘文件未变。关闭弹窗后在结果区按 `Ctrl+S` 成功写入草稿，Git 仍显示 `UU`。 |
+
+### 开发阶段验证环境与方法
 
 - 构建真实安装包：`pnpm tauri build --bundles deb` → 生成 `target/release/bundle/deb/Tine_0.1.0_amd64.deb`（9.79 MiB），解包至隔离临时目录运行。
 - 运行环境：Linux x86_64、`xvfb-run`（1360×860 与 960×700）、`dbus-run-session`、`GTK_IM_MODULE=gtk-im-context-simple`、`WEBKIT_DISABLE_DMABUF_RENDERER=1`、`LIBGL_ALWAYS_SOFTWARE=1`、临时 `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` 与隔离临时 Git 仓库，使用 X11 `libXtst` 注入真实键盘组合与鼠标交互，逐张人工审阅 PNG 截图并以 Git CLI 与磁盘 SHA-256 校验真实结果。
@@ -399,6 +416,7 @@ src/
 2. **仅支持单次组合键**：多段按键序列（如 `Ctrl+K Ctrl+S`）留待后续扩展，当前解析器明确拒绝多键序列。
 3. **无窗口管理器 Xvfb 下的初始窗口尺寸**：Tauri 默认配置窗口尺寸为 `1360×860`（最小 `960×640`），无 WM 的 `960×700` Xvfb 会话中窗口无法被 WM 自动缩窄，故 18px 大字号下的面板可读性已通过实机截图验证，窄窗口响应式列折叠（`lg:` 断点）依据 Tailwind 断点规则实现。
 4. **未接入外部中文输入法引擎真机候选框**：Xvfb 环境使用 `gtk-im-context-simple`，CJK IME 组合态（`isComposing`、`nativeEvent.isComposing`、`keyCode === 229`、`compositionstart`/`compositionend`）已通过单元测试与全路径保护实现，真实 Fcitx5 / IBus / macOS Pinyin / Windows IME 候选框体验需在真机桌面复核。
+5. **外部修改检测范围**。二进制、缺少补丁 ID 的文件和批量命令依赖状态刷新与原有 Git 操作检查。外部进程不受 Tine 写锁约束，补丁复核与 Git 实际写入之间仍可能发生修改。强制预览的超大文本若超过默认复核上限，面板会拒绝本次操作。
 
 ---
 

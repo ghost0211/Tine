@@ -202,6 +202,9 @@ impl AppearanceUpdateInput {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ShortcutSettings {
+    // Future structured bindings are disk-only. Never expose them as executable shortcuts.
+    #[serde(skip)]
+    opaque_bindings: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<String, Option<String>>,
     #[serde(flatten, default)]
@@ -210,7 +213,7 @@ pub struct ShortcutSettings {
 
 impl ShortcutSettings {
     pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty() && self.extra.is_empty()
+        self.bindings.is_empty() && self.extra.is_empty() && self.opaque_bindings.is_empty()
     }
 }
 
@@ -592,7 +595,9 @@ fn parse_shortcuts_object(
             "bindings" => match value.as_object() {
                 Some(bindings_map) => {
                     for (raw_id, raw_val) in bindings_map {
-                        if shortcuts.bindings.len() >= MAX_SHORTCUT_BINDINGS {
+                        if shortcuts.bindings.len() + shortcuts.opaque_bindings.len()
+                            >= MAX_SHORTCUT_BINDINGS
+                        {
                             warnings.push(format!(
                                 "shortcuts.bindings exceeded {MAX_SHORTCUT_BINDINGS} entries; extra entries were ignored."
                             ));
@@ -617,6 +622,11 @@ fn parse_shortcuts_object(
                                 }
                             }
                         } else {
+                            if raw_val.is_object() || raw_val.is_array() {
+                                shortcuts
+                                    .opaque_bindings
+                                    .insert(cmd_id.clone(), raw_val.clone());
+                            }
                             warnings.push(format!(
                                 "Invalid shortcut value for '{cmd_id}' was ignored and reverted to default."
                             ));
@@ -699,7 +709,11 @@ impl AppSettings {
     pub fn to_json_string(&self) -> Result<String, String> {
         let mut normalized = self.clone();
         normalized.version = APP_SETTINGS_VERSION;
-        let mut text = serde_json::to_string_pretty(&normalized).map_err(|err| err.to_string())?;
+        let mut disk = serde_json::to_value(&normalized).map_err(|err| err.to_string())?;
+        for (id, value) in normalized.shortcuts.opaque_bindings {
+            disk["shortcuts"]["bindings"][id] = value;
+        }
+        let mut text = serde_json::to_string_pretty(&disk).map_err(|err| err.to_string())?;
         text.push('\n');
         Ok(text)
     }
@@ -1006,6 +1020,9 @@ impl SettingsStore {
         }
         let mut next = state.settings.clone();
         next.version = APP_SETTINGS_VERSION;
+        next.shortcuts
+            .opaque_bindings
+            .retain(|id, _| !validated.contains_key(id));
         next.shortcuts.bindings = validated;
         self.persist_locked(&mut state, next, client_seq)
     }
@@ -1041,10 +1058,12 @@ impl SettingsStore {
             Some(ids) => {
                 for id in ids {
                     next.shortcuts.bindings.remove(id.trim());
+                    next.shortcuts.opaque_bindings.remove(id.trim());
                 }
             }
             None => {
                 next.shortcuts.bindings.clear();
+                next.shortcuts.opaque_bindings.clear();
             }
         }
         self.persist_locked(&mut state, next, client_seq)
@@ -1781,5 +1800,35 @@ mod tests {
         // repos.json never touched by shortcuts
         assert_eq!(fs::read_to_string(repo_store.path()).unwrap(), repos_before);
         assert!(!repos_before.contains("shortcuts"));
+    }
+    #[test]
+    fn future_structured_bindings_survive_save_and_known_command_reset_only_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf());
+        fs::write(
+            store.path(),
+            r#"{"shortcuts":{"bindings":{"future.multi":{"keys":["Mod+K","Mod+S"]}}}}"#,
+        )
+        .unwrap();
+        let loaded = store.load();
+        assert!(loaded.settings.shortcuts.bindings.is_empty());
+        assert!(loaded.notice.is_some());
+        let update = ShortcutsUpdateInput {
+            bindings: BTreeMap::from([("repository.refresh".into(), Some("Mod+R".into()))]),
+        };
+        store.update_shortcuts(&update, Some(1)).unwrap();
+        store
+            .reset_shortcuts(Some(&["repository.refresh".into()]), Some(2))
+            .unwrap();
+        let disk: Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(
+            disk["shortcuts"]["bindings"]["future.multi"]["keys"][1],
+            "Mod+S"
+        );
+        assert!(
+            disk["shortcuts"]["bindings"]
+                .get("repository.refresh")
+                .is_none()
+        );
     }
 }

@@ -4,6 +4,7 @@ import {
   acquireShortcutRecorderLock,
   detectAllBindingConflicts,
   isShortcutRecorderActive,
+  trapCommandDialogTab,
   updateRepoRuntimeSurface,
 } from "./commandContext";
 import { COMMAND_DEFINITIONS } from "./commandDefinitions";
@@ -412,4 +413,21 @@ describe("commandRegistry and contextual dispatcher", () => {
     expect(result.reason).toContain("Simulated Git error");
     expect(errors).toHaveLength(1);
   });
+});
+
+it("wraps Shift+Tab inside the recorder when WebKit reports only code Tab", () => {
+  const first = { focus: vi.fn() };
+  const last = { focus: vi.fn() };
+  const dialog = { querySelectorAll: () => [first, last] } as unknown as HTMLElement;
+  const preventDefault = vi.fn();
+  vi.stubGlobal("document", { activeElement: first });
+  try {
+    trapCommandDialogTab({
+      key: "Unidentified", code: "Tab", shiftKey: true, preventDefault,
+    } as unknown as KeyboardEvent, dialog);
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(last.focus).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

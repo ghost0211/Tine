@@ -188,6 +188,7 @@ export function usePatchControls(
     staged,
     busy,
     count,
+    selection,
     patchId: patchId ?? null,
     toggle,
     applySelected,

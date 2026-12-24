@@ -1,6 +1,7 @@
 import {
   COMMAND_DEFINITIONS,
 } from "@/commands/commandDefinitions";
+import { validateShortcutForCommand } from "@/commands/commandContext";
 import type { CommandId } from "@/commands/commandTypes";
 import { normalizeShortcutString } from "@/lib/shortcutParser";
 import type {
@@ -365,7 +366,9 @@ export function computeEffectiveShortcuts(
       if (value === null) {
         effective[def.id] = null;
       } else {
-        effective[def.id] = normalizeShortcutString(value) ?? def.defaultShortcut;
+        effective[def.id] = validateShortcutForCommand(value, def).status === "error"
+          ? def.defaultShortcut
+          : normalizeShortcutString(value);
       }
     } else {
       effective[def.id] = def.defaultShortcut;

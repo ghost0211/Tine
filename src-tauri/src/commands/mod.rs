@@ -325,11 +325,34 @@ pub async fn get_last_commit_message(
         .map_err(|e| e.to_serializable())
 }
 
+// Re-read the displayed patch inside the repository write lease. An editor
+// can change the file before the watcher has invalidated the status query.
+async fn check_selected_patch(
+    runner: &tine_git::cli::GitCommandRunner,
+    workdir: &std::path::Path,
+    target: DiffTarget,
+    expected: &str,
+) -> Result<(), SerializableError> {
+    let live = cli_get_file_diff(runner, workdir, Some(workdir), &target, false)
+        .await
+        .map_err(|e| e.to_serializable())?;
+    if live.patch_id.as_deref() != Some(expected) {
+        return Err(GitError::StaleSnapshot {
+            message: "The selected file changed. Refresh and review the diff before retrying."
+                .into(),
+        }
+        .to_serializable());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn stage_files(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
     paths: Vec<String>,
+    expected_patch_id: Option<String>,
+    untracked: Option<bool>,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
@@ -339,6 +362,15 @@ pub async fn stage_files(
         tine_git::conflict::ensure_no_unresolved_marker_blocks(&runner, &workdir, path)
             .await
             .map_err(|e| e.to_serializable())?;
+    }
+    if let (Some(expected), Some(path)) = (expected_patch_id, paths.last()) {
+        let path = path.clone();
+        let target = if untracked.unwrap_or(false) {
+            DiffTarget::Untracked { path }
+        } else {
+            DiffTarget::WorktreeUnstaged { path }
+        };
+        check_selected_patch(&runner, &workdir, target, &expected).await?;
     }
     cli_stage_files(&runner, &workdir, &paths)
         .await
@@ -364,12 +396,18 @@ pub async fn unstage_files(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
     paths: Vec<String>,
+    expected_patch_id: Option<String>,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
     let _guard = ctx.try_write()?;
     let has_head = ctx.handle.has_head_commit();
     let runner = state.runner();
+    if let (Some(expected), Some(path)) = (expected_patch_id, paths.last()) {
+        let path = path.clone();
+        let target = DiffTarget::WorktreeStaged { path };
+        check_selected_patch(&runner, &workdir, target, &expected).await?;
+    }
     cli_unstage_files(&runner, &workdir, &paths, has_head)
         .await
         .map_err(|e| e.to_serializable())
@@ -609,4 +647,62 @@ pub async fn apply_selection(
     tine_git::patch::apply_selection(&state.runner(), &path, &request)
         .await
         .map_err(|e| e.to_serializable())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn selected_file_guard_checks_the_worktree_and_index_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let runner = AppState::new().runner();
+        let path = "draft.txt".to_owned();
+        let file = root.join(&path);
+        std::fs::write(&file, "first\n").unwrap();
+        let untracked = DiffTarget::Untracked { path: path.clone() };
+        let expected = cli_get_file_diff(&runner, root, Some(root), &untracked, false)
+            .await
+            .unwrap()
+            .patch_id
+            .unwrap();
+        check_selected_patch(&runner, root, untracked.clone(), &expected)
+            .await
+            .unwrap();
+        std::fs::write(&file, "other\n").unwrap();
+        assert!(
+            check_selected_patch(&runner, root, untracked, &expected)
+                .await
+                .is_err()
+        );
+
+        cli_stage_files(&runner, root, std::slice::from_ref(&path))
+            .await
+            .unwrap();
+        let staged = DiffTarget::WorktreeStaged { path: path.clone() };
+        let expected = cli_get_file_diff(&runner, root, Some(root), &staged, false)
+            .await
+            .unwrap()
+            .patch_id
+            .unwrap();
+        std::fs::write(&file, "third version\n").unwrap();
+        check_selected_patch(&runner, root, staged.clone(), &expected)
+            .await
+            .unwrap();
+        cli_stage_files(&runner, root, &[path]).await.unwrap();
+        assert!(
+            check_selected_patch(&runner, root, staged, &expected)
+                .await
+                .is_err()
+        );
+    }
 }

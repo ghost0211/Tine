@@ -9,6 +9,7 @@ import {
 } from "./commandDispatcher";
 import {
   __resetCommandRegistryForTests,
+  captureCommandSnapshot,
   evaluateCommandAvailability,
   executeCommand,
   registerCommandHandler,
@@ -165,6 +166,67 @@ describe("Git workflow keyboard regression guards", () => {
     expect(nativeBtnPress.blockedBy).toBe("nativeControl");
   });
 
+  it("does not stage the last selected file after focus leaves the file list", () => {
+    registerCommandHandler("changes.stageSelected", {
+      repoId: "repo-a",
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: vi.fn(),
+    });
+    const effective = computeEffectiveShortcuts(defaultShortcutSettings());
+    for (const repeat of [false, true]) {
+      const result = resolveKeydownCommand(
+        ev(" ", { code: "Space", repeat }),
+        makeEnv({ focusedSurface: "none" }),
+        effective,
+      );
+      expect(result.commandId).toBeNull();
+      expect(result.intercept).toBe(false);
+    }
+  });
+
+  it("rejects changed patches, equal-size replacement selections and refreshed status", async () => {
+    const execute = vi.fn();
+    const actions = ["changes.stageSelected", "diff.stageSelectedLines", "changes.stageAll", "changes.commit"] as const;
+    for (const action of actions) {
+      registerCommandHandler(action, {
+        repoId: "repo-a",
+        getAvailability: () => ({ enabled: true, reason: null }),
+        execute,
+      });
+    }
+    updateRepoRuntimeSurface("repo-a", {
+      diffTargetKey: "draft", diffPatchId: "v1", diffSelectedLineCount: 1, diffSelection: {},
+    });
+    const snapshot = captureCommandSnapshot();
+    const options = { fromPalette: true, snapshot };
+    expect((await executeCommand("diff.stageSelectedLines", options)).ok).toBe(true);
+    updateRepoRuntimeSurface("repo-a", { diffSelection: {} });
+    expect((await executeCommand("diff.stageSelectedLines", options)).ok).toBe(false);
+    updateRepoRuntimeSurface("repo-a", { diffPatchId: "v2" });
+    expect((await executeCommand("changes.stageSelected", options)).ok).toBe(false);
+    for (const action of actions) {
+      const stale = { ...captureCommandSnapshot(), statusStillCurrent: () => false };
+      expect((await executeCommand(action, { ...options, snapshot: stale })).ok).toBe(false);
+    }
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("never selects a global command by registration order on a binding collision", () => {
+    for (const id of ["app.openSettings", "view.commandLog"] as const) {
+      registerCommandHandler(id, {
+        repoId: null,
+        getAvailability: () => ({ enabled: true, reason: null }),
+        execute: vi.fn(),
+      });
+    }
+    const bindings = computeEffectiveShortcuts({
+      bindings: { "app.openSettings": "Mod+J", "view.commandLog": "Ctrl+J" },
+    });
+    const result = resolveKeydownCommand(ev("j", { ctrlKey: true }), makeEnv(), bindings);
+    expect(result.blockedBy).toBe("unavailable");
+    expect(result.commandId).toBeNull();
+  });
+
   it("commits once on Ctrl+Enter and prevents duplicate commit on key repeat", () => {
     registerCommandHandler("changes.commit", {
       repoId: "repo-a",
@@ -202,6 +264,12 @@ describe("Git workflow keyboard regression guards", () => {
 
     // Old binding F5 no longer matches
     expect(resolveKeydownCommand(ev("F5"), makeEnv(), rebound).commandId).toBeNull();
+
+    expect(resolveKeydownCommand(ev("F5"), makeEnv(), rebound).intercept).toBe(true);
+    const input = makeEnv({ focusedSurface: "editable", editableTarget: true });
+    const blocked = resolveKeydownCommand(ev("r", { ctrlKey: true }), input, rebound);
+    expect(blocked.commandId).toBeNull();
+    expect(blocked.intercept).toBe(true);
 
     // New binding Ctrl+R matches and intercepts so WebView does not full-reload
     const res = resolveKeydownCommand(

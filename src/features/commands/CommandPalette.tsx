@@ -41,7 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { setCommandPaletteOpenState } from "@/commands/commandContext";
+import { setCommandPaletteOpenState, trapCommandDialogTab } from "@/commands/commandContext";
 import { COMMAND_DEFINITIONS } from "@/commands/commandDefinitions";
 import {
   evaluateCommandAvailability,
@@ -176,6 +176,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [disabledFeedback, setDisabledFeedback] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const composingRef = useRef(false);
   const executedCommandRef = useRef<CommandId | null>(null);
@@ -210,7 +211,18 @@ export function CommandPalette({
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+    const onKey = (event: KeyboardEvent) => {
+      if (composingRef.current || isImeEvent(event)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+      trapCommandDialogTab(event, dialogRef.current);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
 
   // Safe focus restoration on unmount (without breaking CodeMirror selection/draft/scroll
   // or stealing focus from newly opened dialogs / views).
@@ -250,7 +262,7 @@ export function CommandPalette({
   }, [selectedIndex, items.length]);
 
   const runItem = (item: CommandPaletteItem | undefined) => {
-    if (!item) return;
+    if (!item || executedCommandRef.current) return;
     if (!item.enabled) {
       setDisabledFeedback(
         item.disabledReason ?? "This command is currently unavailable.",
@@ -272,15 +284,18 @@ export function CommandPalette({
       className="fixed inset-0 z-[70] flex items-start justify-center bg-overlay px-4 pt-[11vh]"
       role="presentation"
       data-tine-modal="true"
+      data-tine-command-palette=""
       data-testid="command-palette-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Command Palette"
+        data-tine-command-palette=""
         data-testid="command-palette"
         className="w-full max-w-2xl overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
         onKeyDown={(event) => {
@@ -346,11 +361,7 @@ export function CommandPalette({
                 );
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                runItem(items[selectedIndex]);
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                onClose();
+                if (!event.repeat) runItem(items[selectedIndex]);
               }
             }}
             placeholder="Type a command, category, or shortcut…"
@@ -419,11 +430,12 @@ export function CommandPalette({
                   key={item.definition.id}
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={selected}
                   aria-disabled={!item.enabled}
                   data-palette-index={index}
                   data-command-id={item.definition.id}
-                  onMouseEnter={() => setSelectedIndex(index)}
+                  onMouseMove={() => setSelectedIndex(index)}
                   onClick={() => runItem(item)}
                   className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition ${
                     selected

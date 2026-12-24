@@ -114,7 +114,7 @@ export function computeActiveContexts(env: DispatchEnvironment): Set<CommandCont
       if (env.diffEditable && env.diffSelectedLineCount > 0) {
         active.add("diffLineSelection");
       }
-    } else {
+    } else if (env.focusedSurface === "changesFileList") {
       active.add("changesFileList");
       if (env.changesSection === "staged") {
         active.add("stagedList");
@@ -125,9 +125,6 @@ export function computeActiveContexts(env: DispatchEnvironment): Set<CommandCont
         active.add("unstagedList");
       }
       active.add("diff");
-      if (env.diffEditable && env.diffSelectedLineCount > 0) {
-        active.add("diffLineSelection");
-      }
     }
   }
 
@@ -200,6 +197,16 @@ export function resolveKeydownCommand(
     };
   }
 
+  // Never let a removed/blocked refresh binding reload the entire WebView.
+  const key = extractKeyTokenFromEvent(event);
+  // Bare activation keys belong to the focused button or checkbox, even
+  // when the previous file selection is still visible.
+  if (env.nativeControlTarget && (key === "Space" || key === "Enter") &&
+      !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    return { intercept: false, commandId: null, blockedBy: "nativeControl" };
+  }
+  const preventReload = key === "F5" ||
+    (key === "R" && !event.altKey && (env.mac ? event.metaKey : event.ctrlKey));
   const activeContexts = computeActiveContexts(env);
   const candidates: Array<{
     def: CommandDefinition;
@@ -253,20 +260,10 @@ export function resolveKeydownCommand(
         ) {
           continue;
         }
-        const resolved = resolveModifiersForPlatform(parsed, env.mac);
-        const isBareSpaceOrEnter =
-          !resolved.ctrl &&
-          !resolved.meta &&
-          !resolved.alt &&
-          !resolved.shift &&
-          (parsed.key === "Space" || parsed.key === "Enter");
-        if (isBareSpaceOrEnter && env.nativeControlTarget) {
-          continue;
-        }
         return { intercept: true, commandId: null, blockedBy: "unavailable" };
       }
     }
-    return { intercept: false, commandId: null };
+    return { intercept: preventReload, commandId: null };
   }
 
   // Sort by highest specificity first (stable order otherwise).
@@ -276,6 +273,12 @@ export function resolveKeydownCommand(
   // Never fall back from a blocked high-priority context to a lower-priority command.
   const topSpecificity = candidates[0].specificity;
   const topCandidates = candidates.filter((c) => c.specificity === topSpecificity);
+
+  // Imported bindings may collide on a different platform. Never choose
+  // between equally specific actions based on registration order.
+  if (topCandidates.length > 1) {
+    return { intercept: preventReload || !env.editableTarget, commandId: null, blockedBy: "unavailable" };
+  }
 
   for (const candidate of topCandidates) {
     // Layer 5: Editable input / CodeMirror protection.
@@ -293,18 +296,7 @@ export function resolveKeydownCommand(
       }
     }
 
-    // Layer 6: Native interactive control protection for bare Space / Enter.
     const resolved = resolveModifiersForPlatform(candidate.parsed, env.mac);
-    const isBareSpaceOrEnter =
-      !resolved.ctrl &&
-      !resolved.meta &&
-      !resolved.alt &&
-      !resolved.shift &&
-      (candidate.parsed.key === "Space" || candidate.parsed.key === "Enter");
-    if (isBareSpaceOrEnter && env.nativeControlTarget) {
-      return { intercept: false, commandId: null, blockedBy: "nativeControl" };
-    }
-
     // Verify a live runtime handler exists and is available.
     const handler = getActiveCommandHandler(candidate.def.id, env.activeRepoId);
     if (!handler) continue;
@@ -335,7 +327,7 @@ export function resolveKeydownCommand(
   }
 
   return {
-    intercept: false,
+    intercept: preventReload,
     commandId: null,
     blockedBy: env.editableTarget ? "editable" : "unavailable",
   };
@@ -367,7 +359,7 @@ export function readLiveDispatchEnvironment(
     diffSelectedLineCount: surface?.diffSelectedLineCount ?? 0,
     settingsOpen: settings.settingsOpen,
     quickSwitcherOpen: ui.quickSwitcherOpen,
-    commandPaletteOpen: isCommandPaletteOpenState(),
+    commandPaletteOpen: ui.commandPaletteOpen || isCommandPaletteOpenState(),
     shortcutRecorderActive: isShortcutRecorderActive(),
     modalOrMenuOpen: hasBlockingModalOrMenu(),
     editableTarget: isEditableDomTarget(target),

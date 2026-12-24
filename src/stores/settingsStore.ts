@@ -5,6 +5,7 @@ import {
   COMMAND_DEFINITION_MAP,
   isKnownCommandId,
 } from "@/commands/commandDefinitions";
+import { validateShortcutForCommand } from "@/commands/commandContext";
 import type { CommandId } from "@/commands/commandTypes";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
@@ -651,6 +652,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       dispatchSeq = Math.max(dispatchSeq, state.lastClientSeq);
       const appearance = normalizeAppearanceSettings(state.settings.appearance);
       const shortcuts = normalizeShortcutSettings(state.settings.shortcuts);
+      const effectiveShortcuts = computeEffectiveShortcuts(shortcuts);
+      const ignored = Object.entries(shortcuts.bindings)
+        .filter(([id, value]) => isKnownCommandId(id) && effectiveShortcuts[id] !== value)
+        .map(([id]) => id);
       const nativeOsTheme =
         state.systemTheme === "dark" || state.systemTheme === "light"
           ? state.systemTheme
@@ -669,7 +674,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         appearance,
         persistedShortcuts: shortcuts,
         shortcuts,
-        effectiveShortcuts: computeEffectiveShortcuts(shortcuts),
+        effectiveShortcuts,
         systemTheme: effectiveSystemTheme,
         resolvedTheme,
         loaded: true,
@@ -677,7 +682,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         revision: state.revision,
         canSave: state.canSave,
         saveDisabledReason: state.saveDisabledReason,
-        loadNotice: state.notice,
+        loadNotice: ignored.length
+          ? [state.notice, `Unsupported shortcuts reverted to defaults: ${ignored.join(", ")}.`].filter(Boolean).join(" ")
+          : state.notice,
         appearanceSaveStatus: "idle",
         appearanceSaveError: null,
         shortcutsSaveStatus: "idle",
@@ -790,7 +797,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     const def = COMMAND_DEFINITION_MAP.get(commandId);
     if (!def || !def.allowCustomShortcut) return;
     const canonical = normalizeShortcutString(shortcut);
-    if (!canonical) {
+    if (!canonical || validateShortcutForCommand(canonical, def).status === "error") {
       setPartitionSaveState({
         shortcutsSaveStatus: "error",
         shortcutsSaveError: `Invalid shortcut '${shortcut}'.`,

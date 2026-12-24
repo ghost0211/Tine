@@ -8,7 +8,7 @@ import {
   shortcutPlatformFingerprint,
   type ParsedShortcut,
 } from "@/lib/shortcutModel";
-import { parseShortcut } from "@/lib/shortcutParser";
+import { extractKeyTokenFromEvent, parseShortcut } from "@/lib/shortcutParser";
 import type {
   CommandContextId,
   CommandDefinition,
@@ -257,7 +257,7 @@ const EDITABLE_ONLY_CONTEXTS: ReadonlySet<CommandContextId> = new Set([
   "conflictEditor",
 ]);
 
-const STANDARD_EDITING_KEYS: ReadonlySet<string> = new Set(["C", "X", "V", "A", "Z"]);
+const STANDARD_EDITING_KEYS: ReadonlySet<string> = new Set(["C", "X", "V", "A", "Z", "Y"]);
 
 /**
  * Validate whether a recorded or persisted shortcut is safe and supported for a command.
@@ -339,7 +339,7 @@ export function validateShortcutForCommand(
   const isPrimaryOnly =
     (mac ? resolved.meta && !resolved.ctrl : resolved.ctrl && !resolved.meta) &&
     !resolved.alt &&
-    !resolved.shift;
+    (!resolved.shift || parsed.key === "Z");
   if (isPrimaryOnly && STANDARD_EDITING_KEYS.has(parsed.key)) {
     if (inEditableContext) {
       return {
@@ -475,6 +475,7 @@ export interface RepoRuntimeSurface {
   diffTargetKey: string | null;
   diffPatchId: string | null;
   diffSelectedLineCount: number;
+  diffSelection: object | null;
   diffIsStaged: boolean;
   diffEditable: boolean;
 }
@@ -491,6 +492,7 @@ function getOrCreateRepoSurface(repoId: string): RepoRuntimeSurface {
       diffTargetKey: null,
       diffPatchId: null,
       diffSelectedLineCount: 0,
+      diffSelection: null,
       diffIsStaged: false,
       diffEditable: false,
     };
@@ -647,12 +649,12 @@ export function detectFocusedSurface(target: EventTarget | null): FocusedSurface
 /**
  * Detect whether a modal dialog, confirmation dialog, or context menu is currently open.
  */
-export function hasBlockingModalOrMenu(): boolean {
+export function hasBlockingModalOrMenu(ignorePalette = false): boolean {
   if (typeof document === "undefined") return false;
-  return Boolean(
-    document.querySelector(
-      'dialog[open], [role="dialog"][aria-modal="true"], [data-tine-modal="true"], [role="menu"]',
-    ),
+  const selector = 'dialog[open], [role="dialog"][aria-modal="true"], [data-tine-modal="true"], [role="menu"]';
+  if (!ignorePalette) return Boolean(document.querySelector(selector));
+  return Array.from(document.querySelectorAll(selector)).some(
+    (el) => !el.hasAttribute("data-tine-command-palette"),
   );
 }
 
@@ -678,7 +680,7 @@ export function canChordFireInEditable(
   if (allowance === "graphSearch" && focusedSurface !== "graphSearch") {
     return false;
   }
-  if (allowance === "conflictEditor" && !hasConflictEditor) {
+  if (allowance === "conflictEditor" && (!hasConflictEditor || focusedSurface !== "conflictEditor")) {
     return false;
   }
 
@@ -691,10 +693,27 @@ export function canChordFireInEditable(
   const isPrimaryOnly =
     (mac ? resolved.meta && !resolved.ctrl : resolved.ctrl && !resolved.meta) &&
     !resolved.alt &&
-    !resolved.shift;
+    (!resolved.shift || parsed.key === "Z");
   if (isPrimaryOnly && STANDARD_EDITING_KEYS.has(parsed.key)) {
     return false;
   }
 
   return true;
+}
+
+/** Wrap Tab inside the active dialog, including WebKitGTK's Shift+Tab events. */
+export function trapCommandDialogTab(event: KeyboardEvent, dialog: HTMLElement | null) {
+  if (!dialog || (extractKeyTokenFromEvent(event) !== "Tab" && event.keyCode !== 9)) return;
+  const controls = dialog.querySelectorAll<HTMLElement>(
+    'input:enabled, select:enabled, button:enabled:not([tabindex="-1"])',
+  );
+  if (!controls.length) return;
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  const backward = event.shiftKey || event.key === "ISO_Left_Tab";
+  if (document.activeElement === (backward ? first : last) ||
+      document.activeElement === dialog || !dialog.contains(document.activeElement)) {
+    event.preventDefault();
+    (backward ? last : first).focus();
+  }
 }

@@ -317,14 +317,14 @@ export const ipc = {
       snapshotId,
     }),
 
-  stageFiles: (repoId: string, paths: string[]): Promise<void> =>
-    call<void>("stage_files", { repoId, paths }),
+  stageFiles: (repoId: string, paths: string[], expectedPatchId?: string | null, untracked = false): Promise<void> =>
+    call<void>("stage_files", { repoId, paths, expectedPatchId, untracked }),
 
   stageAll: (repoId: string): Promise<void> =>
     call<void>("stage_all", { repoId }),
 
-  unstageFiles: (repoId: string, paths: string[]): Promise<void> =>
-    call<void>("unstage_files", { repoId, paths }),
+  unstageFiles: (repoId: string, paths: string[], expectedPatchId?: string | null): Promise<void> =>
+    call<void>("unstage_files", { repoId, paths, expectedPatchId }),
 
   unstageAll: (repoId: string): Promise<void> =>
     call<void>("unstage_all", { repoId }),

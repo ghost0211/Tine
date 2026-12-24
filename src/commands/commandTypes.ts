@@ -203,6 +203,8 @@ export interface CommandExecutionSnapshot {
   readonly diffTargetKey: string | null;
   readonly diffPatchId: string | null;
   readonly diffSelectedLineCount: number;
+  readonly diffSelection: object | null;
+  readonly statusStillCurrent?: () => boolean;
   readonly diffIsStaged: boolean;
   readonly focusedSurface: FocusedSurface;
   readonly previousActiveElement: HTMLElement | null;

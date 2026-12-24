@@ -127,6 +127,7 @@ export function scoreCommandPaletteItem(
   if (!normalized) return 0;
 
   const title = item.definition.title.toLowerCase();
+  if (title === normalized) return Number.MAX_SAFE_INTEGER;
   const category = item.categoryLabel.toLowerCase();
   const id = item.definition.id.toLowerCase();
   const description = item.definition.description.toLowerCase();
@@ -149,7 +150,6 @@ export function scoreCommandPaletteItem(
 
   if (tokens.length === 1) {
     const token = tokens[0];
-    if (title === token) return 6000;
     if (title.startsWith(token)) return 5000 + Math.max(0, 100 - title.length);
     if (hasWordPrefix(title, token)) {
       return 4000 + Math.max(0, 100 - title.indexOf(token));
@@ -212,7 +212,6 @@ export function scoreCommandPaletteItem(
     }
   }
 
-  if (title === normalized) return 6000;
   if (title.startsWith(normalized)) return 5200 + totalScore;
   if (title.includes(normalized)) return 3600 + totalScore;
   if (fullCategoryAndTitle.includes(normalized)) return 3100 + totalScore;
@@ -265,8 +264,9 @@ export function filterAndSortCommandPaletteItems(
 }
 
 export function initialPaletteIndex(items: readonly CommandPaletteItem[]): number {
-  const firstEnabled = items.findIndex((item) => item.enabled);
-  return firstEnabled >= 0 ? firstEnabled : 0;
+  // A disabled "Stage" must never silently select "Unstage" (or vice versa).
+  // Empty searches already sort available commands first.
+  return items.length ? 0 : -1;
 }
 
 export function nextPaletteIndex(

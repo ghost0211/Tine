@@ -753,9 +753,21 @@ export function App() {
     const snapshot = captureCommandSnapshot(
       typeof document !== "undefined" ? document.activeElement : null,
     );
-    setPaletteSnapshot(snapshot);
+    // A watcher refresh may keep identical status paths while file contents
+    // or the index have changed. Track the query generation, not just its data.
+    const key = ["repo", snapshot.repoId, "status"];
+    const opened = queryClient.getQueryState(key);
+    setPaletteSnapshot({
+      ...snapshot,
+      statusStillCurrent: () => {
+        const live = queryClient.getQueryState(key);
+        return live?.status === "success" && live.fetchStatus === "idle" &&
+          !live.isInvalidated && live.dataUpdateCount === opened?.dataUpdateCount &&
+          live.dataUpdatedAt === opened.dataUpdatedAt;
+      },
+    });
     useUiStore.getState().setCommandPaletteOpen(true);
-  }, []);
+  }, [queryClient]);
 
   const closeCommandPalette = useCallback(() => {
     useUiStore.getState().setCommandPaletteOpen(false);

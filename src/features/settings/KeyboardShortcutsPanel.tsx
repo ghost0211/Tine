@@ -19,6 +19,7 @@ import {
 } from "react";
 import {
   acquireShortcutRecorderLock,
+  trapCommandDialogTab,
   findConflictsForCandidate,
   formatContextList,
   validateShortcutForCommand,
@@ -140,6 +141,7 @@ function ShortcutRecorderModal({
       }
 
       if (!listening) {
+        trapCommandDialogTab(event, modalRef.current);
         // While reviewing a captured chord, still block app shortcuts like Ctrl+W / F5.
         if (
           event.ctrlKey ||
@@ -522,7 +524,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
     if (!commandId) return;
     window.requestAnimationFrame(() => {
       const btn = editButtonRefs.current[commandId];
-      if (btn && btn.isConnected) btn.focus();
+      if (btn?.isConnected && !document.querySelector("[data-shortcut-reset-confirm]")) btn.focus();
     });
   }, []);
 
@@ -562,7 +564,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
   };
 
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (filtered.rows.length === 0) return;
+    if (filtered.rows.length === 0 || event.target !== event.currentTarget) return;
     let next = -1;
     if (event.key === "ArrowDown") {
       next = Math.min(filtered.rows.length - 1, selectedIndex + 1);
@@ -901,6 +903,14 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
           <div
             role="dialog"
             aria-modal="true"
+            data-shortcut-reset-confirm=""
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || isImeEvent(event.nativeEvent)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setPendingResetConflict(null);
+              restoreEditFocus(returnFocusCommandRef.current);
+            }}
             aria-label="Resolve shortcut conflict on reset"
             className="w-full max-w-md rounded-xl border border-warning-border bg-panel text-xs text-text shadow-2xl"
           >
@@ -939,6 +949,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
             <footer className="flex justify-end gap-2 border-t border-border bg-chrome px-4 py-2.5">
               <button
                 type="button"
+                autoFocus
                 onClick={() => {
                   const target = returnFocusCommandRef.current;
                   setPendingResetConflict(null);

@@ -349,14 +349,14 @@ export function ChangesPanel({
     [invalidateAfterMutation, repoId, reportError],
   );
 
-  const handleStageEntry = (entry: StatusEntry) => {
+  const handleStageEntry = (entry: StatusEntry, expectedPatchId?: string | null) => {
     const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
-    void runAction(`stage:${entry.path}`, () => ipc.stageFiles(repoId, paths));
+    void runAction(`stage:${entry.path}`, () => ipc.stageFiles(repoId, paths, expectedPatchId, selected?.section === "untracked"));
   };
 
-  const handleUnstageEntry = (entry: StatusEntry) => {
+  const handleUnstageEntry = (entry: StatusEntry, expectedPatchId?: string | null) => {
     const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
-    void runAction(`unstage:${entry.path}`, () => ipc.unstageFiles(repoId, paths));
+    void runAction(`unstage:${entry.path}`, () => ipc.unstageFiles(repoId, paths, expectedPatchId));
   };
 
   const handleDiscardItem = (item: SelectedChange) => {
@@ -413,7 +413,7 @@ export function ChangesPanel({
   };
 
   const canCommit =
-    Boolean(status) && !committing &&
+    Boolean(status) && !committing && busyKey === null &&
     commitMessage.trim().length > 0 &&
     (staged.length > 0 || amend) &&
     conflicted.length === 0;
@@ -641,7 +641,7 @@ export function ChangesPanel({
       "changes.stageSelected": {
         getAvailability: () => {
           if (isBare) return { enabled: false, reason: "Bare repository." };
-          if (busyKey !== null) {
+          if (busyKey !== null || committing) {
             return { enabled: false, reason: "Another file operation is in progress." };
           }
           if (!selected) {
@@ -658,21 +658,22 @@ export function ChangesPanel({
           }
           if (
             snapshot.changesSelection.path !== selected.entry.path ||
+            snapshot.changesSelection.origPath !== (selected.entry.origPath ?? null) ||
             snapshot.changesSelection.section !== selected.section
           ) {
             return "The file selection changed before staging could run.";
           }
           return null;
         },
-        execute: () => {
+        execute: (snapshot) => {
           if (!selected || selected.section === "staged" || busyKey !== null) return;
-          handleStageEntry(selected.entry);
+          handleStageEntry(selected.entry, snapshot?.diffPatchId);
         },
       },
       "changes.unstageSelected": {
         getAvailability: () => {
           if (isBare) return { enabled: false, reason: "Bare repository." };
-          if (busyKey !== null) {
+          if (busyKey !== null || committing) {
             return { enabled: false, reason: "Another file operation is in progress." };
           }
           if (!selected) {
@@ -689,21 +690,22 @@ export function ChangesPanel({
           }
           if (
             snapshot.changesSelection.path !== selected.entry.path ||
+            snapshot.changesSelection.origPath !== (selected.entry.origPath ?? null) ||
             snapshot.changesSelection.section !== selected.section
           ) {
             return "The file selection changed before unstaging could run.";
           }
           return null;
         },
-        execute: () => {
+        execute: (snapshot) => {
           if (!selected || selected.section !== "staged" || busyKey !== null) return;
-          handleUnstageEntry(selected.entry);
+          handleUnstageEntry(selected.entry, snapshot?.diffPatchId);
         },
       },
       "changes.stageAll": {
         getAvailability: () => {
           if (isBare) return { enabled: false, reason: "Bare repository." };
-          if (busyKey !== null) {
+          if (busyKey !== null || committing) {
             return { enabled: false, reason: "Another file operation is in progress." };
           }
           if (unstagedCombined.length === 0) {
@@ -719,7 +721,7 @@ export function ChangesPanel({
       "changes.unstageAll": {
         getAvailability: () => {
           if (isBare) return { enabled: false, reason: "Bare repository." };
-          if (busyKey !== null) {
+          if (busyKey !== null || committing) {
             return { enabled: false, reason: "Another file operation is in progress." };
           }
           if (staged.length === 0) {

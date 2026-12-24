@@ -123,13 +123,14 @@ describe("commandPaletteModel", () => {
     expect(shouldRestoreFocusAfterPalette("conflict.save", true)).toBe(true);
   });
 
-  it("picks first enabled command as initial selection when disabled items rank earlier", () => {
+  it("never preselects Unstage when the user searches for a disabled Stage command", () => {
     const items = makeItems({
-      enabledIds: new Set<CommandId>(["app.openKeyboardShortcuts"]),
+      enabledIds: new Set<CommandId>(["changes.unstageSelected"]),
     });
-    const results = filterAndSortCommandPaletteItems(items, "open");
-    const idx = initialPaletteIndex(results);
-    expect(results[idx]?.enabled).toBe(true);
-    expect(results[idx]?.definition.id).toBe("app.openKeyboardShortcuts");
+    const results = filterAndSortCommandPaletteItems(items, "Stage Selected File");
+    expect(results[1].definition.id).toBe("changes.unstageSelected");
+    const selected = results[initialPaletteIndex(results)];
+    expect(selected.definition.id).toBe("changes.stageSelected");
+    expect(selected.enabled).toBe(false);
   });
 });

@@ -172,10 +172,11 @@ export function DiffViewer({
       diffTargetKey: keyStr,
       diffPatchId: patch.patchId,
       diffSelectedLineCount: patch.count,
+      diffSelection: patch.selection,
       diffIsStaged: patch.staged,
       diffEditable: patch.enabled,
     });
-  }, [keyStr, patch.count, patch.enabled, patch.patchId, patch.staged, repoId]);
+  }, [keyStr, patch.count, patch.selection, patch.enabled, patch.patchId, patch.staged, repoId]);
 
   useEffect(() => {
     return () => {
@@ -183,6 +184,7 @@ export function DiffViewer({
         diffTargetKey: null,
         diffPatchId: null,
         diffSelectedLineCount: 0,
+        diffSelection: null,
         diffIsStaged: false,
         diffEditable: false,
       });

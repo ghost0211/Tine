@@ -153,6 +153,7 @@ export function captureCommandSnapshot(
     diffTargetKey: surface?.diffTargetKey ?? null,
     diffPatchId: surface?.diffPatchId ?? null,
     diffSelectedLineCount: surface?.diffSelectedLineCount ?? 0,
+    diffSelection: surface?.diffSelection ?? null,
     diffIsStaged: surface?.diffIsStaged ?? false,
     focusedSurface: detectFocusedSurface(activeElement),
     previousActiveElement:
@@ -178,7 +179,7 @@ export function getRecentCommandIds(): readonly CommandId[] {
 
 export interface ExecuteCommandOptions {
   snapshot?: CommandExecutionSnapshot;
-  /** Skip checking `hasBlockingModalOrMenu()` when executing directly from Command Palette right after close. */
+  /** Ignore only the palette itself until React unmounts it. */
   fromPalette?: boolean;
   onBlocked?: (reason: string) => void;
   onError?: (error: unknown) => void;
@@ -203,7 +204,7 @@ export async function executeCommand(
   const liveRepoId = ui.activeRepoId;
 
   // Guard against another modal taking control before execution.
-  if (!options.fromPalette && hasBlockingModalOrMenu()) {
+  if (hasBlockingModalOrMenu(options.fromPalette)) {
     const reason = "Close the active dialog before running this command.";
     options.onBlocked?.(reason);
     return { ok: false, commandId, reason };
@@ -232,10 +233,18 @@ export async function executeCommand(
         options.onBlocked?.(reason);
         return { ok: false, commandId, reason };
       }
+      if (def.affectsRepoState && snapshot.statusStillCurrent && !snapshot.statusStillCurrent()) {
+        const reason = "Repository status changed. Review the changes and reopen the command palette.";
+        options.onBlocked?.(reason);
+        return { ok: false, commandId, reason };
+      }
+      const lineAction = def.contexts.includes("diffLineSelection");
       if (
-        def.contexts.includes("diffLineSelection") &&
-        (liveSurface?.diffPatchId !== snapshot.diffPatchId ||
-          liveSurface?.diffTargetKey !== snapshot.diffTargetKey)
+        (lineAction || commandId === "changes.stageSelected" || commandId === "changes.unstageSelected") &&
+        ((liveSurface?.diffPatchId ?? null) !== snapshot.diffPatchId ||
+          (liveSurface?.diffTargetKey ?? null) !== snapshot.diffTargetKey ||
+          (lineAction && ((liveSurface?.diffSelection ?? null) !== snapshot.diffSelection ||
+            liveSurface?.diffSelectedLineCount !== snapshot.diffSelectedLineCount)))
       ) {
         const reason = "The diff changed since the command was opened. Re-select lines and try again.";
         options.onBlocked?.(reason);

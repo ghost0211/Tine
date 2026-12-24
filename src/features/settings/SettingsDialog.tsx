@@ -25,7 +25,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { isShortcutRecorderActive } from "@/commands/commandContext";
+import { isShortcutRecorderActive, trapCommandDialogTab } from "@/commands/commandContext";
 import { EDITOR_SYNTAX_PALETTES } from "@/features/conflict/editorTheme";
 import {
   appearanceEqual,
@@ -257,19 +257,9 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (isShortcutRecorderActive()) return;
-      if (event.key === "Tab" || event.key === "ISO_Left_Tab") {
-        const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
-          "button:enabled:not([tabindex='-1']), select:enabled, input:enabled",
-        );
-        if (!controls?.length) return;
-        const first = controls[0];
-        const last = controls[controls.length - 1];
-        if (document.activeElement === (event.shiftKey ? first : last) ||
-            !dialogRef.current?.contains(document.activeElement)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        }
-      }
+      const nested = dialogRef.current?.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+      trapCommandDialogTab(event, nested ?? dialogRef.current);
+      if (nested) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();

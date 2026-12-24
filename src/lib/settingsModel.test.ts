@@ -195,4 +195,19 @@ describe("settingsModel", () => {
     expect(validateShortcutBindings({ "bad id!": "Mod+K" })).toMatch(/Invalid command/);
     expect(validateShortcutBindings({ "repository.refresh": "Ctrl+Shift" })).toMatch(/Invalid shortcut/);
   });
+
+  it("applies recorder restrictions to disk bindings while respecting explicit unbinds", () => {
+    const effective = computeEffectiveShortcuts({
+      bindings: {
+        "changes.commit": "Mod+Shift+Z",
+        "repository.refresh": "Tab",
+        "conflict.save": "Mod+Y",
+        "changes.stageSelected": null,
+      },
+    });
+    expect(effective["changes.commit"]).toBe("Mod+Enter");
+    expect(effective["repository.refresh"]).toBe("F5");
+    expect(effective["conflict.save"]).toBe("Mod+S");
+    expect(effective["changes.stageSelected"]).toBeNull();
+  });
 });
