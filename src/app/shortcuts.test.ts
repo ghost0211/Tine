@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { matchAppShortcut, type ShortcutContext, type ShortcutEventLike } from "./shortcuts";
+import {
+  formatPrimaryShortcut,
+  isEditableTarget,
+  isMacPlatform,
+  matchAppShortcut,
+  type ShortcutContext,
+  type ShortcutEventLike,
+} from "./shortcuts";
 
 function event(
   key: string,
@@ -50,7 +57,7 @@ describe("global repository shortcuts", () => {
     ).toEqual({ type: "prev-tab" });
   });
 
-  it("maps Ctrl/Cmd+K, +O, +W and digit tab switching with bounds", () => {
+  it("maps Ctrl/Cmd+K, +O, +W, +, and digit tab switching with bounds", () => {
     expect(matchAppShortcut(event("k", { ctrlKey: true }), context())).toEqual({
       type: "quick-switcher",
     });
@@ -63,6 +70,15 @@ describe("global repository shortcuts", () => {
     expect(matchAppShortcut(event("w", { metaKey: true }), context())).toEqual({
       type: "close-tab",
     });
+    expect(matchAppShortcut(event(",", { ctrlKey: true }), context())).toEqual({
+      type: "open-settings",
+    });
+    expect(matchAppShortcut(event(",", { metaKey: true }), context())).toEqual({
+      type: "open-settings",
+    });
+    expect(
+      matchAppShortcut(event("，", { code: "Comma", ctrlKey: true }), context({ repoCount: 0 })),
+    ).toEqual({ type: "open-settings" });
     expect(matchAppShortcut(event("1", { ctrlKey: true }), context())).toEqual({
       type: "activate-tab",
       index: 0,
@@ -82,6 +98,27 @@ describe("global repository shortcuts", () => {
     ).toBeNull();
     expect(
       matchAppShortcut(event("w", { ctrlKey: true }), context({ editable: true })),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true }), context({ editable: true })),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true }), context({ modalOpen: true })),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true }), context({ quickSwitcherOpen: true })),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true, isComposing: true }), context()),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true, repeat: true }), context()),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true, shiftKey: true }), context()),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(event(",", { ctrlKey: true, altKey: true }), context()),
     ).toBeNull();
     expect(
       matchAppShortcut(event("Tab", { ctrlKey: true }), context({ modalOpen: true })),
@@ -112,5 +149,33 @@ describe("global repository shortcuts", () => {
     ).toBeNull();
     expect(matchAppShortcut(event("x", { ctrlKey: true }), context())).toBeNull();
     expect(matchAppShortcut(event("w", { ctrlKey: false }), context())).toBeNull();
+    expect(matchAppShortcut(event(",", { ctrlKey: false }), context())).toBeNull();
+  });
+
+  it("detects editable targets and formats platform shortcut hints", () => {
+    expect(isEditableTarget({ tagName: "INPUT" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "TEXTAREA" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "SELECT" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget)).toBe(true);
+    expect(
+      isEditableTarget({
+        tagName: "DIV",
+        closest: (selector: string) => selector.includes(".cm-editor"),
+      } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableTarget({
+        tagName: "BUTTON",
+        isContentEditable: false,
+        closest: () => null,
+      } as unknown as EventTarget),
+    ).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+
+    expect(isMacPlatform({ platform: "MacIntel", userAgent: "Mozilla/5.0" })).toBe(true);
+    expect(isMacPlatform({ platform: "Linux x86_64", userAgent: "Mozilla/5.0" })).toBe(false);
+    expect(isMacPlatform({ platform: "Win32", userAgent: "Mozilla/5.0" })).toBe(false);
+    expect(formatPrimaryShortcut(",", true)).toBe("⌘,");
+    expect(formatPrimaryShortcut(",", false)).toBe("Ctrl+,");
   });
 });
