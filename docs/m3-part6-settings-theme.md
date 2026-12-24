@@ -325,8 +325,8 @@
 
 ## 18. 后续扩展方式（快捷键、国际化、Git 设置等）
 
-- **配置扩展**：`AppSettings`（Rust）与 `settings.json` 已保留顶层扩展字段，后续可按版本兼容策略增量新增 `shortcuts`、`language`、`git`、`diff`、`updates`、`diagnostics` 配置段，并与 `appearance` 独立重置。
-- **分类注册表**：`src/features/settings/settingsRegistry.ts` 已为 `general`、`shortcuts`、`language`、`git`、`diff`、`updates`、`diagnostics` 预留强类型 `SettingsCategoryId` 与元数据条目；实现某分类后仅需将 `enabled` 设为 `true` 并在 `SettingsDialog` 中接入对应面板组件即可，无需改动设置中心框架。
+- **配置扩展**：`AppSettings`（Rust）与 `settings.json` 已保留顶层扩展字段；其中 `shortcuts` 分区已于 M3 Part 7 正式启用（与 `appearance` 共享单调序号并支持独立重置，详见 `docs/m3-part7-shortcuts-command-palette.md`），后续可继续按版本兼容策略增量新增 `language`、`git`、`diff`、`updates`、`diagnostics` 配置段。
+- **分类注册表**：`src/features/settings/settingsRegistry.ts` 已于 M3 Part 7 启用 `shortcuts`（Keyboard Shortcuts），并为 `general`、`language`、`git`、`diff`、`updates`、`diagnostics` 保留强类型 `SettingsCategoryId` 与元数据条目；实现某分类后仅需将 `enabled` 设为 `true` 并在 `SettingsDialog` 中接入对应面板组件即可，无需改动设置中心框架。
 - **国际化准备**：设置中心固定文案已集中至 `SETTINGS_COPY` 与注册表元数据，后续接入 i18n（如 `i18next`）时可直接替换为翻译键，并沿用本阶段语义 Token 与字号缩放体系，保障不同语言文本长度下的布局稳定。
 
 ## 19. 独立核验与回归记录

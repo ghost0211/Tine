@@ -485,11 +485,15 @@ Tine/
 │     ├─ commands/                # 薄 IPC 命令层
 │     ├─ services/                # 编排 tine-git、并发写队列、配置与代理注入
 │     ├─ watcher.rs               # 分层文件监听与去抖
-│     └─ config.rs                # 原子写配置管理
+│     ├─ config.rs                # repos.json 原子写配置管理
+│     └─ settings.rs              # settings.json 全局外观与快捷键原子持久化
 ├─ src/                           # React 前端
-│  ├─ app/                        # 路由、多标签壳层、全局快捷键、错误边界
+│  ├─ app/                        # 路由、多标签壳层、全局命令分发、错误边界
+│  ├─ commands/                   # 统一命令注册表、上下文优先级与快捷键分发
 │  ├─ features/
-│  │  ├─ graph/                   # 提交图 Canvas/SVG + 虚拟滚动
+│  │  ├─ commands/                # Command Palette 可搜索命令面板
+│  │  ├─ settings/                # 全局设置中心（外观 / 字体 / 键盘快捷键）
+│  │  ├─ graph/                   # 提交图 Canvas/SVG + 虚拟滚动 + 键盘导航
 │  │  ├─ changes/                 # 工作区/暂存区双列表 + 提交面板
 │  │  ├─ diff/                    # 虚拟化 Diff + 行/块级暂存交互
 │  │  ├─ branches/                # 分支/远程/标签/Stash 侧边栏树

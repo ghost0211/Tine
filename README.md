@@ -28,6 +28,7 @@
   - [x] **M3 Part 4**：Git Worktree 工作树管理（工作树枚举与身份模型、分支占用感知、4 模式创建、独立标签与代理隔离、Lock/Unlock/Move/Safe Remove/Prune、共享仓库写锁、`repos.json` 路径迁移与跨工作树协同刷新）（[实现与验证记录](docs/m3-part4-worktrees.md)）
   - [x] **M3 Part 5**：Git LFS 大文件管理（可选外部依赖检测与降级引导、纯 Rust 指针解析、本地安全初始化、`.gitattributes` 追踪规则与重规范化保护、1,000+ 文件虚拟化列表与详情、Fetch/Pull/Checkout/历史只读下载、每仓库代理隔离与 `sync_with_proxy` 修复、Local Changes / Diff / History / Conflict 集成）（[实现与验证记录](docs/m3-part5-lfs.md)）
   - [x] **M3 Part 6**：全局设置中心与主题系统（独立 `settings.json` 原子持久化与兼容保护、System / Light / Dark 三模式语义化主题、全应用与 CodeMirror 6 动态明暗适配、可配置 UI / 代码字体字号与虚拟列表/提交图自适应）（[实现与验证记录](docs/m3-part6-settings-theme.md)）
+  - [x] **M3 Part 7**：自定义快捷键体系与命令面板（59 个强类型应用与 Git 命令注册表、跨平台快捷键解析与 8 层上下文优先级保护、可搜索 Command Palette 与快照过期校验、Keyboard Shortcuts 录制器与上下文感知冲突解决、外观与快捷键分区协同持久化、全仓动态快捷键提示与高频 Git 键盘导航）（[实现与验证记录](docs/m3-part7-shortcuts-command-palette.md)）
 
 ### M1 当前进度
 
@@ -102,6 +103,16 @@
 - CodeMirror 6 动态双主题与可配置排版：三方冲突编辑器与历史文件查看器通过 `Compartment` 就地重配置明暗主题与语法高亮，不丢失未保存内容、选区或撤销/重做历史；支持跨平台与 CJK 回退的 UI 字体/字号（11–18px）与代码字体/字号（10–24px），并动态联动全部虚拟列表行高与提交图 SVG 连线几何，切换外观不中断工作区与后台任务。
 
 详细架构、`settings.json` 契约、颜色审计、自动化测试与 Xvfb DEB 桌面实测结果见 [M3 Part 6 文档](docs/m3-part6-settings-theme.md)。
+
+### M3 Part 7 已完成功能
+
+- **统一命令注册与 8 层上下文保护**：建立 59 个语言无关稳定 ID 的强类型命令体系（Application / Repository / Commit Graph / Local Changes / Diff / Conflict / Repository Management），单一应用级捕获阶段分发器统一管理键盘事件；严格保护 IME 组合输入、`AltGraph`、快捷键录制器、Settings 与模态确认框、命令面板、文本输入框、CodeMirror 与原生控件，消除后台穿透执行与重复写入风险，确保挂起仓库不保留可执行处理器。
+- **可搜索 Command Palette（`Ctrl/Cmd+Shift+P`）**：主窗口顶栏与 WelcomeScreen 均提供直达入口；支持 6 级精准/前缀/词首/子串/模糊/关键词与绑定快捷键搜索、当前会话最近成功命令提升、不可用原因展示、打开前业务上下文快照与执行前过期校验（仓库切换、冲突路径或 Diff `patchId` 变化均拦截）以及不破坏 CodeMirror 选区与草稿的安全焦点恢复。
+- **Keyboard Shortcuts 设置中心**：无缝接入 M3 Part 6 全局设置中心，支持命令/快捷键/上下文搜索与 All / Customized / Unbound / Conflicts 过滤；提供独立浮层快捷键录制器、上下文互斥感知冲突检测（如 Commit History 与 Conflict Editor 共用 `Ctrl/Cmd+F`，Staged 与 Unstaged 共用 `Space`）、原子替换解绑及单项/全部重置确认。
+- **外观与快捷键分区协同持久化**：扩展 `settings.json` 的 `shortcuts.bindings`（区分默认、自定义与显式 `null` 解绑，保留旧扩展字段、未知命令 ID 与未来版本只读保护，与 `repos.json` 完全隔离）；后端共享单调 `last_client_seq`、前端采用分区单飞保存队列，保证字号滑块防抖与快捷键修改交叉保存互不覆盖且错误不被静默掩盖。
+- **高频 Git 键盘工作流与动态提示**：补齐 Local Changes 文件列表（`↑/↓/Home/End/Enter` + `Space` 暂存/取消暂存）、Commit Message（`Ctrl/Cmd+Enter` 提交）、Commit Graph（`↑/↓/Home/End/PageUp/PageDown/Enter` + `Ctrl/Cmd+F` 搜索与防抖详情加载）、Diff 行级键盘选区与暂存/取消暂存选中行，以及 Conflict Editor 全套快捷键迁移；全应用 Tooltip、徽标与错误提示均实时反映用户当前绑定。
+
+详细架构、完整命令与快捷键清单、冲突判定规则、自动化测试与 Xvfb DEB 桌面实测结果见 [M3 Part 7 文档](docs/m3-part7-shortcuts-command-palette.md)。
 
 ### M2 已完成功能
 
