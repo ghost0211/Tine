@@ -35,7 +35,7 @@ export const SETTINGS_CATEGORY_REGISTRY: readonly SettingsCategoryMeta[] = [
     id: "shortcuts",
     label: "Keyboard Shortcuts",
     description: "Global and view-specific key bindings",
-    enabled: false,
+    enabled: true,
   },
   {
     id: "language",
@@ -76,6 +76,7 @@ export const SETTINGS_COPY = {
   dialogTitle: "Settings",
   dialogSubtitle: "Global application preferences saved in settings.json",
   resetAppearanceLabel: "Reset Appearance Defaults",
+  resetShortcutsLabel: "Reset All Shortcuts",
   closeLabel: "Done",
   savedLabel: "Saved",
   savingLabel: "Saving…",

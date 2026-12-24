@@ -4,6 +4,7 @@ import {
   Check,
   Code2,
   GitBranch,
+  Keyboard,
   Loader2,
   Minus,
   Monitor,
@@ -21,9 +22,10 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
 } from "react";
-import { formatPrimaryShortcut } from "@/app/shortcuts";
+import { isShortcutRecorderActive } from "@/commands/commandContext";
 import { EDITOR_SYNTAX_PALETTES } from "@/features/conflict/editorTheme";
 import {
   appearanceEqual,
@@ -31,6 +33,7 @@ import {
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_UI_FONT_SIZE,
   defaultAppearanceSettings,
+  hasCustomShortcutOverrides,
   isCodeFontPreset,
   isUiFontPreset,
   MAX_CODE_FONT_SIZE,
@@ -39,13 +42,16 @@ import {
   MIN_UI_FONT_SIZE,
   resolveCodeFontStack,
   resolveUiFontStack,
+  shortcutsEqual,
   UI_FONT_PRESETS,
 } from "@/lib/settingsModel";
 import type { ResolvedTheme, ThemeMode } from "@/lib/types";
 import {
+  useCommandShortcutLabel,
   useSettingsStore,
   type SettingsCategoryId,
 } from "@/stores/settingsStore";
+import { KeyboardShortcutsPanel } from "./KeyboardShortcutsPanel";
 import {
   ACTIVE_SETTINGS_CATEGORIES,
   SETTINGS_COPY,
@@ -195,6 +201,8 @@ function ThemePreviewSwatch({
 export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const appearance = useSettingsStore((s) => s.appearance);
   const persisted = useSettingsStore((s) => s.persisted);
+  const shortcuts = useSettingsStore((s) => s.shortcuts);
+  const persistedShortcuts = useSettingsStore((s) => s.persistedShortcuts);
   const systemTheme = useSettingsStore((s) => s.systemTheme);
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
   const activeCategory = useSettingsStore((s) => s.activeCategory);
@@ -203,15 +211,19 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const loadNotice = useSettingsStore((s) => s.loadNotice);
   const saveStatus = useSettingsStore((s) => s.saveStatus);
   const saveError = useSettingsStore((s) => s.saveError);
+  const settingsShortcutLabel = useCommandShortcutLabel("app.openSettings");
 
   const setActiveCategory = useSettingsStore((s) => s.setActiveCategory);
   const setTheme = useSettingsStore((s) => s.setTheme);
   const updateAppearance = useSettingsStore((s) => s.updateAppearance);
   const resetAppearance = useSettingsStore((s) => s.resetAppearance);
+  const resetAllShortcuts = useSettingsStore((s) => s.resetAllShortcuts);
   const retrySave = useSettingsStore((s) => s.retrySave);
   const revertToPersisted = useSettingsStore((s) => s.revertToPersisted);
   const clearLoadNotice = useSettingsStore((s) => s.clearLoadNotice);
   const flushPendingSave = useSettingsStore((s) => s.flushPendingSave);
+
+  const [confirmResetShortcuts, setConfirmResetShortcuts] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const navRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -244,6 +256,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
+      if (isShortcutRecorderActive()) return;
       if (event.key === "Tab" || event.key === "ISO_Left_Tab") {
         const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
           "button:enabled:not([tabindex='-1']), select:enabled, input:enabled",
@@ -260,12 +273,16 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        if (confirmResetShortcuts) {
+          setConfirmResetShortcuts(false);
+          return;
+        }
         requestClose();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [requestClose]);
+  }, [confirmResetShortcuts, requestClose]);
 
   const handleCategoryKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -289,7 +306,13 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
 
   const defaults = useMemo(() => defaultAppearanceSettings(), []);
   const isAtDefaults = appearanceEqual(appearance, defaults);
-  const hasUnsavedDiff = !appearanceEqual(appearance, persisted);
+  const hasCustomShortcuts = useMemo(
+    () => hasCustomShortcutOverrides(shortcuts),
+    [shortcuts],
+  );
+  const hasUnsavedDiff =
+    !appearanceEqual(appearance, persisted) ||
+    !shortcutsEqual(shortcuts, persistedShortcuts);
   const syntaxPalette = EDITOR_SYNTAX_PALETTES[resolvedTheme];
   const uiFontStack = resolveUiFontStack(appearance.uiFontFamily);
   const codeFontStack = resolveCodeFontStack(appearance.codeFontFamily);
@@ -298,8 +321,21 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
     switch (id) {
       case "code":
         return <Code2 className="h-4 w-4 shrink-0" />;
+      case "shortcuts":
+        return <Keyboard className="h-4 w-4 shrink-0" />;
       default:
         return <Palette className="h-4 w-4 shrink-0" />;
+    }
+  };
+
+  const categorySubtitle = (id: SettingsCategoryId) => {
+    switch (id) {
+      case "code":
+        return "Editor & Diff font";
+      case "shortcuts":
+        return "Key bindings & conflicts";
+      default:
+        return "Theme & UI font";
     }
   };
 
@@ -317,7 +353,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="tine-settings-title"
-        className="flex h-[min(86vh,680px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
+        className="flex h-[min(86vh,680px)] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
       >
         {/* Header */}
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-chrome px-4 py-3">
@@ -338,9 +374,11 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <kbd className="hidden rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-micro text-text-muted sm:inline">
-              {formatPrimaryShortcut(",")}
-            </kbd>
+            {settingsShortcutLabel && (
+              <kbd className="hidden rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-micro text-text-muted sm:inline">
+                {settingsShortcutLabel}
+              </kbd>
+            )}
             <button
               type="button"
               onClick={requestClose}
@@ -416,7 +454,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             role="tablist"
             aria-label="Settings categories"
             aria-orientation="vertical"
-            className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-surface-subtle p-2 sm:w-52 sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-surface-subtle p-2 sm:w-60 sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0"
           >
             {ACTIVE_SETTINGS_CATEGORIES.map((category, index) => {
               const selected = category.id === currentCategory.id;
@@ -452,9 +490,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
                       {category.label}
                     </span>
                     <span className="hidden truncate text-micro font-normal text-text-faint sm:block">
-                      {category.id === "appearance"
-                        ? "Theme & UI font"
-                        : "Editor & Diff font"}
+                      {categorySubtitle(category.id)}
                     </span>
                   </span>
                 </button>
@@ -462,6 +498,16 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             })}
           </nav>
 
+          {currentCategory.id === "shortcuts" ? (
+            <div
+              id={`settings-panel-${currentCategory.id}`}
+              role="tabpanel"
+              aria-labelledby={`settings-tab-${currentCategory.id}`}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4 sm:p-5"
+            >
+              <KeyboardShortcutsPanel disabled={!canSave} />
+            </div>
+          ) : (
           <fieldset
             disabled={!canSave}
             id={`settings-panel-${currentCategory.id}`}
@@ -958,6 +1004,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
               </div>
             )}
           </fieldset>
+          )}
         </div>
 
         {/* Footer */}
@@ -991,16 +1038,54 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={isAtDefaults || !canSave}
-              onClick={() => void resetAppearance()}
-              title="Reset theme, UI font, and code font settings to defaults without touching other sections"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {SETTINGS_COPY.resetAppearanceLabel}
-            </button>
+            {currentCategory.id === "shortcuts" ? (
+              confirmResetShortcuts ? (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1 text-caption text-warning-text">
+                  <span>Reset all shortcuts to defaults?</span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetShortcuts(false)}
+                    className="rounded border border-border-strong bg-surface px-2 py-0.5 text-micro font-medium text-text hover:bg-control-hover"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="confirm-reset-shortcuts"
+                    onClick={() => {
+                      setConfirmResetShortcuts(false);
+                      void resetAllShortcuts();
+                    }}
+                    className="rounded bg-warning-solid px-2 py-0.5 text-micro font-semibold text-warning-fg hover:opacity-90"
+                  >
+                    Confirm Reset
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!hasCustomShortcuts || !canSave}
+                  data-testid="reset-all-shortcuts"
+                  onClick={() => setConfirmResetShortcuts(true)}
+                  title="Reset all keyboard shortcuts to defaults without changing appearance or other settings"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {SETTINGS_COPY.resetShortcutsLabel}
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                disabled={isAtDefaults || !canSave}
+                onClick={() => void resetAppearance()}
+                title="Reset theme, UI font, and code font settings to defaults without touching other sections"
+                className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {SETTINGS_COPY.resetAppearanceLabel}
+              </button>
+            )}
             <button
               type="button"
               onClick={requestClose}
