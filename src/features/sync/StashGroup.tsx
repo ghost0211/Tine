@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { formatCommitTime } from "@/lib/format";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
@@ -29,6 +30,25 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
     });
   const [choice, setChoice] = useState<Choice | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useCommandHandlers(repoId, {
+    "repo.saveStash": {
+      getAvailability: () => {
+        if (!canSave) {
+          return { enabled: false, reason: "Create an initial commit before stashing." };
+        }
+        if (busy) {
+          return { enabled: false, reason: "A stash operation is already in progress." };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => {
+        if (!canSave || busy) return;
+        setOpen(true);
+        setChoice({ kind: "save" });
+      },
+    },
+  });
   const { data: entries = [], error } = useQuery({
     queryKey: ["repo", repoId, "stashes"],
     queryFn: () => ipc.listStashes(repoId),

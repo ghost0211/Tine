@@ -32,6 +32,7 @@ import {
   worktreeFolderName,
   worktreePrimaryLabel,
 } from "@/lib/worktreeModel";
+import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { CreateWorktreeInitial } from "./WorktreeDialogs";
 
@@ -365,6 +366,7 @@ export function WorktreesSection({
     x: number;
     y: number;
   } | null>(null);
+  const refreshShortcut = useCommandShortcutLabel("repository.refresh");
 
   useEffect(() => {
     if (externalCreateInitial) {
@@ -485,7 +487,9 @@ export function WorktreesSection({
             <li className="px-3 py-1 text-caption text-text-faint">Loading worktrees…</li>
           ) : error ? (
             <li className="px-3 py-1 text-caption text-danger-text">
-              Unable to load worktrees. Press F5 to retry.
+              {refreshShortcut
+                ? `Unable to load worktrees. Press ${refreshShortcut} to retry.`
+                : "Unable to load worktrees. Refresh the repository to retry."}
             </li>
           ) : worktrees.length === 0 ? (
             <li className="px-3 py-1 text-caption text-text-faint italic">None</li>

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ConflictFile } from "@/lib/types";
+import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import type { BlockStatus, ConflictModel } from "./conflictModel";
 
 interface ConflictNavigatorProps {
@@ -18,10 +19,13 @@ export function ConflictNavigator({
   onSelect,
 }: ConflictNavigatorProps) {
   const activeButton = useRef<HTMLButtonElement>(null);
+  const nextShortcut = useCommandShortcutLabel("conflict.next");
+  const prevShortcut = useCommandShortcutLabel("conflict.previous");
   useEffect(() => {
     activeButton.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeBlockId]);
   if (model.blocks.length === 0) return null;
+  const navHint = [nextShortcut, prevShortcut].filter(Boolean).join(" / ");
   return (
     <div className="flex shrink-0 overflow-x-auto whitespace-nowrap items-center gap-1.5 border-b border-border bg-chrome px-3 py-1.5">
       <span className="mr-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
@@ -64,7 +68,9 @@ export function ConflictNavigator({
       <span className="ml-auto hidden text-micro text-text-faint sm:inline">
         {model.manualMapping
           ? "Mapping unavailable — raw result editing"
-          : `${file.sources.operationLabel} · F7 / Shift+F7 navigates unresolved blocks`}
+          : navHint
+            ? `${file.sources.operationLabel} · ${navHint} navigates unresolved blocks`
+            : file.sources.operationLabel}
       </span>
     </div>
   );

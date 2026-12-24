@@ -7,7 +7,9 @@ import {
   Star,
   X,
 } from "lucide-react";
+import { isImeEvent } from "@/lib/shortcutParser";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
+import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
   buildQuickSwitcherItems,
@@ -26,6 +28,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
   const activeRepoId = useUiStore((s) => s.activeRepoId);
   const config = useRepoConfigStore((s) => s.config);
   const missingPaths = useRepoConfigStore((s) => s.missingPaths);
+  const quickSwitchShortcut = useCommandShortcutLabel("repository.quickSwitch");
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -84,6 +87,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
         aria-label="Quick repository switcher"
         className="w-full max-w-xl overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
         onKeyDown={(event) => {
+          if (isImeEvent(event)) return;
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -101,6 +105,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
               setSelectedIndex(0);
             }}
             onKeyDown={(event) => {
+              if (isImeEvent(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setSelectedIndex((current) =>
@@ -156,7 +161,9 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
               </p>
               <p className="text-caption">
                 {allItems.length === 0
-                  ? "Open a repository first, then use Ctrl+K to switch quickly."
+                  ? quickSwitchShortcut
+                    ? `Open a repository first, then use ${quickSwitchShortcut} to switch quickly.`
+                    : "Open a repository first, then use Quick Switcher to switch quickly."
                   : "Try a repository name or part of its path."}
               </p>
             </div>

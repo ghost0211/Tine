@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertCircle,
+  Command,
   Copy,
   FolderKanban,
   GitBranch,
@@ -56,12 +57,15 @@ import {
   type HistorySnapshotPair,
 } from "@/lib/configModel";
 import {
-  formatPrimaryShortcut,
-  hasOpenModal,
-  blocksBackgroundShortcut,
-  isEditableTarget,
-  matchAppShortcut,
-} from "@/app/shortcuts";
+  clearRepoRuntimeSurface,
+} from "@/commands/commandContext";
+import { attachGlobalCommandDispatcher } from "@/commands/commandDispatcher";
+import {
+  captureCommandSnapshot,
+  useCommandHandlers,
+  type ScopedCommandHandlerMap,
+} from "@/commands/commandRegistry";
+import type { CommandExecutionSnapshot, CommandId } from "@/commands/commandTypes";
 import { repoStateLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { redactSensitiveText } from "@/lib/proxyModel";
@@ -77,9 +81,17 @@ import {
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import {
   attachSystemThemeListener,
+  formatWithShortcut,
+  useCommandShortcutLabel,
   useSettingsStore,
 } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
+
+const CommandPalette = lazy(() =>
+  import("@/features/commands/CommandPalette").then((module) => ({
+    default: module.CommandPalette,
+  })),
+);
 
 const RebasePlanDialog = lazy(() =>
   import("@/features/rebase/RebasePlanDialog").then((module) => ({ default: module.RebasePlanDialog })),
@@ -159,6 +171,7 @@ export function App() {
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const lastError = useUiStore((s) => s.lastError);
   const quickSwitcherOpen = useUiStore((s) => s.quickSwitcherOpen);
+  const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const repoManagerOpen = useUiStore((s) => s.repoManagerOpen);
   const settingsOpen = useSettingsStore((s) => s.settingsOpen);
   const settingsSaveError = useSettingsStore((s) => s.saveError);
@@ -178,6 +191,8 @@ export function App() {
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
   const [networkDialogRepoId, setNetworkDialogRepoId] = useState<string | null>(null);
+  const [paletteSnapshot, setPaletteSnapshot] =
+    useState<CommandExecutionSnapshot | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
     tone: "success" | "warning";
@@ -322,6 +337,7 @@ export function App() {
       .getState()
       .openRepos.some((repo) => repo.repoId === previous);
     if (stillOpen) {
+      clearRepoRuntimeSurface(previous);
       void suspendRepoQueries(queryClient, previous);
       useHistoryStore.getState().detachSessionsForRepo(previous);
     }
@@ -669,6 +685,7 @@ export function App() {
       for (const repoId of repoIds) {
         // Removing the query also cancels its in-flight fetch.
         setNetworkDialogRepoId((current) => (current === repoId ? null : current));
+        clearRepoRuntimeSurface(repoId);
         closeAllHistoryForRepo(repoId);
         useConflictGuardStore.getState().clearRepo(repoId);
         queryClient.removeQueries({ queryKey: ["repo", repoId] });
@@ -732,135 +749,214 @@ export function App() {
     void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
   }, [queryClient, refetchOverview, refetchStatus]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "F5") return;
-      e.preventDefault();
-      handleRefresh();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleRefresh]);
-
-  const shortcutActionsRef = useRef({
-    switchTab: handleSwitchTab,
-    closeActive: () => {
-      const id = useUiStore.getState().activeRepoId;
-      if (id) handleCloseTab(id);
-    },
-    nextTab: (direction: 1 | -1) => {
-      const ui = useUiStore.getState();
-      if (ui.openRepos.length === 0) return;
-      const index = ui.openRepos.findIndex(
-        (repo) => repo.repoId === ui.activeRepoId,
-      );
-      const nextIndex =
-        index < 0
-          ? 0
-          : (index + direction + ui.openRepos.length) %
-            ui.openRepos.length;
-      const next = ui.openRepos[nextIndex];
-      if (next) handleSwitchTab(next.repoId);
-    },
-    activateTab: (index: number) => {
-      const target = useUiStore.getState().openRepos[index];
-      if (target) handleSwitchTab(target.repoId);
-    },
-    openQuickSwitcher: () =>
-      useUiStore.getState().setQuickSwitcherOpen(true),
-    openRepo: () => void handleBrowseAndOpen(),
-    openSettings: () => useSettingsStore.getState().openSettings(),
-  });
-  shortcutActionsRef.current = {
-    switchTab: handleSwitchTab,
-    closeActive: () => {
-      const id = useUiStore.getState().activeRepoId;
-      if (id) handleCloseTab(id);
-    },
-    nextTab: (direction: 1 | -1) => {
-      const ui = useUiStore.getState();
-      if (ui.openRepos.length === 0) return;
-      const index = ui.openRepos.findIndex(
-        (repo) => repo.repoId === ui.activeRepoId,
-      );
-      const nextIndex =
-        index < 0
-          ? 0
-          : (index + direction + ui.openRepos.length) %
-            ui.openRepos.length;
-      const next = ui.openRepos[nextIndex];
-      if (next) handleSwitchTab(next.repoId);
-    },
-    activateTab: (index: number) => {
-      const target = useUiStore.getState().openRepos[index];
-      if (target) handleSwitchTab(target.repoId);
-    },
-    openQuickSwitcher: () =>
-      useUiStore.getState().setQuickSwitcherOpen(true),
-    openRepo: () => void handleBrowseAndOpen(),
-    openSettings: () => useSettingsStore.getState().openSettings(),
-  };
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (useSettingsStore.getState().settingsOpen) {
-        if (blocksBackgroundShortcut(event)) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-        return;
-      }
-      const ui = useUiStore.getState();
-      const action = matchAppShortcut(
-        {
-          key: event.key,
-          code: event.code,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          shiftKey: event.shiftKey,
-          altKey: event.altKey,
-          isComposing: event.isComposing,
-          keyCode: event.keyCode,
-          repeat: event.repeat,
-        },
-        {
-          editable: isEditableTarget(event.target),
-          modalOpen: hasOpenModal(),
-          quickSwitcherOpen: ui.quickSwitcherOpen,
-          repoCount: ui.openRepos.length,
-        },
-      );
-      if (!action) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const actions = shortcutActionsRef.current;
-      switch (action.type) {
-        case "next-tab":
-          actions.nextTab(1);
-          break;
-        case "prev-tab":
-          actions.nextTab(-1);
-          break;
-        case "close-tab":
-          actions.closeActive();
-          break;
-        case "activate-tab":
-          actions.activateTab(action.index);
-          break;
-        case "quick-switcher":
-          actions.openQuickSwitcher();
-          break;
-        case "open-repo":
-          actions.openRepo();
-          break;
-        case "open-settings":
-          actions.openSettings();
-          break;
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+  const openCommandPalette = useCallback(() => {
+    const snapshot = captureCommandSnapshot(
+      typeof document !== "undefined" ? document.activeElement : null,
+    );
+    setPaletteSnapshot(snapshot);
+    useUiStore.getState().setCommandPaletteOpen(true);
   }, []);
+
+  const closeCommandPalette = useCallback(() => {
+    useUiStore.getState().setCommandPaletteOpen(false);
+    setPaletteSnapshot(null);
+  }, []);
+
+  const switchActiveView = useCallback((view: "graph" | "changes") => {
+    const repoId = useUiStore.getState().activeRepoId;
+    if (!repoId) return;
+    guardConflictLeave(repoId, "Switch views", () => {
+      closeAllHistoryForRepo(repoId);
+      useUiStore.getState().updateWorkspace(repoId, { activeView: view });
+    });
+  }, []);
+
+  const cycleRepoTab = useCallback(
+    (direction: 1 | -1) => {
+      const ui = useUiStore.getState();
+      if (ui.openRepos.length < 2) return;
+      const index = ui.openRepos.findIndex(
+        (repo) => repo.repoId === ui.activeRepoId,
+      );
+      const nextIndex =
+        index < 0
+          ? 0
+          : (index + direction + ui.openRepos.length) % ui.openRepos.length;
+      const next = ui.openRepos[nextIndex];
+      if (next) handleSwitchTab(next.repoId);
+    },
+    [handleSwitchTab],
+  );
+
+  const tabCommandHandlers: ScopedCommandHandlerMap = {};
+  for (let i = 0; i < 9; i += 1) {
+    const id = `repository.activateTab${i + 1}` as CommandId;
+    const index = i;
+    tabCommandHandlers[id] = {
+      getAvailability: () => {
+        const count = useUiStore.getState().openRepos.length;
+        return count > index
+          ? { enabled: true, reason: null }
+          : {
+              enabled: false,
+              reason: `Repository tab #${index + 1} is not open.`,
+            };
+      },
+      execute: () => {
+        const target = useUiStore.getState().openRepos[index];
+        if (target) handleSwitchTab(target.repoId);
+      },
+    };
+  }
+
+  useCommandHandlers(null, {
+    "app.openCommandPalette": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: openCommandPalette,
+    },
+    "app.openSettings": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useSettingsStore.getState().openSettings(),
+    },
+    "app.openKeyboardShortcuts": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useSettingsStore.getState().openSettings("shortcuts"),
+    },
+    "repository.open": {
+      getAvailability: () =>
+        isDesktop
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Available in the Tauri desktop app." },
+      execute: () => void handleBrowseAndOpen(),
+    },
+    "app.manageRepositories": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useUiStore.getState().setRepoManagerOpen(true),
+    },
+    "repository.quickSwitch": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useUiStore.getState().setQuickSwitcherOpen(true),
+    },
+    "view.commandLog": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useUiStore.getState().toggleCommandLog(),
+    },
+    "app.themeLight": {
+      getAvailability: () => {
+        const settings = useSettingsStore.getState();
+        if (!settings.canSave) {
+          return {
+            enabled: false,
+            reason: settings.saveDisabledReason ?? "Settings are read-only.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => useSettingsStore.getState().setTheme("light"),
+    },
+    "app.themeDark": {
+      getAvailability: () => {
+        const settings = useSettingsStore.getState();
+        if (!settings.canSave) {
+          return {
+            enabled: false,
+            reason: settings.saveDisabledReason ?? "Settings are read-only.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => useSettingsStore.getState().setTheme("dark"),
+    },
+    "app.themeSystem": {
+      getAvailability: () => {
+        const settings = useSettingsStore.getState();
+        if (!settings.canSave) {
+          return {
+            enabled: false,
+            reason: settings.saveDisabledReason ?? "Settings are read-only.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => useSettingsStore.getState().setTheme("system"),
+    },
+    "repository.refresh": {
+      getAvailability: () =>
+        useUiStore.getState().activeRepoId
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Open a repository first." },
+      execute: handleRefresh,
+    },
+    "repository.close": {
+      getAvailability: () =>
+        useUiStore.getState().activeRepoId
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "No open repository tab to close." },
+      execute: () => {
+        const id = useUiStore.getState().activeRepoId;
+        if (id) handleCloseTab(id);
+      },
+    },
+    "repository.nextTab": {
+      getAvailability: () =>
+        useUiStore.getState().openRepos.length >= 2
+          ? { enabled: true, reason: null }
+          : {
+              enabled: false,
+              reason: "Open at least two repositories to switch tabs.",
+            },
+      execute: () => cycleRepoTab(1),
+    },
+    "repository.previousTab": {
+      getAvailability: () =>
+        useUiStore.getState().openRepos.length >= 2
+          ? { enabled: true, reason: null }
+          : {
+              enabled: false,
+              reason: "Open at least two repositories to switch tabs.",
+            },
+      execute: () => cycleRepoTab(-1),
+    },
+    ...tabCommandHandlers,
+    "view.localChanges": {
+      getAvailability: () =>
+        useUiStore.getState().activeRepoId
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Open a repository first." },
+      execute: () => switchActiveView("changes"),
+    },
+    "view.commitHistory": {
+      getAvailability: () =>
+        useUiStore.getState().activeRepoId
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Open a repository first." },
+      execute: () => switchActiveView("graph"),
+    },
+    "repository.openNetworkSettings": {
+      getAvailability: () =>
+        useUiStore.getState().activeRepoId
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Open a repository first." },
+      execute: () => {
+        const id = useUiStore.getState().activeRepoId;
+        if (id) setNetworkDialogRepoId(id);
+      },
+    },
+  });
+
+  // Single application-wide keyboard dispatcher (ref-counted for React StrictMode).
+  useEffect(
+    () =>
+      attachGlobalCommandDispatcher({
+        onError: (err) => {
+          const error = normalizeAppError(err);
+          const ui = useUiStore.getState();
+          if (ui.activeRepoId) ui.setRepoError(ui.activeRepoId, error);
+          else ui.setLastError(error);
+        },
+      }),
+    [],
+  );
 
   const handlePathSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -886,7 +982,9 @@ export function App() {
   const isRefreshing = overviewFetching || statusFetching;
   const configNotice = useRepoConfigStore((s) => s.notice);
 
-  const settingsShortcut = formatPrimaryShortcut(",");
+  const settingsShortcut = useCommandShortcutLabel("app.openSettings");
+  const paletteShortcut = useCommandShortcutLabel("app.openCommandPalette");
+  const refreshShortcut = useCommandShortcutLabel("repository.refresh");
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-bg text-text">
@@ -918,6 +1016,21 @@ export function App() {
           })}
           <button
             type="button"
+            onClick={openCommandPalette}
+            title={formatWithShortcut("Command Palette", paletteShortcut)}
+            aria-label={formatWithShortcut("Open Command Palette", paletteShortcut)}
+            data-testid="open-command-palette-button"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
+              commandPaletteOpen
+                ? "border-accent-border bg-accent-soft text-accent-text"
+                : "border-border bg-control-bg text-text-secondary hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
+            }`}
+          >
+            <Command className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Commands</span>
+          </button>
+          <button
+            type="button"
             onClick={() => useUiStore.getState().setRepoManagerOpen(true)}
             title="Repositories, favorites and groups"
             aria-label="Open repository manager"
@@ -928,8 +1041,8 @@ export function App() {
           <button
             type="button"
             onClick={() => useSettingsStore.getState().openSettings()}
-            title={`Settings (${settingsShortcut})`}
-            aria-label={`Open Settings (${settingsShortcut})`}
+            title={formatWithShortcut("Settings", settingsShortcut)}
+            aria-label={formatWithShortcut("Open Settings", settingsShortcut)}
             data-testid="open-settings-button"
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
               settingsOpen
@@ -962,8 +1075,9 @@ export function App() {
                 type="button"
                 onClick={handleRefresh}
                 className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-                title="Refresh (F5)"
-                aria-label="Refresh repository"
+                title={formatWithShortcut("Refresh", refreshShortcut)}
+                aria-label={formatWithShortcut("Refresh repository", refreshShortcut)}
+                data-testid="refresh-repo-button"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-accent-icon" : ""}`}
@@ -1167,6 +1281,7 @@ export function App() {
             onOpenPath={handleOpenPath}
             onOpenManager={() => useUiStore.getState().setRepoManagerOpen(true)}
             onOpenSettings={() => useSettingsStore.getState().openSettings()}
+            onOpenCommandPalette={openCommandPalette}
           />
         )}
       </div>
@@ -1263,6 +1378,22 @@ export function App() {
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      )}
+
+      {commandPaletteOpen && paletteSnapshot && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            snapshot={paletteSnapshot}
+            onClose={closeCommandPalette}
+            onBlocked={(reason) => setNotice({ message: reason, tone: "warning" })}
+            onError={(err) => {
+              const error = normalizeAppError(err);
+              const ui = useUiStore.getState();
+              if (ui.activeRepoId) ui.setRepoError(ui.activeRepoId, error);
+              else ui.setLastError(error);
+            }}
+          />
+        </Suspense>
       )}
 
       {quickSwitcherOpen && (

@@ -1,6 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, AlertTriangle, Copy, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  hasBlockingModalOrMenu,
+  updateRepoRuntimeSurface,
+} from "@/commands/commandContext";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
 import type {
@@ -8,6 +13,10 @@ import type {
   ConflictSide,
   MergeDocument,
 } from "@/lib/types";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+} from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
   ConflictDialog,
@@ -92,6 +101,16 @@ export function ConflictEditor({
   const [leftPercent, setLeftPercent] = useState(50);
   const [topPercent, setTopPercent] = useState(44);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const saveShortcut = useCommandShortcutLabel("conflict.save");
+  const saveResolveShortcut = useCommandShortcutLabel("conflict.saveAndResolve");
+
+  // Publish active conflict path to the runtime context surface while mounted.
+  useEffect(() => {
+    updateRepoRuntimeSurface(repoId, { conflictPath: path });
+    return () => {
+      updateRepoRuntimeSurface(repoId, { conflictPath: null });
+    };
+  }, [path, repoId]);
 
   const fileQuery = useQuery({
     queryKey: ["repo", repoId, "conflictFile", path, loadSeq],
@@ -414,50 +433,112 @@ export function ConflictEditor({
       .catch((err) => setLastError(normalizeAppError(err)));
   }
 
-  // Keyboard shortcuts.
-  const keyActionsRef = useRef({
-    navigate,
-    requestSave,
-    requestSaveResolve,
+  // Register conflict merge commands through the unified command registry so
+  // custom shortcuts, Command Palette, and modal-layer isolation all apply consistently.
+  useCommandHandlers(repoId, {
+    "conflict.next": {
+      getAvailability: () => {
+        if (!doc || !model) {
+          return { enabled: false, reason: "Conflict merge document is still loading." };
+        }
+        if (doc.blocks.length === 0) {
+          return { enabled: false, reason: "No conflict blocks in this file." };
+        }
+        if (modal || busy !== null) {
+          return { enabled: false, reason: "Finish the current conflict dialog or save first." };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => navigate(1),
+    },
+    "conflict.previous": {
+      getAvailability: () => {
+        if (!doc || !model) {
+          return { enabled: false, reason: "Conflict merge document is still loading." };
+        }
+        if (doc.blocks.length === 0) {
+          return { enabled: false, reason: "No conflict blocks in this file." };
+        }
+        if (modal || busy !== null) {
+          return { enabled: false, reason: "Finish the current conflict dialog or save first." };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => navigate(-1),
+    },
+    "conflict.find": {
+      getAvailability: () => {
+        if (!doc || !controllerReady) {
+          return { enabled: false, reason: "Conflict result editor is not ready yet." };
+        }
+        if (modal || busy !== null) {
+          return { enabled: false, reason: "Close the current conflict dialog first." };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => controllerRef.current?.openSearch(),
+    },
+    "conflict.save": {
+      getAvailability: () => {
+        if (!doc || !controllerReady) {
+          return { enabled: false, reason: "Conflict result editor is not ready yet." };
+        }
+        if (busy !== null || busyRef.current) {
+          return { enabled: false, reason: "A conflict save operation is already in progress." };
+        }
+        if (modal) {
+          return { enabled: false, reason: "Close the current conflict dialog first." };
+        }
+        return { enabled: true, reason: null };
+      },
+      validateSnapshot: (snapshot) => {
+        if (snapshot.conflictPath !== path) {
+          return "The active conflict file changed before saving could run.";
+        }
+        return null;
+      },
+      execute: () => requestSave(),
+    },
+    "conflict.saveAndResolve": {
+      getAvailability: () => {
+        if (!doc || !model || !progress || !controllerReady) {
+          return { enabled: false, reason: "Conflict result editor is not ready yet." };
+        }
+        if (busy !== null || busyRef.current) {
+          return { enabled: false, reason: "A conflict save operation is already in progress." };
+        }
+        if (modal) {
+          return { enabled: false, reason: "Close the current conflict dialog first." };
+        }
+        return { enabled: true, reason: null };
+      },
+      validateSnapshot: (snapshot) => {
+        if (snapshot.conflictPath !== path) {
+          return "The active conflict file changed before resolving could run.";
+        }
+        return null;
+      },
+      execute: () => requestSaveResolve(),
+    },
+  });
+
+  // Escape requests closing the Conflict Editor only when no modal or CodeMirror search panel is open.
+  const escapeActionsRef = useRef({
     requestClose,
-    search: () => controllerRef.current?.openSearch(),
     modalOpen: Boolean(modal),
   });
-  keyActionsRef.current = {
-    navigate,
-    requestSave,
-    requestSaveResolve,
+  escapeActionsRef.current = {
     requestClose,
-    search: () => controllerRef.current?.openSearch(),
     modalOpen: Boolean(modal),
   };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const actions = keyActionsRef.current;
-      const mod = event.ctrlKey || event.metaKey;
-      if (event.key === "F7") {
-        event.preventDefault();
-        if (!actions.modalOpen) actions.navigate(event.shiftKey ? -1 : 1);
-        return;
-      }
-      if (mod && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        if (actions.modalOpen) return;
-        if (event.shiftKey) actions.requestSaveResolve();
-        else actions.requestSave();
-        return;
-      }
-      if (mod && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        if (!actions.modalOpen) actions.search();
-        return;
-      }
-      if (event.key === "Escape") {
-        if (event.defaultPrevented || actions.modalOpen) return;
-        const target = event.target as HTMLElement | null;
-        if (target?.closest(".cm-search")) return;
-        actions.requestClose();
-      }
+      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (escapeActionsRef.current.modalOpen || hasBlockingModalOrMenu()) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".cm-search")) return;
+      escapeActionsRef.current.requestClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -862,7 +943,10 @@ export function ConflictEditor({
           : "No newline";
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-bg">
+    <div
+      data-tine-context="conflict-editor"
+      className="flex h-full min-h-0 flex-col overflow-hidden bg-bg"
+    >
       <ConflictToolbar
         file={file}
         doc={doc}
@@ -1107,7 +1191,10 @@ export function ConflictEditor({
                 disabled={busy !== null || !controllerReady}
                 onClick={requestSave}
                 className={dialogSecondaryButton}
-                title="Save to working tree without resolving (Ctrl/Cmd+S)"
+                title={formatWithShortcut(
+                  "Save to working tree without resolving",
+                  saveShortcut,
+                )}
               >
                 Save
               </button>
@@ -1116,7 +1203,10 @@ export function ConflictEditor({
                 disabled={busy !== null || !controllerReady}
                 onClick={requestSaveResolve}
                 className={dialogPrimaryButton}
-                title="Save and mark resolved"
+                title={formatWithShortcut(
+                  "Save and mark resolved",
+                  saveResolveShortcut,
+                )}
               >
                 Save & Mark Resolved
               </button>

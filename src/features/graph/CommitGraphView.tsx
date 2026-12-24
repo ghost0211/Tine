@@ -12,11 +12,13 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { commitGraphRowHeight } from "@/lib/layoutMetrics";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
+import { isImeEvent } from "@/lib/shortcutParser";
 import { worktreesQueryKey } from "@/lib/worktreeModel";
 import type {
   CommitOperationKind,
@@ -25,7 +27,11 @@ import type {
   RefInfo,
 } from "@/lib/types";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
-import { useSettingsStore } from "@/stores/settingsStore";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+  useSettingsStore,
+} from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import { describeCommitOperationResult } from "@/features/commit-operation/commitOperation";
 import { returnToSuspendedHistory } from "@/features/history/openHistory";
@@ -270,6 +276,9 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
   const graphColWidth = Math.max(60, graphWidthForColumns(maxColumns));
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const detailHostRef = useRef<HTMLDivElement | null>(null);
+  const searchShortcut = useCommandShortcutLabel("graph.focusSearch");
   const restoredScrollRef = useRef(false);
   const scrollFrameRef = useRef<number | null>(null);
   const scrollTopPendingRef = useRef(0);
@@ -372,6 +381,168 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
     }
   }, [virtualItems, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+  const focusCommitDetail = () => {
+    const pane = detailHostRef.current?.querySelector<HTMLElement>(
+      '[data-tine-commit-detail="true"]',
+    );
+    pane?.focus();
+  };
+
+  const handleGraphKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeEvent(event) || rows.length === 0) return;
+    const el = event.target as HTMLElement | null;
+    if (el && el.closest("input, textarea, select, button")) return;
+
+    const currentIndex = selectedCommitOid
+      ? rows.findIndex((row) => row.commit.oid === selectedCommitOid)
+      : -1;
+    const pageStep = Math.max(
+      1,
+      Math.floor((scrollRef.current?.clientHeight ?? 320) / rowHeight) - 1,
+    );
+
+    let nextIndex = -1;
+    if (event.key === "ArrowDown") {
+      nextIndex = currentIndex < 0 ? 0 : Math.min(rows.length - 1, currentIndex + 1);
+    } else if (event.key === "ArrowUp") {
+      nextIndex = currentIndex < 0 ? 0 : Math.max(0, currentIndex - 1);
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      // Navigate within currently loaded rows without triggering unbounded history loading.
+      nextIndex = rows.length - 1;
+    } else if (event.key === "PageDown") {
+      nextIndex = Math.min(rows.length - 1, Math.max(0, currentIndex) + pageStep);
+    } else if (event.key === "PageUp") {
+      nextIndex = Math.max(0, (currentIndex < 0 ? 0 : currentIndex) - pageStep);
+    } else if (event.key === "Enter" && selectedCommitOid) {
+      event.preventDefault();
+      focusCommitDetail();
+      return;
+    }
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const targetRow = rows[nextIndex];
+    if (!targetRow) return;
+    setSelectedCommitOid(targetRow.commit.oid);
+    virtualizer.scrollToIndex(nextIndex, { align: "auto" });
+  };
+
+  useCommandHandlers(repoId, {
+    "graph.focusSearch": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      },
+    },
+    "graph.clearSearch": {
+      getAvailability: () =>
+        graphSearch.length > 0
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Commit search filter is already empty." },
+      execute: () => setGraphSearch(""),
+    },
+    "graph.copyCommitOid": {
+      getAvailability: () =>
+        selectedCommitOid
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Select a commit first." },
+      validateSnapshot: (snapshot) => {
+        if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
+          return "The selected commit changed before copying SHA.";
+        }
+        return null;
+      },
+      execute: () => {
+        if (!selectedCommitOid) return;
+        const oid = selectedCommitOid;
+        void ipc
+          .copyText(oid)
+          .then(() => onNotice?.(`Copied commit SHA ${oid.slice(0, 7)}.`, "success"))
+          .catch(reportError);
+      },
+    },
+    "graph.openCommitDetails": {
+      getAvailability: () =>
+        selectedCommitOid
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: "Select a commit first." },
+      execute: () => focusCommitDetail(),
+    },
+    "graph.cherryPickSelected": {
+      getAvailability: () => {
+        if (!selectedCommitOid) {
+          return { enabled: false, reason: "Select a commit first." };
+        }
+        if (operationActive) {
+          return {
+            enabled: false,
+            reason: "Finish or abort the active repository operation first.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      validateSnapshot: (snapshot) => {
+        if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
+          return "The selected commit changed before Cherry-pick could open.";
+        }
+        return null;
+      },
+      execute: () => {
+        if (!selectedCommitOid) return;
+        openOperationDialog("cherryPick", selectedCommitOid);
+      },
+    },
+    "graph.revertSelected": {
+      getAvailability: () => {
+        if (!selectedCommitOid) {
+          return { enabled: false, reason: "Select a commit first." };
+        }
+        if (operationActive) {
+          return {
+            enabled: false,
+            reason: "Finish or abort the active repository operation first.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      validateSnapshot: (snapshot) => {
+        if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
+          return "The selected commit changed before Revert could open.";
+        }
+        return null;
+      },
+      execute: () => {
+        if (!selectedCommitOid) return;
+        openOperationDialog("revert", selectedCommitOid);
+      },
+    },
+    "graph.startInteractiveRebase": {
+      getAvailability: () => {
+        if (!selectedCommitOid) {
+          return { enabled: false, reason: "Select a base commit first." };
+        }
+        if (operationActive || startingRebase) {
+          return {
+            enabled: false,
+            reason: "Finish or abort the current repository operation first.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      validateSnapshot: (snapshot) => {
+        if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
+          return "The selected commit changed before starting Interactive Rebase.";
+        }
+        return null;
+      },
+      execute: () => {
+        void handleStartInteractiveRebase();
+      },
+    },
+  });
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Graph toolbar */}
@@ -455,10 +626,17 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         <div className="relative w-64">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-text-faint" />
           <input
+            ref={searchInputRef}
             type="text"
+            data-tine-context="graph-search"
             value={graphSearch}
             onChange={(e) => setGraphSearch(e.target.value)}
-            placeholder="Filter subject, author, SHA..."
+            placeholder={
+              searchShortcut
+                ? `Filter subject, author, SHA… (${searchShortcut})`
+                : "Filter subject, author, SHA..."
+            }
+            title={formatWithShortcut("Focus commit search", searchShortcut)}
             className="w-full rounded-md border border-input-border bg-input-bg py-1 pr-7 pl-8 text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
           />
           {graphSearch && (
@@ -488,6 +666,11 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       {/* Virtualized commit list */}
       <div
         ref={scrollRef}
+        tabIndex={0}
+        role="listbox"
+        aria-label="Commit history"
+        data-tine-context="commit-graph-list"
+        onKeyDown={handleGraphKeyDown}
         onScroll={(event) => {
           scrollTopPendingRef.current = event.currentTarget.scrollTop;
           if (scrollFrameRef.current !== null) return;
@@ -504,7 +687,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
             });
           });
         }}
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring"
       >
         {isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-text-muted">
@@ -534,7 +717,13 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
               return (
                 <div
                   key={row.commit.oid}
-                  onClick={() => setSelectedCommitOid(row.commit.oid)}
+                  role="option"
+                  aria-selected={isSelected}
+                  data-tine-graph-row={row.commit.oid}
+                  onClick={() => {
+                    setSelectedCommitOid(row.commit.oid);
+                    scrollRef.current?.focus();
+                  }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -611,20 +800,22 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
 
       {/* Selected commit detail & file diff pane */}
       {selectedCommitOid && (
-        <Suspense fallback={<div className="p-3 text-xs text-text-muted">Loading commit details…</div>}>
-          <CommitDetailPane
-            repoId={repoId}
-            oid={selectedCommitOid}
-            onUnavailable={(message) => {
-              setSelectedCommitOid(null);
-              onNotice?.(message, "warning");
-            }}
-            onClose={() => setSelectedCommitOid(null)}
-            onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
-            onRevert={(oid) => openOperationDialog("revert", oid)}
-            onCreateWorktree={(oid) => setWorktreeCommitOid(oid)}
-          />
-        </Suspense>
+        <div ref={detailHostRef} className="contents">
+          <Suspense fallback={<div className="p-3 text-xs text-text-muted">Loading commit details…</div>}>
+            <CommitDetailPane
+              repoId={repoId}
+              oid={selectedCommitOid}
+              onUnavailable={(message) => {
+                setSelectedCommitOid(null);
+                onNotice?.(message, "warning");
+              }}
+              onClose={() => setSelectedCommitOid(null)}
+              onCherryPick={(oid) => openOperationDialog("cherryPick", oid)}
+              onRevert={(oid) => openOperationDialog("revert", oid)}
+              onCreateWorktree={(oid) => setWorktreeCommitOid(oid)}
+            />
+          </Suspense>
+        </div>
       )}
 
       {contextMenu && (

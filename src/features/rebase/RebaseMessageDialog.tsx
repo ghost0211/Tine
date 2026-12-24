@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Loader2, Pencil, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
+import { formatShortcut, isImeEvent } from "@/lib/shortcutParser";
 import type { AppError, RebaseMessageRequest } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -85,11 +86,13 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeEvent(event) || event.repeat) return;
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
       void handleSubmit();
     }
   };
+  const submitShortcut = formatShortcut("Mod+Enter") ?? "Ctrl+Enter";
 
   const commitLabel = request.commitShortOid
     ? `${request.commitShortOid}${request.commitSubject ? ` · ${request.commitSubject}` : ""}`
@@ -133,7 +136,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
           <p className="mb-2 text-caption text-text-muted">
             Git is paused waiting for this commit message. Lines starting with{" "}
             <code className="rounded bg-surface-subtle px-1">#</code> are ignored by Git.
-            Press <kbd className="rounded bg-surface-subtle px-1">Ctrl+Enter</kbd> to
+            Press <kbd className="rounded bg-surface-subtle px-1">{submitShortcut}</kbd> to
             continue.
           </p>
 

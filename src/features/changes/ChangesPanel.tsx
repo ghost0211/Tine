@@ -27,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { DiffViewer } from "@/features/diff/DiffViewer";
 import { SubmoduleChangeView } from "./SubmoduleChangeView";
 import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
@@ -39,6 +40,7 @@ import { conflictLabel, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { formatLfsBytes, lfsStatusMeta } from "@/lib/lfsModel";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
+import { isImeEvent } from "@/lib/shortcutParser";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
 import {
   afterCommit,
@@ -47,6 +49,10 @@ import {
   reconcileChangesSelection,
   type ChangesSelection,
 } from "@/lib/workspaceModel";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+} from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const ConflictEditor = lazy(() =>
@@ -134,11 +140,16 @@ export function ChangesPanel({
   }), []);
 
   const changesListRef = useRef<HTMLDivElement | null>(null);
+  const commitTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const diffContainerRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef(false);
   const scrollFrameRef = useRef<number | null>(null);
   const latestChangesScrollRef = useRef(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
+  const commitShortcut = useCommandShortcutLabel("changes.commit");
+  const stageShortcut = useCommandShortcutLabel("changes.stageSelected");
+  const unstageShortcut = useCommandShortcutLabel("changes.unstageSelected");
 
   const committing = workspace.committing;
   const [commitNotice, setCommitNotice] = useState<string | null>(null);
@@ -442,11 +453,48 @@ export function ChangesPanel({
     updateWorkspace,
   ]);
 
-  const handleCommitKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-      e.preventDefault();
-      void handleCommit();
+  const handleChangesListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeEvent(event)) return;
+    const target = event.target as HTMLElement | null;
+    if (target && target.closest("button, input, textarea, select")) return;
+    if (allItems.length === 0) return;
+
+    const currentIndex = selected
+      ? allItems.findIndex((item) => selectionKey(item) === selectionKey(selected))
+      : -1;
+
+    let nextIndex = -1;
+    if (event.key === "ArrowDown") {
+      nextIndex = currentIndex < 0 ? 0 : Math.min(allItems.length - 1, currentIndex + 1);
+    } else if (event.key === "ArrowUp") {
+      nextIndex = currentIndex < 0 ? allItems.length - 1 : Math.max(0, currentIndex - 1);
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = allItems.length - 1;
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const diffScroll = diffContainerRef.current?.querySelector<HTMLElement>(
+        '[data-tine-context="diff-viewer"]',
+      );
+      diffScroll?.focus();
+      return;
     }
+    if (nextIndex < 0) return;
+
+    event.preventDefault();
+    const nextItem = allItems[nextIndex];
+    if (!nextItem) return;
+    selectItem(nextItem);
+    const nextKey = selectionKey(nextItem);
+    window.requestAnimationFrame(() => {
+      const node = Array.from(
+        changesListRef.current?.querySelectorAll<HTMLElement>(
+          "[data-tine-changes-item]",
+        ) ?? [],
+      ).find((el) => el.dataset.tineChangesItem === nextKey);
+      node?.scrollIntoView({ block: "nearest" });
+    });
   };
 
   const handleOpenFileMenu = (
@@ -567,6 +615,198 @@ export function ChangesPanel({
   const selectedBlameAccess = selected
     ? resolveChangesBlameAccess(selected.entry, selected.section, headOid !== null)
     : null;
+
+  const commitDisabledReason = (() => {
+    if (isBare) return "Bare repositories have no working tree to commit.";
+    if (!status) return "Repository status is still loading.";
+    if (committing) return "A commit is already in progress.";
+    if (conflicted.length > 0) return "Resolve all merge conflicts before committing.";
+    if (staged.length === 0 && !amend) return "Stage at least one file (or enable Amend) first.";
+    if (!commitMessage.trim()) return "Enter a commit message first.";
+    return null;
+  })();
+
+  useCommandHandlers(
+    repoId,
+    {
+      "changes.focusCommitMessage": {
+        getAvailability: () =>
+          isBare
+            ? { enabled: false, reason: "Bare repositories have no commit box." }
+            : { enabled: true, reason: null },
+        execute: () => {
+          commitTextareaRef.current?.focus();
+        },
+      },
+      "changes.stageSelected": {
+        getAvailability: () => {
+          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (busyKey !== null) {
+            return { enabled: false, reason: "Another file operation is in progress." };
+          }
+          if (!selected) {
+            return { enabled: false, reason: "Select an unstaged or untracked file first." };
+          }
+          if (selected.section === "staged") {
+            return { enabled: false, reason: "Selected file is already in Staged." };
+          }
+          return { enabled: true, reason: null };
+        },
+        validateSnapshot: (snapshot) => {
+          if (!selected || !snapshot.changesSelection) {
+            return "The selected file changed before staging could run.";
+          }
+          if (
+            snapshot.changesSelection.path !== selected.entry.path ||
+            snapshot.changesSelection.section !== selected.section
+          ) {
+            return "The file selection changed before staging could run.";
+          }
+          return null;
+        },
+        execute: () => {
+          if (!selected || selected.section === "staged" || busyKey !== null) return;
+          handleStageEntry(selected.entry);
+        },
+      },
+      "changes.unstageSelected": {
+        getAvailability: () => {
+          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (busyKey !== null) {
+            return { enabled: false, reason: "Another file operation is in progress." };
+          }
+          if (!selected) {
+            return { enabled: false, reason: "Select a staged file first." };
+          }
+          if (selected.section !== "staged") {
+            return { enabled: false, reason: "Selected file is not in Staged." };
+          }
+          return { enabled: true, reason: null };
+        },
+        validateSnapshot: (snapshot) => {
+          if (!selected || !snapshot.changesSelection) {
+            return "The selected file changed before unstaging could run.";
+          }
+          if (
+            snapshot.changesSelection.path !== selected.entry.path ||
+            snapshot.changesSelection.section !== selected.section
+          ) {
+            return "The file selection changed before unstaging could run.";
+          }
+          return null;
+        },
+        execute: () => {
+          if (!selected || selected.section !== "staged" || busyKey !== null) return;
+          handleUnstageEntry(selected.entry);
+        },
+      },
+      "changes.stageAll": {
+        getAvailability: () => {
+          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (busyKey !== null) {
+            return { enabled: false, reason: "Another file operation is in progress." };
+          }
+          if (unstagedCombined.length === 0) {
+            return { enabled: false, reason: "No unstaged or untracked files to stage." };
+          }
+          return { enabled: true, reason: null };
+        },
+        execute: () => {
+          if (busyKey !== null || unstagedCombined.length === 0) return;
+          void runAction("stage-all", () => ipc.stageAll(repoId));
+        },
+      },
+      "changes.unstageAll": {
+        getAvailability: () => {
+          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (busyKey !== null) {
+            return { enabled: false, reason: "Another file operation is in progress." };
+          }
+          if (staged.length === 0) {
+            return { enabled: false, reason: "No staged files to unstage." };
+          }
+          return { enabled: true, reason: null };
+        },
+        execute: () => {
+          if (busyKey !== null || staged.length === 0) return;
+          void runAction("unstage-all", () => ipc.unstageAll(repoId));
+        },
+      },
+      "changes.commit": {
+        getAvailability: () =>
+          canCommit
+            ? { enabled: true, reason: null }
+            : {
+                enabled: false,
+                reason: commitDisabledReason ?? "Cannot commit right now.",
+              },
+        execute: () => {
+          void handleCommit();
+        },
+      },
+      "history.openFileHistory": {
+        getAvailability: () => {
+          if (!selected) {
+            return { enabled: false, reason: "Select a file in Local Changes first." };
+          }
+          if (!selectedHistoryAccess?.enabled) {
+            return {
+              enabled: false,
+              reason:
+                selectedHistoryAccess?.reason ??
+                "File history is unavailable for this file.",
+            };
+          }
+          return { enabled: true, reason: null };
+        },
+        validateSnapshot: (snapshot) => {
+          if (
+            snapshot.changesSelection &&
+            selected &&
+            snapshot.changesSelection.path !== selected.entry.path
+          ) {
+            return "The selected file changed before opening File History.";
+          }
+          return null;
+        },
+        execute: () => {
+          if (!selected || !selectedHistoryAccess?.enabled) return;
+          startChangesFileHistory(repoId, selected.entry, selected.section, "history");
+        },
+      },
+      "history.openBlame": {
+        getAvailability: () => {
+          if (!selected) {
+            return { enabled: false, reason: "Select a file in Local Changes first." };
+          }
+          if (!selectedBlameAccess?.enabled) {
+            return {
+              enabled: false,
+              reason:
+                selectedBlameAccess?.reason ??
+                "Blame is unavailable for this file.",
+            };
+          }
+          return { enabled: true, reason: null };
+        },
+        validateSnapshot: (snapshot) => {
+          if (
+            snapshot.changesSelection &&
+            selected &&
+            snapshot.changesSelection.path !== selected.entry.path
+          ) {
+            return "The selected file changed before opening Blame.";
+          }
+          return null;
+        },
+        execute: () => {
+          if (!selected || !selectedBlameAccess?.enabled) return;
+          startChangesFileHistory(repoId, selected.entry, selected.section, "blame");
+        },
+      },
+    },
+    !openConflictPath,
+  );
 
   const diffTarget: DiffTarget | null = useMemo(() => {
     if (!selected) return null;
@@ -704,6 +944,11 @@ export function ChangesPanel({
         <div className="flex w-84 shrink-0 flex-col border-r border-border bg-panel">
           <div
             ref={changesListRef}
+            tabIndex={0}
+            role="listbox"
+            aria-label="Local changes files"
+            data-tine-context="changes-file-list"
+            onKeyDown={handleChangesListKeyDown}
             onScroll={(event) => {
               latestChangesScrollRef.current = event.currentTarget.scrollTop;
               if (scrollFrameRef.current !== null) return;
@@ -714,7 +959,7 @@ export function ChangesPanel({
                 });
               });
             }}
-            className="min-h-0 flex-1 overflow-y-auto"
+            className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring"
           >
             {/* Conflicted files */}
             {conflicted.length > 0 && (
@@ -798,11 +1043,18 @@ export function ChangesPanel({
                     const item: SelectedChange = { section: "staged", entry };
                     const isSel = selectionKey(selected) === selectionKey(item);
                     const badge = statusBadgeMeta(entry.indexStatus);
+                    const itemKey = selectionKey(item)!;
                     return (
                       <li
                         key={`staged-${entry.path}-${entry.origPath ?? ""}`}
+                        role="option"
+                        aria-selected={isSel}
                         data-file-path={entry.path}
-                        onClick={() => selectItem(item)}
+                        data-tine-changes-item={itemKey}
+                        onClick={() => {
+                          selectItem(item);
+                          changesListRef.current?.focus();
+                        }}
                         onContextMenu={(event) =>
                           handleOpenFileMenu(item, event)
                         }
@@ -851,7 +1103,7 @@ export function ChangesPanel({
                             handleUnstageEntry(entry);
                           }}
                           className="shrink-0 rounded p-0.5 text-text-muted opacity-0 transition hover:bg-active hover:text-text-strong group-hover:opacity-100 disabled:opacity-40"
-                          title="Unstage file"
+                          title={formatWithShortcut("Unstage file", unstageShortcut)}
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -900,9 +1152,13 @@ export function ChangesPanel({
                     return (
                       <li
                         key={key}
+                        role="option"
+                        aria-selected={isSel}
                         data-file-path={item.entry.path}
+                        data-tine-changes-item={key}
                         onClick={() => {
                           selectItem(item);
+                          changesListRef.current?.focus();
                           if (confirmDiscardKey && confirmDiscardKey !== key) {
                             setConfirmDiscardKey(null);
                           }
@@ -986,7 +1242,7 @@ export function ChangesPanel({
                               handleStageEntry(item.entry);
                             }}
                             className="rounded p-0.5 text-text-muted opacity-0 transition hover:bg-success-soft hover:text-success-text group-hover:opacity-100 disabled:opacity-40"
-                            title="Stage file"
+                            title={formatWithShortcut("Stage file", stageShortcut)}
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -1024,12 +1280,13 @@ export function ChangesPanel({
             </div>
 
             <textarea
+              ref={commitTextareaRef}
+              data-tine-context="commit-message"
               value={commitMessage}
               onChange={(e) => {
                 updateWorkspace(repoId, { commitMessage: e.target.value });
                 if (commitNotice) setCommitNotice(null);
               }}
-              onKeyDown={handleCommitKeyDown}
               rows={4}
               placeholder="Summary (first line)&#10;&#10;Optional detailed description..."
               className="w-full resize-none rounded-md border border-input-border bg-input-bg p-2 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
@@ -1052,7 +1309,7 @@ export function ChangesPanel({
                 disabled={!canCommit}
                 onClick={() => void handleCommit()}
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
-                title="Commit staged changes (Ctrl+Enter)"
+                title={formatWithShortcut("Commit staged changes", commitShortcut)}
               >
                 {committing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1066,7 +1323,7 @@ export function ChangesPanel({
         </div>
 
         {/* Right column: Submodule summary or live DiffViewer */}
-        <div className="min-w-0 flex-1 overflow-hidden">
+        <div ref={diffContainerRef} className="min-w-0 flex-1 overflow-hidden">
           {selected && selected.entry.isSubmodule && selected.section !== "untracked" ? (
             <SubmoduleChangeView
               repoId={repoId}

@@ -1,3 +1,4 @@
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
 import { closeAllHistoryForRepo } from "@/features/history/openHistory";
 import { StashGroup } from "@/features/sync/StashGroup";
@@ -27,6 +28,7 @@ import {
   worktreesQueryKey,
 } from "@/lib/worktreeModel";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
+import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import { titles, trackingName } from "./actions";
 import type { CreateWorktreeInitial } from "@/features/worktrees/WorktreeDialogs";
@@ -228,10 +230,13 @@ export function Sidebar({
   const setSelected = (oid: string | null) =>
     updateWorkspace(repoId, { selectedCommitOid: oid });
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const submodulesHostRef = useRef<HTMLDivElement | null>(null);
+  const worktreesHostRef = useRef<HTMLDivElement | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const [action, setAction] = useState<RefAction | null>(null);
   const [externalWorktreeCreate, setExternalWorktreeCreate] =
     useState<CreateWorktreeInitial | null>(null);
+  const refreshShortcut = useCommandShortcutLabel("repository.refresh");
   const { data: remotes = [], error } = useQuery({
     queryKey: ["repo", repoId, "remotes"],
     queryFn: () => ipc.listRemotes(repoId),
@@ -299,6 +304,58 @@ export function Sidebar({
     [refs],
   );
   const target = activeView === "graph" && selected ? selected : info.headOid ? "HEAD" : null;
+
+  useCommandHandlers(repoId, {
+    "repo.createBranch": {
+      getAvailability: () =>
+        target
+          ? { enabled: true, reason: null }
+          : {
+              enabled: false,
+              reason: "Repository needs at least one commit before creating a branch.",
+            },
+      execute: () => {
+        if (!target) return;
+        setGroupExpanded("branches", true);
+        setAction({
+          kind: "createBranch",
+          name: "",
+          target,
+          switch: !info.isBare,
+        });
+      },
+    },
+    "repo.openWorktrees": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => {
+        setGroupExpanded("worktrees", true);
+        window.requestAnimationFrame(() => {
+          const host = worktreesHostRef.current;
+          host?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          host?.querySelector<HTMLElement>("button")?.focus();
+        });
+      },
+    },
+    "repo.openSubmodules": {
+      getAvailability: () =>
+        !info.isBare
+          ? { enabled: true, reason: null }
+          : {
+              enabled: false,
+              reason: "Bare repositories do not have a submodule working tree.",
+            },
+      execute: () => {
+        if (info.isBare) return;
+        setGroupExpanded("submodules", true);
+        window.requestAnimationFrame(() => {
+          const host = submodulesHostRef.current;
+          host?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          host?.querySelector<HTMLElement>("button")?.focus();
+        });
+      },
+    },
+  });
+
   function inspect(oid: string) {
     guardConflictLeave(repoId, "Open commit in history", () => {
       closeAllHistoryForRepo(repoId);
@@ -459,7 +516,9 @@ export function Sidebar({
         >
           {error && (
             <li className="px-3 py-1 text-xs text-danger-text">
-              Unable to load remotes. Press F5 to retry.
+              {refreshShortcut
+                ? `Unable to load remotes. Press ${refreshShortcut} to retry.`
+                : "Unable to load remotes. Refresh the repository to retry."}
             </li>
           )}
           {remotes.map(({ name, fetchUrl, pushUrls }) => (
@@ -528,36 +587,40 @@ export function Sidebar({
         )}
         {!info.isBare && <StashGroup repoId={repoId} canSave={!!info.headOid} />}
         {!info.isBare && (
+          <div ref={submodulesHostRef}>
+            <Suspense fallback={null}>
+              <SubmodulesSection
+                key={repoId}
+                repoId={repoId}
+                expanded={groupExpanded("submodules", true)}
+                onToggle={(open) => setGroupExpanded("submodules", open)}
+                onOpenRepoPath={onOpenRepoPath}
+                onOpenNetworkSettings={onOpenNetworkSettings}
+                onNotice={onNotice}
+              />
+            </Suspense>
+          </div>
+        )}
+        <div ref={worktreesHostRef}>
           <Suspense fallback={null}>
-            <SubmodulesSection
+            <WorktreesSection
               key={repoId}
-              repoId={repoId}
-              expanded={groupExpanded("submodules", true)}
-              onToggle={(open) => setGroupExpanded("submodules", open)}
+              repo={repo}
+              worktrees={worktrees}
+              isLoading={worktreesLoading}
+              isFetching={worktreesFetching}
+              error={worktreesError}
+              expanded={groupExpanded("worktrees", true)}
+              onToggle={(open) => setGroupExpanded("worktrees", open)}
+              onRefresh={() => void refetchWorktrees()}
               onOpenRepoPath={onOpenRepoPath}
-              onOpenNetworkSettings={onOpenNetworkSettings}
+              onSwitchRepoTab={onSwitchRepoTab}
               onNotice={onNotice}
+              externalCreateInitial={externalWorktreeCreate}
+              onClearExternalCreate={() => setExternalWorktreeCreate(null)}
             />
           </Suspense>
-        )}
-        <Suspense fallback={null}>
-          <WorktreesSection
-            key={repoId}
-            repo={repo}
-            worktrees={worktrees}
-            isLoading={worktreesLoading}
-            isFetching={worktreesFetching}
-            error={worktreesError}
-            expanded={groupExpanded("worktrees", true)}
-            onToggle={(open) => setGroupExpanded("worktrees", open)}
-            onRefresh={() => void refetchWorktrees()}
-            onOpenRepoPath={onOpenRepoPath}
-            onSwitchRepoTab={onSwitchRepoTab}
-            onNotice={onNotice}
-            externalCreateInitial={externalWorktreeCreate}
-            onClearExternalCreate={() => setExternalWorktreeCreate(null)}
-          />
-        </Suspense>
+        </div>
         <Suspense fallback={null}>
           <LfsSection key={repoId} repo={repo} onNotice={onNotice} />
         </Suspense>

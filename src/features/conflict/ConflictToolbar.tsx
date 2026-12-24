@@ -10,6 +10,10 @@ import {
 } from "lucide-react";
 import { conflictLabel } from "@/lib/format";
 import type { ConflictFile, MergeDocument } from "@/lib/types";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+} from "@/stores/settingsStore";
 import type { ConflictProgress } from "./conflictModel";
 
 interface ConflictToolbarProps {
@@ -38,6 +42,10 @@ export function ConflictToolbar({
   onClose,
 }: ConflictToolbarProps) {
   const disabled = busy !== null;
+  const prevShortcut = useCommandShortcutLabel("conflict.previous");
+  const nextShortcut = useCommandShortcutLabel("conflict.next");
+  const saveShortcut = useCommandShortcutLabel("conflict.save");
+  const saveResolveShortcut = useCommandShortcutLabel("conflict.saveAndResolve");
   return (
     <header className="shrink-0 border-b border-border bg-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
@@ -92,7 +100,7 @@ export function ConflictToolbar({
               disabled={disabled || !doc || doc.blocks.length === 0}
               onClick={onPrev}
               className="inline-flex items-center gap-1 px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
-              title="Previous conflict (Shift+F7)"
+              title={formatWithShortcut("Previous conflict", prevShortcut)}
             >
               <ChevronUp className="h-3.5 w-3.5" />
               Prev
@@ -103,7 +111,7 @@ export function ConflictToolbar({
               disabled={disabled || !doc || doc.blocks.length === 0}
               onClick={onNext}
               className="inline-flex items-center gap-1 px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
-              title="Next conflict (F7)"
+              title={formatWithShortcut("Next conflict", nextShortcut)}
             >
               Next
               <ChevronDown className="h-3.5 w-3.5" />
@@ -114,7 +122,10 @@ export function ConflictToolbar({
             disabled={disabled || !doc}
             onClick={onSave}
             className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1 text-caption font-medium text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
-            title="Save result to working tree without resolving (Ctrl/Cmd+S)"
+            title={formatWithShortcut(
+              "Save result to working tree without resolving",
+              saveShortcut,
+            )}
           >
             {busy === "save" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -128,7 +139,10 @@ export function ConflictToolbar({
             disabled={disabled || !doc}
             onClick={onSaveResolve}
             className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
-            title="Save and mark this file resolved"
+            title={formatWithShortcut(
+              "Save and mark this file resolved",
+              saveResolveShortcut,
+            )}
           >
             {busy === "resolve" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

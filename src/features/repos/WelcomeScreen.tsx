@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Clock,
+  Command,
   FolderGit2,
   FolderKanban,
   FolderOpen,
@@ -10,8 +11,11 @@ import {
 } from "lucide-react";
 import type { FormEvent } from "react";
 import { useMemo } from "react";
-import { formatPrimaryShortcut } from "@/app/shortcuts";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+} from "@/stores/settingsStore";
 
 interface WelcomeScreenProps {
   isDesktop: boolean;
@@ -23,6 +27,7 @@ interface WelcomeScreenProps {
   onOpenPath: (path: string) => void;
   onOpenManager: () => void;
   onOpenSettings: () => void;
+  onOpenCommandPalette: () => void;
 }
 
 export function WelcomeScreen({
@@ -35,6 +40,7 @@ export function WelcomeScreen({
   onOpenPath,
   onOpenManager,
   onOpenSettings,
+  onOpenCommandPalette,
 }: WelcomeScreenProps) {
   const config = useRepoConfigStore((s) => s.config);
   const missingPaths = useRepoConfigStore((s) => s.missingPaths);
@@ -44,7 +50,8 @@ export function WelcomeScreen({
     () => new Map(config.groups.map((group) => [group.id, group.name])),
     [config.groups],
   );
-  const settingsShortcut = formatPrimaryShortcut(",");
+  const settingsShortcut = useCommandShortcutLabel("app.openSettings");
+  const paletteShortcut = useCommandShortcutLabel("app.openCommandPalette");
 
   return (
     <main className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-bg p-5">
@@ -114,15 +121,33 @@ export function WelcomeScreen({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                title={`Open Settings (${settingsShortcut})`}
-                aria-label={`Open Settings (${settingsShortcut})`}
+                title={formatWithShortcut("Open Settings", settingsShortcut)}
+                aria-label={formatWithShortcut("Open Settings", settingsShortcut)}
                 className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-control-bg px-2.5 py-2 text-xs text-text-secondary transition hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" />
                 <span>Settings…</span>
-                <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-micro text-text-faint">
-                  {settingsShortcut}
-                </kbd>
+                {settingsShortcut && (
+                  <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-micro text-text-faint">
+                    {settingsShortcut}
+                  </kbd>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title={formatWithShortcut("Command Palette", paletteShortcut)}
+                aria-label={formatWithShortcut("Open Command Palette", paletteShortcut)}
+                data-testid="welcome-command-palette-button"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-control-bg px-2.5 py-2 text-xs text-text-secondary transition hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring sm:col-span-2"
+              >
+                <Command className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
+                <span>Command Palette…</span>
+                {paletteShortcut && (
+                  <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.2 font-mono text-micro text-text-faint">
+                    {paletteShortcut}
+                  </kbd>
+                )}
               </button>
             </div>
 

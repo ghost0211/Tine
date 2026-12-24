@@ -166,7 +166,32 @@ export function usePatchControls(
       </ActionDialog>
     ) : null;
 
+  function toggle(h: number, i: number, shift: boolean) {
+    if (!enabled || !diff || busy) return;
+    setState((prev) => ({
+      ...prev,
+      selection: toggleLine(diff.hunks, prev.selection, [h, i], shift),
+    }));
+  }
+
+  function applySelected() {
+    if (!enabled || busy || lines.length === 0) return;
+    void apply(staged ? "unstage" : "stage", { kind: "lines", lines });
+  }
+
+  function clearSelection() {
+    setState((prev) => ({ ...prev, selection: emptySelection }));
+  }
+
   return {
+    enabled,
+    staged,
+    busy,
+    count,
+    patchId: patchId ?? null,
+    toggle,
+    applySelected,
+    clearSelection,
     gutter,
     selected,
     toolbar,

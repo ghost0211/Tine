@@ -21,6 +21,10 @@ import {
   parentDirectoryLabel,
 } from "@/lib/workspaceModel";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+} from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const MENU_MARGIN = 8;
@@ -297,6 +301,8 @@ export function RepoTabBar({
   onOpenNetworkSettings,
 }: RepoTabBarProps) {
   const openRepos = useUiStore((s) => s.openRepos);
+  const openRepoShortcut = useCommandShortcutLabel("repository.open");
+  const quickSwitchShortcut = useCommandShortcutLabel("repository.quickSwitch");
   const activeRepoId = useUiStore((s) => s.activeRepoId);
   const repoRuntime = useUiStore((s) => s.repoRuntime);
   const repoErrors = useUiStore((s) => s.repoErrors);
@@ -595,8 +601,8 @@ export function RepoTabBar({
         type="button"
         onClick={onOpenAnother}
         className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
-        title="Open Git Repository (Ctrl+O)"
-        aria-label="Open Git Repository"
+        title={formatWithShortcut("Open Git Repository", openRepoShortcut)}
+        aria-label={formatWithShortcut("Open Git Repository", openRepoShortcut)}
       >
         <Plus className="h-3.5 w-3.5" />
       </button>
@@ -604,8 +610,8 @@ export function RepoTabBar({
         type="button"
         onClick={onOpenQuickSwitcher}
         className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
-        title="Quick repository switcher (Ctrl+K)"
-        aria-label="Quick repository switcher"
+        title={formatWithShortcut("Quick repository switcher", quickSwitchShortcut)}
+        aria-label={formatWithShortcut("Quick repository switcher", quickSwitchShortcut)}
       >
         <Search className="h-3.5 w-3.5" />
       </button>

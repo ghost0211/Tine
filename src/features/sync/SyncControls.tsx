@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { proxyBadgeInfo } from "@/lib/proxyModel";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
@@ -57,9 +58,45 @@ export function SyncControls({
     });
   }, [repoId, task]);
 
-  if (!active) return null;
   const local = info.headBranch ?? "";
   const defaults = defaultTarget(remotes, status?.upstream ?? null, local);
+
+  const syncCommandAvailability = (kind: Kind) => {
+    if (task) {
+      return {
+        enabled: false,
+        reason: `${labels[task.kind]} is currently in progress.`,
+      };
+    }
+    if (!remotes.length) {
+      return { enabled: false, reason: "Add a remote in the sidebar first." };
+    }
+    if (kind !== "fetch" && (!local || !info.headOid || info.isBare)) {
+      return { enabled: false, reason: "Switch to a local branch first." };
+    }
+    return { enabled: true, reason: null };
+  };
+
+  useCommandHandlers(
+    repoId,
+    {
+      "repo.openFetchDialog": {
+        getAvailability: () => syncCommandAvailability("fetch"),
+        execute: () => setDraft({ kind: "fetch", local, ...defaults }),
+      },
+      "repo.openPullDialog": {
+        getAvailability: () => syncCommandAvailability("pull"),
+        execute: () => setDraft({ kind: "pull", local, ...defaults }),
+      },
+      "repo.openPushDialog": {
+        getAvailability: () => syncCommandAvailability("push"),
+        execute: () => setDraft({ kind: "push", local, ...defaults }),
+      },
+    },
+    active,
+  );
+
+  if (!active) return null;
   const selected = remotes.find((r) => r.name === draft?.remote);
   const clear = () => setDraft(null);
 

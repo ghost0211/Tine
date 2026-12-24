@@ -14,7 +14,12 @@ import {
   Unlink,
   Columns3,
 } from "lucide-react";
+import { formatShortcut } from "@/lib/shortcutParser";
 import type { ConflictSide, DocumentMapping } from "@/lib/types";
+import {
+  formatWithShortcut,
+  useCommandShortcutLabel,
+} from "@/stores/settingsStore";
 import type {
   BlockChoice,
   BlockMeta,
@@ -85,6 +90,9 @@ export function ConflictResultToolbar({
 }: ConflictResultToolbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const findShortcut = useCommandShortcutLabel("conflict.find");
+  const undoShortcut = formatShortcut("Mod+Z");
+  const redoShortcut = formatShortcut("Mod+Shift+Z");
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -145,7 +153,7 @@ export function ConflictResultToolbar({
             disabled={disabled}
             onClick={onUndo}
             className={actionButton}
-            title="Undo (Ctrl/Cmd+Z)"
+            title={formatWithShortcut("Undo", undoShortcut)}
           >
             <Undo2 className="h-3.5 w-3.5" />
             Undo
@@ -155,7 +163,7 @@ export function ConflictResultToolbar({
             disabled={disabled}
             onClick={onRedo}
             className={actionButton}
-            title="Redo (Ctrl/Cmd+Shift+Z)"
+            title={formatWithShortcut("Redo", redoShortcut)}
           >
             <Redo2 className="h-3.5 w-3.5" />
             Redo
@@ -165,7 +173,7 @@ export function ConflictResultToolbar({
             disabled={disabled}
             onClick={onSearch}
             className={actionButton}
-            title="Find / Replace (Ctrl/Cmd+F)"
+            title={formatWithShortcut("Find / Replace", findShortcut)}
           >
             <Search className="h-3.5 w-3.5" />
             Find

@@ -7,6 +7,8 @@ import type {
   RepoChangedEvent,
   RepoWatchErrorEvent,
 } from "./types";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { formatShortcut } from "@/lib/shortcutParser";
 import { useUiStore } from "@/stores/uiStore";
 
 const HEAVY_REPO_QUERY_SCOPES = [
@@ -137,7 +139,14 @@ export function useRepoWatch(repoId: string | null) {
         ) {
           return;
         }
-        warn("Automatic file watching unavailable. Press F5 to refresh.");
+        const refreshKey = formatShortcut(
+          useSettingsStore.getState().effectiveShortcuts["repository.refresh"],
+        );
+        warn(
+          refreshKey
+            ? `Automatic file watching unavailable. Press ${refreshKey} to refresh.`
+            : "Automatic file watching unavailable. Use Refresh to update manually.",
+        );
       },
     );
     void Promise.all([change, failure])

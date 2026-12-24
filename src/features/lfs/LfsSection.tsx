@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
   describeLfsEnvSummary,
@@ -70,6 +71,13 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
     setOpenTrackOnLaunch(withTrack);
     setManagerOpen(true);
   };
+
+  useCommandHandlers(repoId, {
+    "repo.openLfsManagement": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => openManager(env?.repoUsesLfs ? "files" : "overview"),
+    },
+  });
 
   const recheck = async () => {
     try {

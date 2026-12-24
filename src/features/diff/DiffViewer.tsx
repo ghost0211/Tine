@@ -11,7 +11,9 @@ import {
   Rows3,
   User,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { updateRepoRuntimeSurface } from "@/commands/commandContext";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { statusBadgeMeta } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import {
@@ -20,10 +22,12 @@ import {
   diffLineRowHeight,
 } from "@/lib/layoutMetrics";
 import { formatLfsBytes, formatLfsSizeDelta, formatShortLfsOid } from "@/lib/lfsModel";
+import { isImeEvent } from "@/lib/shortcutParser";
 import type { DiffLine, DiffTarget, FileDiff } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 import { usePatchControls } from "./usePatchControls";
+import { selectable } from "./selection";
 import { buildSplitRows, buildUnifiedRows } from "./diffRows";
 
 export interface DiffViewerHistorySource {
@@ -152,11 +156,38 @@ export function DiffViewer({
   const activeRows = diffViewMode === "unified" ? unifiedRows : splitRows;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
+  const [diffFocused, setDiffFocused] = useState(false);
+
   useEffect(() => {
+    setFocusedRowIndex(null);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
   }, [keyStr, diffViewMode]);
+
+  // Publish live diff snapshot metadata for Command Palette validation and context detection.
+  useEffect(() => {
+    updateRepoRuntimeSurface(repoId, {
+      diffTargetKey: keyStr,
+      diffPatchId: patch.patchId,
+      diffSelectedLineCount: patch.count,
+      diffIsStaged: patch.staged,
+      diffEditable: patch.enabled,
+    });
+  }, [keyStr, patch.count, patch.enabled, patch.patchId, patch.staged, repoId]);
+
+  useEffect(() => {
+    return () => {
+      updateRepoRuntimeSurface(repoId, {
+        diffTargetKey: null,
+        diffPatchId: null,
+        diffSelectedLineCount: 0,
+        diffIsStaged: false,
+        diffEditable: false,
+      });
+    };
+  }, [repoId]);
 
   const virtualizer = useVirtualizer({
     count: activeRows.length,
@@ -167,6 +198,134 @@ export function DiffViewer({
   });
 
   useVirtualRowLayout(virtualizer, lineHeight, hunkHeight, activeRows);
+
+  const handleDiffKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeEvent(event) || activeRows.length === 0) return;
+    const el = event.target as HTMLElement | null;
+    if (el && el.closest("button, input, textarea, select")) return;
+
+    const current = focusedRowIndex ?? -1;
+    const pageRows = Math.max(
+      1,
+      Math.floor((scrollRef.current?.clientHeight ?? 300) / lineHeight) - 1,
+    );
+
+    let next = -1;
+    if (event.key === "ArrowDown") {
+      next = current < 0 ? 0 : Math.min(activeRows.length - 1, current + 1);
+    } else if (event.key === "ArrowUp") {
+      next = current < 0 ? activeRows.length - 1 : Math.max(0, current - 1);
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = activeRows.length - 1;
+    } else if (event.key === "PageDown") {
+      next = Math.min(activeRows.length - 1, Math.max(0, current) + pageRows);
+    } else if (event.key === "PageUp") {
+      next = Math.max(0, (current < 0 ? 0 : current) - pageRows);
+    } else if (
+      (event.key === " " || event.code === "Space") &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      if (!patch.enabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      const row = activeRows[current >= 0 ? current : 0];
+      if (!row || row.kind === "hunk") return;
+      if (row.kind === "line") {
+        if (selectable(row.line)) {
+          patch.toggle(row.hunkIndex, row.lineIndex, event.shiftKey);
+        }
+      } else {
+        if (row.left && row.leftIndex !== null && selectable(row.left)) {
+          patch.toggle(row.hunkIndex, row.leftIndex, event.shiftKey);
+        }
+        if (row.right && row.rightIndex !== null && selectable(row.right)) {
+          patch.toggle(row.hunkIndex, row.rightIndex, event.shiftKey);
+        }
+      }
+      return;
+    }
+
+    if (next < 0) return;
+    event.preventDefault();
+    setFocusedRowIndex(next);
+    virtualizer.scrollToIndex(next, { align: "auto" });
+  };
+
+  const lineActionUnavailableReason = (action: "stage" | "unstage"): string => {
+    if (history) return "Historical diffs are read-only.";
+    if (!target || target.kind === "commitFile") {
+      return "Open a working-tree file diff in Local Changes.";
+    }
+    if (diff?.lfsDiff) return "Line-level staging is unavailable for Git LFS pointer files.";
+    if (diff?.isBinary) return "Line-level staging is unavailable for binary files.";
+    if (!patch.enabled) return "Line actions are unavailable for this diff.";
+    if (action === "stage" && patch.staged) {
+      return "This diff is staged; use Unstage Selected Lines instead.";
+    }
+    if (action === "unstage" && !patch.staged) {
+      return "This diff is unstaged; use Stage Selected Lines instead.";
+    }
+    if (patch.busy) return "A patch operation is already in progress.";
+    if (patch.count === 0) {
+      return "Select one or more changed lines in the diff first.";
+    }
+    return "Unavailable.";
+  };
+
+  useCommandHandlers(repoId, {
+    "diff.viewUnified": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => setDiffViewMode("unified"),
+    },
+    "diff.viewSplit": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => setDiffViewMode("split"),
+    },
+    "diff.toggleViewMode": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () =>
+        setDiffViewMode(diffViewMode === "unified" ? "split" : "unified"),
+    },
+    "diff.stageSelectedLines": {
+      getAvailability: () =>
+        !history && patch.enabled && !patch.staged && patch.count > 0 && !patch.busy
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: lineActionUnavailableReason("stage") },
+      validateSnapshot: (snapshot) => {
+        if (
+          snapshot.diffPatchId !== patch.patchId ||
+          snapshot.diffTargetKey !== keyStr ||
+          patch.count === 0
+        ) {
+          return "The diff or line selection changed before staging could run.";
+        }
+        return null;
+      },
+      execute: () => patch.applySelected(),
+    },
+    "diff.unstageSelectedLines": {
+      getAvailability: () =>
+        !history && patch.enabled && patch.staged && patch.count > 0 && !patch.busy
+          ? { enabled: true, reason: null }
+          : { enabled: false, reason: lineActionUnavailableReason("unstage") },
+      validateSnapshot: (snapshot) => {
+        if (
+          snapshot.diffPatchId !== patch.patchId ||
+          snapshot.diffTargetKey !== keyStr ||
+          patch.count === 0
+        ) {
+          return "The diff or line selection changed before unstaging could run.";
+        }
+        return null;
+      },
+      execute: () => patch.applySelected(),
+    },
+  });
 
   if (!target && !history) {
     return (
@@ -358,11 +517,16 @@ export function DiffViewer({
       {/* Diff body */}
       <div
         ref={scrollRef}
+        tabIndex={0}
+        data-tine-context="diff-viewer"
+        onFocus={() => setDiffFocused(true)}
+        onBlur={() => setDiffFocused(false)}
+        onKeyDown={handleDiffKeyDown}
         style={{ fontSize: "var(--tine-code-font-size)" }}
         className={
           diff?.lfsDiff && !showRawLfsDiff
             ? "hidden"
-            : "min-h-0 flex-1 overflow-auto font-mono"
+            : "min-h-0 flex-1 overflow-auto font-mono outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring"
         }
       >
         {isLoading ? (
@@ -444,9 +608,12 @@ export function DiffViewer({
               if (item.kind === "line") {
                 const { line } = item;
                 const sign = lineSign(line.kind);
+                const isCursor = diffFocused && focusedRowIndex === vRow.index;
                 return (
                   <div
                     key={item.key}
+                    data-tine-diff-row={vRow.index}
+                    onClick={() => setFocusedRowIndex(vRow.index)}
                     style={{
                       position: "absolute",
                       top: 0,
@@ -456,7 +623,7 @@ export function DiffViewer({
                       lineHeight: `${lineHeight}px`,
                       transform: `translateY(${vRow.start}px)`,
                     }}
-                    className={`flex items-center ${lineBgClass(line.kind)} ${patch.selected(item.hunkIndex, item.lineIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""}`}
+                    className={`flex items-center ${lineBgClass(line.kind)} ${patch.selected(item.hunkIndex, item.lineIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""} ${isCursor ? "outline outline-1 -outline-offset-1 outline-accent" : ""}`}
                   >
                     {!history && patch.gutter(item.hunkIndex, item.lineIndex, line)}
                     <span
@@ -482,9 +649,12 @@ export function DiffViewer({
               // Side-by-side split pair
               const left = item.left;
               const right = item.right;
+              const isCursor = diffFocused && focusedRowIndex === vRow.index;
               return (
                 <div
                   key={item.key}
+                  data-tine-diff-row={vRow.index}
+                  onClick={() => setFocusedRowIndex(vRow.index)}
                   style={{
                     position: "absolute",
                     top: 0,
@@ -494,7 +664,7 @@ export function DiffViewer({
                     lineHeight: `${lineHeight}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
-                  className="grid grid-cols-2"
+                  className={`grid grid-cols-2 ${isCursor ? "outline outline-1 -outline-offset-1 outline-accent" : ""}`}
                 >
                   <div
                     className={`flex min-w-0 items-center border-r border-border ${

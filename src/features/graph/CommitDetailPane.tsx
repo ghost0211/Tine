@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Copy,
   FileText,
@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useCommandHandlers } from "@/commands/commandRegistry";
 import { DiffViewer } from "@/features/diff/DiffViewer";
 import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
 import {
@@ -62,10 +63,23 @@ export function CommitDetailPane({
     (s) => s.openRepos.find((r) => r.repoId === repoId)?.info.headOid ?? null,
   );
 
+  const queryClient = useQueryClient();
+  const [queryOid, setQueryOid] = useState(oid);
+  useEffect(() => {
+    // Serve cached commit details immediately; briefly debounce rapid keyboard arrow traversal
+    // so holding or tapping ArrowDown does not flood Git with throwaway detail queries.
+    if (queryClient.getQueryData(["repo", repoId, "commitDetail", oid])) {
+      setQueryOid(oid);
+      return;
+    }
+    const timer = window.setTimeout(() => setQueryOid(oid), 90);
+    return () => window.clearTimeout(timer);
+  }, [oid, queryClient, repoId]);
+
   const { data: detail, isLoading, error } = useQuery({
-    queryKey: ["repo", repoId, "commitDetail", oid],
-    queryFn: () => ipc.getCommitDetail(repoId, oid),
-    enabled: Boolean(oid) && ipc.isDesktop(),
+    queryKey: ["repo", repoId, "commitDetail", queryOid],
+    queryFn: () => ipc.getCommitDetail(repoId, queryOid),
+    enabled: Boolean(queryOid) && ipc.isDesktop(),
     staleTime: 60_000,
   });
 
@@ -125,7 +139,49 @@ export function CommitDetailPane({
         : null,
     [oid, selectedFile],
   );
+  const historyAccess = selectedFile
+    ? resolveCommitHistoryAccess(selectedFile, oid)
+    : null;
   const blameAccess = selectedFile ? resolveCommitBlameAccess(selectedFile) : null;
+
+  useCommandHandlers(repoId, {
+    "history.openFileHistory": {
+      getAvailability: () => {
+        if (!selectedFile) {
+          return { enabled: false, reason: "Select a changed file in Commit Details first." };
+        }
+        if (!historyAccess?.enabled) {
+          return {
+            enabled: false,
+            reason: historyAccess?.reason ?? "File history is unavailable for this file.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => {
+        if (!selectedFile || !historyAccess?.enabled) return;
+        startCommitFileHistory(repoId, oid, selectedFile, "history");
+      },
+    },
+    "history.openBlame": {
+      getAvailability: () => {
+        if (!selectedFile) {
+          return { enabled: false, reason: "Select a changed file in Commit Details first." };
+        }
+        if (!blameAccess?.enabled) {
+          return {
+            enabled: false,
+            reason: blameAccess?.reason ?? "Blame is unavailable for this file.",
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => {
+        if (!selectedFile || !blameAccess?.enabled) return;
+        startCommitFileHistory(repoId, oid, selectedFile, "blame");
+      },
+    },
+  });
   const menuItems: FileContextMenuItem[] = useMemo(() => {
     if (!fileMenu) return [];
     const file = fileMenu.file;
@@ -166,7 +222,11 @@ export function CommitDetailPane({
   }, [fileMenu, headOid, oid, repoId]);
 
   return (
-    <div className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-border-strong bg-panel">
+    <div
+      tabIndex={-1}
+      data-tine-commit-detail="true"
+      className="flex h-[44%] min-h-[240px] shrink-0 flex-col border-t border-border-strong bg-panel outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring"
+    >
       {/* Commit metadata header */}
       <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-2.5 text-xs">
         {isLoading && !detail ? (
