@@ -29,6 +29,7 @@ import {
 } from "react";
 import { useCommandHandlers } from "@/commands/commandRegistry";
 import { DiffViewer } from "@/features/diff/DiffViewer";
+import { ActionDialog } from "@/features/sync/ActionDialog";
 import { SubmoduleChangeView } from "./SubmoduleChangeView";
 import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
 import {
@@ -36,9 +37,10 @@ import {
   resolveChangesHistoryAccess,
 } from "@/features/history/historyModel";
 import { startChangesFileHistory } from "@/features/history/openHistory";
-import { conflictLabel, statusBadgeMeta } from "@/lib/format";
+import { useI18n, type TranslateFn } from "@/i18n";
+import { conflictLabel, formatBytes, statusBadgeMeta } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import { formatLfsBytes, lfsStatusMeta } from "@/lib/lfsModel";
+import { lfsStatusMeta } from "@/lib/lfsModel";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import { isImeEvent } from "@/lib/shortcutParser";
 import type { DiffTarget, StatusEntry, StatusSummary } from "@/lib/types";
@@ -52,6 +54,7 @@ import {
 import {
   formatWithShortcut,
   useCommandShortcutLabel,
+  useSettingsStore,
 } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -92,6 +95,17 @@ function selectionKey(sel: SelectedChange | null): string | null {
   return `${sel.section}:${sel.entry.path}:${sel.entry.origPath ?? ""}`;
 }
 
+function sectionLabel(section: SelectedChange["section"], t: TranslateFn): string {
+  switch (section) {
+    case "staged":
+      return t("changes.section.staged");
+    case "untracked":
+      return t("changes.section.untracked");
+    case "unstaged":
+      return t("changes.section.unstaged");
+  }
+}
+
 export interface ChangesPanelHandle {
   closeConflict: () => void;
 }
@@ -104,6 +118,7 @@ export function ChangesPanel({
   isBare,
   onOpenRepoPath,
 }: ChangesPanelProps) {
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
@@ -146,7 +161,12 @@ export function ChangesPanel({
   const scrollFrameRef = useRef<number | null>(null);
   const latestChangesScrollRef = useRef(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
+  const [pendingDiscardItem, setPendingDiscardItem] =
+    useState<SelectedChange | null>(null);
+  const confirmBeforeDiscard = useSettingsStore(
+    (s) => s.general.confirmBeforeDiscard,
+  );
+  const diffContextLines = useSettingsStore((s) => s.diff.contextLines);
   const commitShortcut = useCommandShortcutLabel("changes.commit");
   const stageShortcut = useCommandShortcutLabel("changes.stageSelected");
   const unstageShortcut = useCommandShortcutLabel("changes.unstageSelected");
@@ -225,13 +245,14 @@ export function ChangesPanel({
     }
     if (result.missingSavedPath && allItems.length > 0) {
       setSelectionNotice(
-        `${result.missingSavedPath} is no longer in Local Changes. Selected the nearest available file instead.`,
+        t("changes.selectionFallbackNotice", { path: result.missingSavedPath }),
       );
     }
   }, [
     allItems,
     repoId,
     status,
+    t,
     updateWorkspace,
     workspace.changesSelection,
   ]);
@@ -254,11 +275,11 @@ export function ChangesPanel({
       });
     } else if (pendingChangesPath) {
       setSelectionNotice(
-        `${pendingChangesPath} is no longer in Local Changes. It could not be selected.`,
+        t("changes.selectionUnavailableNotice", { path: pendingChangesPath }),
       );
     }
     updateWorkspace(repoId, { pendingChangesPath: null });
-  }, [pendingChangesPath, status, allItems, repoId, selectItem, updateWorkspace]);
+  }, [pendingChangesPath, status, allItems, repoId, selectItem, t, updateWorkspace]);
 
   // Restore the file list scroll once the current status has rendered.
   useEffect(() => {
@@ -282,8 +303,21 @@ export function ChangesPanel({
 
   // A checkout changes the commit that Amend and any pending discard would affect.
   useEffect(() => {
-    setConfirmDiscardKey(null);
+    setPendingDiscardItem(null);
   }, [status?.branchHead, status?.branchOid]);
+
+  // Dismiss any open discard confirmation if the target file leaves the unstaged/untracked list.
+  useEffect(() => {
+    if (!pendingDiscardItem || busyKey !== null) return;
+    const stillPresent = unstagedCombined.some(
+      (candidate) =>
+        candidate.section === pendingDiscardItem.section &&
+        candidate.entry.path === pendingDiscardItem.entry.path,
+    );
+    if (!stillPresent) {
+      setPendingDiscardItem(null);
+    }
+  }, [busyKey, pendingDiscardItem, unstagedCombined]);
 
   const amendState = reconcileAmendState(
     workspace,
@@ -336,7 +370,6 @@ export function ChangesPanel({
     async (key: string, fn: () => Promise<void>, refreshGraph = false) => {
       setBusyKey(key);
       useUiStore.getState().setRepoError(repoId, null);
-      setConfirmDiscardKey(null);
       try {
         await fn();
         await invalidateAfterMutation(refreshGraph);
@@ -349,35 +382,72 @@ export function ChangesPanel({
     [invalidateAfterMutation, repoId, reportError],
   );
 
-  const handleStageEntry = (entry: StatusEntry, expectedPatchId?: string | null) => {
+  const handleStageEntry = (
+    entry: StatusEntry,
+    expectedPatchId?: string | null,
+    untracked = false,
+  ) => {
     const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
-    void runAction(`stage:${entry.path}`, () => ipc.stageFiles(repoId, paths, expectedPatchId, selected?.section === "untracked"));
+    void runAction(`stage:${entry.path}`, () =>
+      ipc.stageFiles(
+        repoId,
+        paths,
+        expectedPatchId,
+        untracked,
+        expectedPatchId ? diffContextLines : null,
+      ),
+    );
   };
 
-  const handleUnstageEntry = (entry: StatusEntry, expectedPatchId?: string | null) => {
+  const handleUnstageEntry = (
+    entry: StatusEntry,
+    expectedPatchId?: string | null,
+  ) => {
     const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
-    void runAction(`unstage:${entry.path}`, () => ipc.unstageFiles(repoId, paths, expectedPatchId));
+    void runAction(`unstage:${entry.path}`, () =>
+      ipc.unstageFiles(
+        repoId,
+        paths,
+        expectedPatchId,
+        expectedPatchId ? diffContextLines : null,
+      ),
+    );
   };
+
+  const executeDiscardItem = useCallback(
+    async (item: SelectedChange) => {
+      if (busyKey !== null || committing) return;
+      if (item.entry.isSubmodule) {
+        reportError(new Error(t("changes.submoduleNoDiscardError")));
+        return;
+      }
+      if (conflicted.some((entry) => entry.path === item.entry.path)) {
+        return;
+      }
+      const tracked = item.section === "unstaged" ? [item.entry.path] : [];
+      const untrackedPaths =
+        item.section === "untracked" ? [item.entry.path] : [];
+      await runAction(`discard:${item.entry.path}`, () =>
+        ipc.discardFiles(repoId, tracked, untrackedPaths),
+      );
+    },
+    [busyKey, committing, conflicted, repoId, reportError, runAction, t],
+  );
 
   const handleDiscardItem = (item: SelectedChange) => {
+    if (busyKey !== null || committing) return;
     if (item.entry.isSubmodule) {
-      reportError(
-        new Error(
-          "Submodule entries cannot be discarded like regular files. Use the Submodules sidebar section instead.",
-        ),
-      );
+      reportError(new Error(t("changes.submoduleNoDiscardError")));
       return;
     }
-    const key = selectionKey(item);
-    if (confirmDiscardKey !== key) {
-      setConfirmDiscardKey(key);
+    if (conflicted.some((entry) => entry.path === item.entry.path)) {
       return;
     }
-    const tracked = item.section === "unstaged" ? [item.entry.path] : [];
-    const untrackedPaths = item.section === "untracked" ? [item.entry.path] : [];
-    void runAction(`discard:${item.entry.path}`, () =>
-      ipc.discardFiles(repoId, tracked, untrackedPaths),
-    );
+    if (confirmBeforeDiscard) {
+      setPendingDiscardItem(item);
+      return;
+    }
+    void executeDiscardItem(item);
   };
 
   const handleToggleAmend = async (checked: boolean) => {
@@ -432,7 +502,12 @@ export function ChangesPanel({
       updateWorkspace(repoId, (current) => afterCommit(current, messageAtSubmit));
       setCommitNotice(
         res.oid
-          ? `${amendAtSubmit ? "Amended" : "Committed"} ${res.oid.slice(0, 7)}`
+          ? t(
+              amendAtSubmit
+                ? "changes.amendedNotice"
+                : "changes.committedNotice",
+              { sha: res.oid.slice(0, 7) },
+            )
           : res.summary,
       );
       await invalidateAfterMutation(true);
@@ -450,6 +525,7 @@ export function ChangesPanel({
     invalidateAfterMutation,
     repoId,
     reportError,
+    t,
     updateWorkspace,
   ]);
 
@@ -513,10 +589,10 @@ export function ChangesPanel({
       return [
         {
           id: "open-submodule",
-          label: "Open Submodule in New Tab",
+          label: t("changes.menu.openSubmodule"),
           description: item.entry.path,
           icon: <FolderGit2 className="h-3.5 w-3.5" />,
-          disabledReason: onOpenRepoPath ? null : "Unavailable",
+          disabledReason: onOpenRepoPath ? null : t("common.unavailable"),
           onSelect: () => {
             void ipc
               .verifySubmoduleOpenPath(repoId, item.entry.path)
@@ -528,9 +604,9 @@ export function ChangesPanel({
           id: "stage-submodule",
           label:
             item.section === "staged"
-              ? "Unstage Gitlink Pointer"
-              : "Stage Gitlink Pointer",
-          description: "Updates only the recorded commit pointer in the parent repository",
+              ? t("changes.menu.unstageGitlink")
+              : t("changes.menu.stageGitlink"),
+          description: t("changes.menu.gitlinkDesc"),
           icon:
             item.section === "staged" ? (
               <Minus className="h-3.5 w-3.5" />
@@ -545,10 +621,10 @@ export function ChangesPanel({
         },
         {
           id: "blame-disabled",
-          label: "Blame",
+          label: t("changes.menu.blame"),
           description: item.entry.path,
           icon: <User className="h-3.5 w-3.5" />,
-          disabledReason: "Blame is not supported for submodule gitlink entries.",
+          disabledReason: t("changes.menu.blameSubmoduleUnsupported"),
           onSelect: () => {},
         },
       ];
@@ -566,8 +642,8 @@ export function ChangesPanel({
     return [
       {
         id: "history",
-        label: "File History",
-        description: `${item.section === "staged" ? "Staged" : item.section === "untracked" ? "Untracked" : "Unstaged"} · ${item.entry.origPath ? `${item.entry.origPath} → ${item.entry.path}` : item.entry.path}`,
+        label: t("changes.menu.fileHistory"),
+        description: `${sectionLabel(item.section, t)} · ${item.entry.origPath ? `${item.entry.origPath} → ${item.entry.path}` : item.entry.path}`,
         icon: <HistoryIcon className="h-3.5 w-3.5" />,
         disabledReason: historyAccess.enabled ? null : historyAccess.reason,
         onSelect: () => {
@@ -576,8 +652,10 @@ export function ChangesPanel({
       },
       {
         id: "blame",
-        label: "Blame",
-        description: `Blame the working tree file ${item.entry.path}`,
+        label: t("changes.menu.blame"),
+        description: t("changes.menu.blameWorktreeDesc", {
+          path: item.entry.path,
+        }),
         icon: <User className="h-3.5 w-3.5" />,
         disabledReason: blameAccess.enabled ? null : blameAccess.reason,
         onSelect: () => {
@@ -588,8 +666,8 @@ export function ChangesPanel({
         ? [
             {
               id: "lfs-details",
-              label: "View LFS Details…",
-              description: "Inspect pointer, cache, endpoint, and checkout actions",
+              label: t("changes.menu.viewLfsDetails"),
+              description: t("changes.menu.viewLfsDetailsDesc"),
               icon: <HardDrive className="h-3.5 w-3.5" />,
               disabledReason: null,
               onSelect: () => setLfsDetailPath(item.entry.path),
@@ -598,8 +676,10 @@ export function ChangesPanel({
         : [
             {
               id: "lfs-track",
-              label: "Track with Git LFS…",
-              description: `Add literal rule for ${item.entry.path}`,
+              label: t("changes.menu.trackWithLfs"),
+              description: t("changes.menu.trackWithLfsDesc", {
+                path: item.entry.path,
+              }),
               icon: <HardDrive className="h-3.5 w-3.5" />,
               disabledReason: null,
               onSelect: () => setLfsTrackPath(item.entry.path),
@@ -607,7 +687,7 @@ export function ChangesPanel({
           ]),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileMenu, headOid, onOpenRepoPath, repoId, reportError]);
+  }, [fileMenu, headOid, onOpenRepoPath, repoId, reportError, t]);
 
   const selectedHistoryAccess = selected
     ? resolveChangesHistoryAccess(selected.entry, selected.section, headOid !== null)
@@ -617,12 +697,12 @@ export function ChangesPanel({
     : null;
 
   const commitDisabledReason = (() => {
-    if (isBare) return "Bare repositories have no working tree to commit.";
-    if (!status) return "Repository status is still loading.";
-    if (committing) return "A commit is already in progress.";
-    if (conflicted.length > 0) return "Resolve all merge conflicts before committing.";
-    if (staged.length === 0 && !amend) return "Stage at least one file (or enable Amend) first.";
-    if (!commitMessage.trim()) return "Enter a commit message first.";
+    if (isBare) return t("changes.disabled.bare");
+    if (!status) return t("changes.disabled.loading");
+    if (committing) return t("changes.disabled.committing");
+    if (conflicted.length > 0) return t("changes.disabled.conflicts");
+    if (staged.length === 0 && !amend) return t("changes.disabled.noStaged");
+    if (!commitMessage.trim()) return t("changes.disabled.emptyMessage");
     return null;
   })();
 
@@ -632,7 +712,7 @@ export function ChangesPanel({
       "changes.focusCommitMessage": {
         getAvailability: () =>
           isBare
-            ? { enabled: false, reason: "Bare repositories have no commit box." }
+            ? { enabled: false, reason: t("changes.disabled.bareCommitBox") }
             : { enabled: true, reason: null },
         execute: () => {
           commitTextareaRef.current?.focus();
@@ -640,60 +720,64 @@ export function ChangesPanel({
       },
       "changes.stageSelected": {
         getAvailability: () => {
-          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (isBare) return { enabled: false, reason: t("changes.disabled.bareShort") };
           if (busyKey !== null || committing) {
-            return { enabled: false, reason: "Another file operation is in progress." };
+            return { enabled: false, reason: t("changes.disabled.busy") };
           }
           if (!selected) {
-            return { enabled: false, reason: "Select an unstaged or untracked file first." };
+            return { enabled: false, reason: t("changes.disabled.selectUnstaged") };
           }
           if (selected.section === "staged") {
-            return { enabled: false, reason: "Selected file is already in Staged." };
+            return { enabled: false, reason: t("changes.disabled.alreadyStaged") };
           }
           return { enabled: true, reason: null };
         },
         validateSnapshot: (snapshot) => {
           if (!selected || !snapshot.changesSelection) {
-            return "The selected file changed before staging could run.";
+            return t("changes.stale.stageSelectionChanged");
           }
           if (
             snapshot.changesSelection.path !== selected.entry.path ||
             snapshot.changesSelection.origPath !== (selected.entry.origPath ?? null) ||
             snapshot.changesSelection.section !== selected.section
           ) {
-            return "The file selection changed before staging could run.";
+            return t("changes.stale.stageSelectionChanged");
           }
           return null;
         },
         execute: (snapshot) => {
           if (!selected || selected.section === "staged" || busyKey !== null) return;
-          handleStageEntry(selected.entry, snapshot?.diffPatchId);
+          handleStageEntry(
+            selected.entry,
+            snapshot?.diffPatchId,
+            selected.section === "untracked",
+          );
         },
       },
       "changes.unstageSelected": {
         getAvailability: () => {
-          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (isBare) return { enabled: false, reason: t("changes.disabled.bareShort") };
           if (busyKey !== null || committing) {
-            return { enabled: false, reason: "Another file operation is in progress." };
+            return { enabled: false, reason: t("changes.disabled.busy") };
           }
           if (!selected) {
-            return { enabled: false, reason: "Select a staged file first." };
+            return { enabled: false, reason: t("changes.disabled.selectStaged") };
           }
           if (selected.section !== "staged") {
-            return { enabled: false, reason: "Selected file is not in Staged." };
+            return { enabled: false, reason: t("changes.disabled.notStaged") };
           }
           return { enabled: true, reason: null };
         },
         validateSnapshot: (snapshot) => {
           if (!selected || !snapshot.changesSelection) {
-            return "The selected file changed before unstaging could run.";
+            return t("changes.stale.unstageSelectionChanged");
           }
           if (
             snapshot.changesSelection.path !== selected.entry.path ||
             snapshot.changesSelection.origPath !== (selected.entry.origPath ?? null) ||
             snapshot.changesSelection.section !== selected.section
           ) {
-            return "The file selection changed before unstaging could run.";
+            return t("changes.stale.unstageSelectionChanged");
           }
           return null;
         },
@@ -704,12 +788,12 @@ export function ChangesPanel({
       },
       "changes.stageAll": {
         getAvailability: () => {
-          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (isBare) return { enabled: false, reason: t("changes.disabled.bareShort") };
           if (busyKey !== null || committing) {
-            return { enabled: false, reason: "Another file operation is in progress." };
+            return { enabled: false, reason: t("changes.disabled.busy") };
           }
           if (unstagedCombined.length === 0) {
-            return { enabled: false, reason: "No unstaged or untracked files to stage." };
+            return { enabled: false, reason: t("changes.disabled.noUnstagedToStage") };
           }
           return { enabled: true, reason: null };
         },
@@ -720,12 +804,12 @@ export function ChangesPanel({
       },
       "changes.unstageAll": {
         getAvailability: () => {
-          if (isBare) return { enabled: false, reason: "Bare repository." };
+          if (isBare) return { enabled: false, reason: t("changes.disabled.bareShort") };
           if (busyKey !== null || committing) {
-            return { enabled: false, reason: "Another file operation is in progress." };
+            return { enabled: false, reason: t("changes.disabled.busy") };
           }
           if (staged.length === 0) {
-            return { enabled: false, reason: "No staged files to unstage." };
+            return { enabled: false, reason: t("changes.disabled.noStagedToUnstage") };
           }
           return { enabled: true, reason: null };
         },
@@ -740,7 +824,7 @@ export function ChangesPanel({
             ? { enabled: true, reason: null }
             : {
                 enabled: false,
-                reason: commitDisabledReason ?? "Cannot commit right now.",
+                reason: commitDisabledReason ?? t("changes.disabled.cannotCommit"),
               },
         execute: () => {
           void handleCommit();
@@ -749,14 +833,14 @@ export function ChangesPanel({
       "history.openFileHistory": {
         getAvailability: () => {
           if (!selected) {
-            return { enabled: false, reason: "Select a file in Local Changes first." };
+            return { enabled: false, reason: t("changes.disabled.selectFile") };
           }
           if (!selectedHistoryAccess?.enabled) {
             return {
               enabled: false,
               reason:
                 selectedHistoryAccess?.reason ??
-                "File history is unavailable for this file.",
+                t("changes.disabled.historyUnavailable"),
             };
           }
           return { enabled: true, reason: null };
@@ -767,7 +851,7 @@ export function ChangesPanel({
             selected &&
             snapshot.changesSelection.path !== selected.entry.path
           ) {
-            return "The selected file changed before opening File History.";
+            return t("changes.stale.historySelectionChanged");
           }
           return null;
         },
@@ -779,14 +863,14 @@ export function ChangesPanel({
       "history.openBlame": {
         getAvailability: () => {
           if (!selected) {
-            return { enabled: false, reason: "Select a file in Local Changes first." };
+            return { enabled: false, reason: t("changes.disabled.selectFile") };
           }
           if (!selectedBlameAccess?.enabled) {
             return {
               enabled: false,
               reason:
                 selectedBlameAccess?.reason ??
-                "Blame is unavailable for this file.",
+                t("changes.disabled.blameUnavailable"),
             };
           }
           return { enabled: true, reason: null };
@@ -797,7 +881,7 @@ export function ChangesPanel({
             selected &&
             snapshot.changesSelection.path !== selected.entry.path
           ) {
-            return "The selected file changed before opening Blame.";
+            return t("changes.stale.blameSelectionChanged");
           }
           return null;
         },
@@ -827,7 +911,7 @@ export function ChangesPanel({
         fallback={
           <div className="flex h-full items-center justify-center gap-2 bg-bg text-xs text-text-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-            Loading conflict merge editor…
+            {t("changes.loadingConflictEditor")}
           </div>
         }
       >
@@ -838,7 +922,7 @@ export function ChangesPanel({
           onClose={() => setOpenConflictPath(null)}
           onResolved={({ path }) => {
             setOpenConflictPath(null);
-            setConflictNotice(`Resolved ${path}.`);
+            setConflictNotice(t("changes.resolvedNotice", { path }));
           }}
         />
       </Suspense>
@@ -851,7 +935,7 @@ export function ChangesPanel({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-text-muted">
         <FolderGit2 className="h-8 w-8 text-text-disabled" />
-        <p>Bare repository — no working tree status available.</p>
+        <p>{t("changes.bareNoWorktree")}</p>
       </div>
     );
   }
@@ -860,7 +944,7 @@ export function ChangesPanel({
     return (
       <div className="flex h-full items-center justify-center gap-2 text-sm text-text-muted">
         <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-        Reading working tree status...
+        {t("changes.readingStatus")}
       </div>
     );
   }
@@ -872,11 +956,16 @@ export function ChangesPanel({
       {/* Top status bar */}
       <div className="flex shrink-0 items-center justify-between border-b border-border bg-panel px-4 py-2 text-xs">
         <div className="flex items-center gap-3">
-          <span className="font-semibold text-text-strong">Local Changes</span>
+          <span className="font-semibold text-text-strong">
+            {t("changes.title")}
+          </span>
           <span className="text-text-faint">
             {totalChanges === 0
-              ? "Working tree clean"
-              : `${staged.length} staged · ${unstagedCombined.length} unstaged`}
+              ? t("changes.workingTreeClean")
+              : t("changes.summaryCounts", {
+                  staged: staged.length,
+                  unstaged: unstagedCombined.length,
+                })}
           </span>
         </div>
 
@@ -907,7 +996,7 @@ export function ChangesPanel({
             onClick={() => setConflictNotice(null)}
             className="shrink-0 rounded px-1.5 py-0.5 text-success-text hover:bg-hover"
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -921,7 +1010,7 @@ export function ChangesPanel({
                 onClick={() => setSelectionNotice(null)}
                 className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
               >
-                Dismiss
+                {t("common.dismiss")}
               </button>
             </div>
           )}
@@ -933,7 +1022,7 @@ export function ChangesPanel({
                 onClick={() => setAmendNotice(null)}
                 className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
               >
-                Dismiss
+                {t("common.dismiss")}
               </button>
             </div>
           )}
@@ -948,7 +1037,7 @@ export function ChangesPanel({
             ref={changesListRef}
             tabIndex={0}
             role="listbox"
-            aria-label="Local changes files"
+            aria-label={t("changes.fileListAria")}
             data-tine-context="changes-file-list"
             onKeyDown={handleChangesListKeyDown}
             onScroll={(event) => {
@@ -969,7 +1058,7 @@ export function ChangesPanel({
                 <div className="flex items-center justify-between px-3 py-1.5">
                   <span className="inline-flex items-center gap-1.5 text-caption font-semibold tracking-wide text-danger-text uppercase">
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    Conflicts ({conflicted.length})
+                    {t("changes.conflictsHeader", { count: conflicted.length })}
                   </span>
                 </div>
                 <ul className="divide-y divide-danger-border/40">
@@ -1000,16 +1089,16 @@ export function ChangesPanel({
                           setOpenConflictPath(item.path);
                         }}
                         className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-hover focus-visible:outline-danger-icon"
-                        title="Open the three-way conflict merge editor"
+                        title={t("changes.openConflictTooltip")}
                       >
                         <span className="min-w-0 flex-1 truncate font-mono text-danger-text" title={item.path}>
                           {item.path}
                         </span>
                         <span className="shrink-0 rounded border border-git-conflicted-border bg-git-conflicted-bg px-1.5 py-0.5 text-micro text-git-conflicted-text">
-                          {conflictLabel(item.kind)}
+                          {conflictLabel(item.kind, locale)}
                         </span>
                         <span className="shrink-0 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-micro font-medium text-text-strong">
-                          Resolve
+                          {t("changes.resolve")}
                         </span>
                       </button>
                     </li>
@@ -1022,7 +1111,7 @@ export function ChangesPanel({
             <section className="border-b border-border">
               <div className="flex items-center justify-between bg-surface-subtle px-3 py-1.5">
                 <span className="text-caption font-semibold tracking-wide text-success-text uppercase">
-                  Staged ({staged.length})
+                  {t("changes.stagedHeader", { count: staged.length })}
                 </span>
                 {staged.length > 0 && (
                   <button
@@ -1031,13 +1120,13 @@ export function ChangesPanel({
                     onClick={() => void runAction("unstage-all", () => ipc.unstageAll(repoId))}
                     className="rounded px-1.5 py-0.5 text-caption text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-50"
                   >
-                    Unstage All
+                    {t("changes.unstageAll")}
                   </button>
                 )}
               </div>
               {staged.length === 0 ? (
                 <div className="px-3 py-3 text-caption text-text-faint italic">
-                  No staged changes
+                  {t("changes.noStagedChanges")}
                 </div>
               ) : (
                 <ul className="divide-y divide-border-subtle">
@@ -1080,7 +1169,7 @@ export function ChangesPanel({
                         {entry.isSubmodule && (
                           <span
                             className="shrink-0 rounded border border-info-border bg-info-soft px-1 text-[9px] font-medium text-info-text"
-                            title="Submodule gitlink pointer"
+                            title={t("changes.submoduleBadgeTooltip")}
                           >
                             SUB
                           </span>
@@ -1092,7 +1181,16 @@ export function ChangesPanel({
                                 ? lfsStatusMeta(entry.lfsStatus).className
                                 : "border-info-border bg-info-soft text-info-text"
                             }`}
-                            title={`Git LFS · object ${formatLfsBytes(entry.lfsObjectSize)} · worktree ${formatLfsBytes(entry.lfsWorktreeSize)}`}
+                            title={t("changes.lfsBadgeTooltip", {
+                              objectSize: formatBytes(
+                                entry.lfsObjectSize,
+                                locale,
+                              ),
+                              worktreeSize: formatBytes(
+                                entry.lfsWorktreeSize,
+                                locale,
+                              ),
+                            })}
                           >
                             LFS
                           </span>
@@ -1105,7 +1203,10 @@ export function ChangesPanel({
                             handleUnstageEntry(entry);
                           }}
                           className="shrink-0 rounded p-0.5 text-text-muted opacity-0 transition hover:bg-active hover:text-text-strong group-hover:opacity-100 disabled:opacity-40"
-                          title={formatWithShortcut("Unstage file", unstageShortcut)}
+                          title={formatWithShortcut(
+                            t("changes.unstageFile"),
+                            unstageShortcut,
+                          )}
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -1120,7 +1221,9 @@ export function ChangesPanel({
             <section>
               <div className="flex items-center justify-between bg-surface-subtle px-3 py-1.5">
                 <span className="text-caption font-semibold tracking-wide text-warning-text uppercase">
-                  Unstaged ({unstagedCombined.length})
+                  {t("changes.unstagedHeader", {
+                    count: unstagedCombined.length,
+                  })}
                 </span>
                 {unstagedCombined.length > 0 && (
                   <button
@@ -1129,7 +1232,7 @@ export function ChangesPanel({
                     onClick={() => void runAction("stage-all", () => ipc.stageAll(repoId))}
                     className="rounded px-1.5 py-0.5 text-caption text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-50"
                   >
-                    Stage All
+                    {t("changes.stageAll")}
                   </button>
                 )}
               </div>
@@ -1138,10 +1241,10 @@ export function ChangesPanel({
                   {staged.length === 0 && conflicted.length === 0 ? (
                     <>
                       <CheckCircle2 className="h-3.5 w-3.5 text-success-icon" />
-                      <span>Nothing to stage</span>
+                      <span>{t("changes.nothingToStage")}</span>
                     </>
                   ) : (
-                    <span>All working tree changes staged</span>
+                    <span>{t("changes.allStaged")}</span>
                   )}
                 </div>
               ) : (
@@ -1149,8 +1252,11 @@ export function ChangesPanel({
                   {unstagedCombined.map((item) => {
                     const key = selectionKey(item)!;
                     const isSel = selectionKey(selected) === key;
-                    const isConfirming = confirmDiscardKey === key;
                     const badge = statusBadgeMeta(item.entry.worktreeStatus);
+                    const discardTooltip =
+                      item.section === "untracked"
+                        ? t("changes.deleteUntracked")
+                        : t("changes.discardChanges");
                     return (
                       <li
                         key={key}
@@ -1161,9 +1267,6 @@ export function ChangesPanel({
                         onClick={() => {
                           selectItem(item);
                           changesListRef.current?.focus();
-                          if (confirmDiscardKey && confirmDiscardKey !== key) {
-                            setConfirmDiscardKey(null);
-                          }
                         }}
                         onContextMenu={(event) =>
                           handleOpenFileMenu(item, event)
@@ -1188,7 +1291,7 @@ export function ChangesPanel({
                         {item.entry.isSubmodule && (
                           <span
                             className="shrink-0 rounded border border-info-border bg-info-soft px-1 text-[9px] font-medium text-info-text"
-                            title="Submodule gitlink pointer (cannot discard directly)"
+                            title={t("changes.submoduleBadgeNoDiscardTooltip")}
                           >
                             SUB
                           </span>
@@ -1200,7 +1303,16 @@ export function ChangesPanel({
                                 ? lfsStatusMeta(item.entry.lfsStatus).className
                                 : "border-info-border bg-info-soft text-info-text"
                             }`}
-                            title={`Git LFS · object ${formatLfsBytes(item.entry.lfsObjectSize)} · worktree ${formatLfsBytes(item.entry.lfsWorktreeSize)}`}
+                            title={t("changes.lfsBadgeTooltip", {
+                              objectSize: formatBytes(
+                                item.entry.lfsObjectSize,
+                                locale,
+                              ),
+                              worktreeSize: formatBytes(
+                                item.entry.lfsWorktreeSize,
+                                locale,
+                              ),
+                            })}
                           >
                             LFS
                           </span>
@@ -1210,41 +1322,35 @@ export function ChangesPanel({
                           {!item.entry.isSubmodule && (
                             <button
                               type="button"
-                              disabled={busyKey !== null}
+                              disabled={busyKey !== null || committing}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleDiscardItem(item);
                               }}
-                              className={`rounded px-1 py-0.5 text-micro transition ${
-                                isConfirming
-                                  ? "bg-danger-solid font-semibold text-danger-fg"
-                                  : "text-text-muted opacity-0 hover:bg-danger-soft hover:text-danger-text group-hover:opacity-100"
-                              }`}
-                              title={
-                                isConfirming
-                                  ? "Click again to permanently discard changes"
-                                  : item.section === "untracked"
-                                    ? "Delete untracked file"
-                                    : "Discard working tree changes"
-                              }
+                              className="rounded px-1 py-0.5 text-micro text-text-muted opacity-0 transition hover:bg-danger-soft hover:text-danger-text group-hover:opacity-100 focus:opacity-100 disabled:opacity-40"
+                              title={discardTooltip}
+                              aria-label={discardTooltip}
                             >
-                              {isConfirming ? (
-                                "Discard?"
-                              ) : (
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              )}
+                              <RotateCcw className="h-3.5 w-3.5" />
                             </button>
                           )}
 
                           <button
                             type="button"
-                            disabled={busyKey !== null}
+                            disabled={busyKey !== null || committing}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleStageEntry(item.entry);
+                              handleStageEntry(
+                                item.entry,
+                                undefined,
+                                item.section === "untracked",
+                              );
                             }}
                             className="rounded p-0.5 text-text-muted opacity-0 transition hover:bg-success-soft hover:text-success-text group-hover:opacity-100 disabled:opacity-40"
-                            title={formatWithShortcut("Stage file", stageShortcut)}
+                            title={formatWithShortcut(
+                              t("changes.stageFile"),
+                              stageShortcut,
+                            )}
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -1267,7 +1373,7 @@ export function ChangesPanel({
             )}
 
             <div className="mb-1 flex items-center justify-between text-caption text-text-muted">
-              <span>Commit Message</span>
+              <span>{t("changes.commitMessageLabel")}</span>
               <span
                 className={
                   firstLineLen > 72
@@ -1290,7 +1396,7 @@ export function ChangesPanel({
                 if (commitNotice) setCommitNotice(null);
               }}
               rows={4}
-              placeholder="Summary (first line)&#10;&#10;Optional detailed description..."
+              placeholder={t("changes.commitPlaceholder")}
               className="w-full resize-none rounded-md border border-input-border bg-input-bg p-2 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
             />
 
@@ -1303,7 +1409,7 @@ export function ChangesPanel({
                   onChange={(e) => void handleToggleAmend(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-input-border bg-input-bg accent-accent"
                 />
-                <span>Amend</span>
+                <span>{t("changes.amend")}</span>
               </label>
 
               <button
@@ -1311,14 +1417,19 @@ export function ChangesPanel({
                 disabled={!canCommit}
                 onClick={() => void handleCommit()}
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
-                title={formatWithShortcut("Commit staged changes", commitShortcut)}
+                title={formatWithShortcut(
+                  t("changes.commitTooltip"),
+                  commitShortcut,
+                )}
               >
                 {committing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <GitCommitHorizontal className="h-3.5 w-3.5" />
                 )}
-                <span>{amend ? "Amend" : "Commit"}</span>
+                <span>
+                  {amend ? t("changes.amendButton") : t("changes.commit")}
+                </span>
               </button>
             </div>
           </div>
@@ -1342,8 +1453,8 @@ export function ChangesPanel({
             target={diffTarget}
             emptyMessage={
               totalChanges === 0
-                ? "Working tree clean — no changes to preview."
-                : "Select a file from Staged or Unstaged to inspect its diff."
+                ? t("changes.emptyCleanDiff")
+                : t("changes.emptySelectDiff")
             }
             onOpenFileHistory={
               selected
@@ -1372,28 +1483,64 @@ export function ChangesPanel({
                 ? selectedHistoryAccess?.enabled
                   ? null
                   : (selectedHistoryAccess?.reason ??
-                    "File history is unavailable for this file.")
-                : "Select a file first."
+                    t("changes.disabled.historyUnavailable"))
+                : t("changes.disabled.selectFileShort")
             }
             blameDisabledReason={
               selected
                 ? selectedBlameAccess?.enabled
                   ? null
                   : (selectedBlameAccess?.reason ??
-                    "Blame is unavailable for this file.")
-                : "Select a file first."
+                    t("changes.disabled.blameUnavailable"))
+                : t("changes.disabled.selectFileShort")
             }
           />
           )}
         </div>
       </div>
+      {pendingDiscardItem && (
+        <ActionDialog
+          title={
+            pendingDiscardItem.section === "untracked"
+              ? t("changes.discardUntrackedDialogTitle")
+              : t("changes.discardDialogTitle")
+          }
+          danger
+          pending={busyKey !== null || committing}
+          submit={
+            pendingDiscardItem.section === "untracked"
+              ? t("diff.deleteFileButton")
+              : t("diff.discardChangesButton")
+          }
+          onClose={() => setPendingDiscardItem(null)}
+          onSubmit={() => {
+            const target = pendingDiscardItem;
+            void executeDiscardItem(target).finally(() => {
+              setPendingDiscardItem(null);
+            });
+          }}
+        >
+          <p className="break-all rounded border border-border bg-surface-subtle p-3 font-mono text-text-strong">
+            {pendingDiscardItem.entry.path}
+          </p>
+          <p className="leading-5 text-text-secondary">
+            {pendingDiscardItem.section === "untracked"
+              ? t("changes.discardUntrackedDialogBody", {
+                  path: pendingDiscardItem.entry.path,
+                })
+              : t("changes.discardDialogBody", {
+                  path: pendingDiscardItem.entry.path,
+                })}
+          </p>
+        </ActionDialog>
+      )}
       {fileMenu && (
         <FileContextMenu
           title={fileMenu.item.entry.path}
           subtitle={
             fileMenu.item.entry.origPath
               ? `${fileMenu.item.entry.origPath} → ${fileMenu.item.entry.path}`
-              : `${fileMenu.item.section} · ${statusBadgeMeta(fileMenu.item.entry.worktreeStatus).label}`
+              : `${sectionLabel(fileMenu.item.section, t)} · ${statusBadgeMeta(fileMenu.item.entry.worktreeStatus).label}`
           }
           items={fileMenuItems}
           x={fileMenu.x}
@@ -1428,7 +1575,7 @@ export function ChangesPanel({
             onTracked={() => {
               void refreshRelatedWorktrees(queryClient, repoId, true);
               setConflictNotice(
-                `Added Git LFS tracking rule for ${lfsTrackPath}.`,
+                t("changes.lfsRuleAddedNotice", { path: lfsTrackPath }),
               );
             }}
           />

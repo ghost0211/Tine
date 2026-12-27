@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
+import { useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
 import type { AppError, RepoOperationState } from "@/lib/types";
@@ -42,6 +43,7 @@ export function RepoOperationBanner({
   onLeaveConflict,
   onCompleted,
 }: RepoOperationBannerProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const setLastError = (error: AppError | null) =>
     useUiStore.getState().setRepoError(repoId, error);
@@ -51,16 +53,20 @@ export function RepoOperationBanner({
   const effectiveConflicts = conflictCount;
   const actions = availableOperationActions(operation);
   const canContinue = canContinueOperation(operation, effectiveConflicts);
-  const progress = formatOperationProgress(operation);
+  const progress = formatOperationProgress(operation, t);
   const reason =
     operation.pauseReason === "conflict" && effectiveConflicts === 0
       ? null
-      : pauseReasonLabel(operation.pauseReason);
+      : pauseReasonLabel(operation.pauseReason, t);
   const isConflict = effectiveConflicts > 0;
 
   const requestAction = (kind: ActionKind) => {
     if (busy) return;
-    const purpose = { continue: "Continuing", skip: "Skipping", abort: "Aborting" }[kind];
+    const purpose = {
+      continue: t("rebase.banner.purposeContinue"),
+      skip: t("rebase.banner.purposeSkip"),
+      abort: t("rebase.banner.purposeAbort"),
+    }[kind];
     guardConflictLeave(repoId, purpose, () => {
       if (useUiStore.getState().activeRepoId !== repoId) return;
       onLeaveConflict();
@@ -103,8 +109,14 @@ export function RepoOperationBanner({
         (operation.kind === "cherryPick" || operation.kind === "revert") &&
         useUiStore.getState().activeRepoId === repoId
       ) {
-        const outcome = { continue: "completed", skip: "skipped", abort: "aborted" }[kind];
-        onCompleted(`${operationTitle(operation.kind)} ${outcome}.`);
+        const opName = operationTitle(operation.kind, false, t);
+        const message =
+          kind === "continue"
+            ? t("rebase.banner.completedNotice", { operation: opName })
+            : kind === "skip"
+              ? t("rebase.banner.skippedNotice", { operation: opName })
+              : t("rebase.banner.abortedNotice", { operation: opName });
+        onCompleted(message);
       }
     } catch (err) {
       const error = normalizeAppError(err);
@@ -145,7 +157,9 @@ export function RepoOperationBanner({
             <span className="font-semibold text-text-strong">
               {operation.kind === "rebase"
                 ? progress
-                : `${operationTitle(operation.kind, operation.interactive)} in progress`}
+                : t("rebase.banner.inProgress", {
+                    operation: operationTitle(operation.kind, operation.interactive, t),
+                  })}
             </span>
             {operation.kind === "rebase" && operation.headBranch && (
               <span className="rounded border border-border-strong bg-surface/80 px-1.5 py-0.5 font-mono text-micro text-text">
@@ -188,7 +202,7 @@ export function RepoOperationBanner({
             )}
           </div>
           <p className="mt-0.5 text-caption opacity-90">
-            {pauseReasonText(operation, effectiveConflicts)}
+            {pauseReasonText(operation, effectiveConflicts, t)}
           </p>
         </div>
       </div>
@@ -201,7 +215,7 @@ export function RepoOperationBanner({
             className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2 py-1 text-caption font-medium text-danger-text hover:bg-hover"
           >
             <FileDiff className="h-3.5 w-3.5" />
-            Open Local Changes
+            {t("rebase.banner.openLocalChanges")}
           </button>
         )}
         {actions.continue && (
@@ -211,8 +225,8 @@ export function RepoOperationBanner({
             onClick={() => requestAction("continue")}
             title={
               effectiveConflicts > 0
-                ? "Resolve and stage all conflicts before continuing"
-                : "Continue operation"
+                ? t("rebase.banner.continueBlockedTooltip")
+                : t("rebase.banner.continueTooltip")
             }
             className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
@@ -221,7 +235,7 @@ export function RepoOperationBanner({
             ) : (
               <Play className="h-3.5 w-3.5" />
             )}
-            Continue
+            {t("common.continue")}
           </button>
         )}
         {actions.skip && !confirmation && (
@@ -229,7 +243,7 @@ export function RepoOperationBanner({
             type="button"
             disabled={busy !== null}
             onClick={() => setConfirmation("skip")}
-            title="Skip the current commit"
+            title={t("rebase.banner.skipTooltip")}
             className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1 text-caption font-medium text-text hover:bg-control-hover disabled:opacity-50"
           >
             {busy === "skip" ? (
@@ -237,7 +251,7 @@ export function RepoOperationBanner({
             ) : (
               <SkipForward className="h-3.5 w-3.5" />
             )}
-            Skip
+            {t("common.skip")}
           </button>
         )}
         {actions.abort &&
@@ -245,8 +259,8 @@ export function RepoOperationBanner({
             <>
               <span className="text-danger-text">
                 {confirmation === "skip"
-                  ? "Skipping discards changes for this step."
-                  : "Aborting can discard conflict resolutions."}
+                  ? t("rebase.banner.skipConfirmHint")
+                  : t("rebase.banner.abortConfirmHint")}
               </span>
               <button
                 type="button"
@@ -254,7 +268,7 @@ export function RepoOperationBanner({
                 onClick={() => setConfirmation(null)}
                 className="rounded-md border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:bg-control-hover disabled:opacity-50"
               >
-                Keep Going
+                {t("common.keepGoing")}
               </button>
               <button
                 type="button"
@@ -263,7 +277,9 @@ export function RepoOperationBanner({
                 className="inline-flex items-center gap-1 rounded-md bg-danger-solid px-2.5 py-1 text-caption font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:opacity-50"
               >
                 {busy === "abort" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {confirmation === "abort" ? "Confirm Abort" : "Confirm Skip"}
+                {confirmation === "abort"
+                  ? t("rebase.banner.confirmAbort")
+                  : t("rebase.banner.confirmSkip")}
               </button>
             </>
           ) : (
@@ -271,11 +287,11 @@ export function RepoOperationBanner({
               type="button"
               disabled={busy !== null}
               onClick={() => setConfirmation("abort")}
-              title="Abort operation"
+              title={t("rebase.banner.abortTooltip")}
               className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1 text-caption font-medium text-danger-text hover:bg-hover disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" />
-              Abort
+              {t("common.abort")}
             </button>
           ))}
       </div>

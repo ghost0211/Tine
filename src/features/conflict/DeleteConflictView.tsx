@@ -1,4 +1,5 @@
 import { AlertTriangle, FileMinus, FilePlus2, FileX2, Trash2 } from "lucide-react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import type { ConflictFile, ConflictKind, ConflictSide } from "@/lib/types";
 import {
   conflictSideLabel,
@@ -15,7 +16,10 @@ interface DeleteConflictViewProps {
   onDelete: () => void;
 }
 
-function describeKind(kind: ConflictKind): {
+function describeKind(
+  kind: ConflictKind,
+  translate: TranslateFn,
+): {
   title: string;
   oursAction: string;
   theirsAction: string;
@@ -24,50 +28,45 @@ function describeKind(kind: ConflictKind): {
   switch (kind) {
     case "bothDeleted":
       return {
-        title: "Both sides deleted this file",
-        oursAction: "deleted by both sides",
-        theirsAction: "deleted by both sides",
-        summary:
-          "Neither side has a file version. Confirm deletion to remove the unmerged index entry and mark this conflict resolved.",
+        title: translate("conflict.deleteKind.bothDeletedTitle"),
+        oursAction: translate("conflict.deleteKind.bothDeletedAction"),
+        theirsAction: translate("conflict.deleteKind.bothDeletedAction"),
+        summary: translate("conflict.deleteKind.bothDeletedSummary"),
       };
     case "addedByUs":
       return {
-        title: "Added by Ours",
-        oursAction: "Added by Ours",
-        theirsAction: "Not present on Theirs",
-        summary:
-          "The file exists only on the Ours side (stage 2). Keep Ours to stage it, or delete the file to mark the conflict resolved.",
+        title: translate("conflict.deleteKind.addedByUsTitle"),
+        oursAction: translate("conflict.deleteKind.addedByUsAction"),
+        theirsAction: translate("conflict.deleteKind.notPresentTheirs"),
+        summary: translate("conflict.deleteKind.addedByUsSummary"),
       };
     case "addedByThem":
       return {
-        title: "Added by Theirs",
-        oursAction: "Not present on Ours",
-        theirsAction: "Added by Theirs",
-        summary:
-          "The file exists only on the Theirs side (stage 3). Keep Theirs to stage it, or delete the file to mark the conflict resolved.",
+        title: translate("conflict.deleteKind.addedByThemTitle"),
+        oursAction: translate("conflict.deleteKind.notPresentOurs"),
+        theirsAction: translate("conflict.deleteKind.addedByThemAction"),
+        summary: translate("conflict.deleteKind.addedByThemSummary"),
       };
     case "deletedByThem":
       return {
-        title: "Modified by Ours, deleted by Theirs",
-        oursAction: "Modified by Ours",
-        theirsAction: "Deleted by Theirs",
-        summary:
-          "Ours has a modified version; Theirs deleted the file. Keep the existing Ours version, keep your current working tree, or delete the file.",
+        title: translate("conflict.deleteKind.deletedByThemTitle"),
+        oursAction: translate("conflict.deleteKind.modifiedByOurs"),
+        theirsAction: translate("conflict.deleteKind.deletedByTheirs"),
+        summary: translate("conflict.deleteKind.deletedByThemSummary"),
       };
     case "deletedByUs":
       return {
-        title: "Deleted by Ours, modified by Theirs",
-        oursAction: "Deleted by Ours",
-        theirsAction: "Modified by Theirs",
-        summary:
-          "Ours deleted the file while Theirs modified it. Keep the existing Theirs version, keep your current working tree, or delete the file.",
+        title: translate("conflict.deleteKind.deletedByUsTitle"),
+        oursAction: translate("conflict.deleteKind.deletedByOurs"),
+        theirsAction: translate("conflict.deleteKind.modifiedByTheirs"),
+        summary: translate("conflict.deleteKind.deletedByUsSummary"),
       };
     default:
       return {
-        title: "Delete / modify conflict",
-        oursAction: "Present on Ours",
-        theirsAction: "Present on Theirs",
-        summary: "Choose which file version to keep or delete the file.",
+        title: translate("conflict.deleteKind.defaultTitle"),
+        oursAction: translate("conflict.deleteKind.presentOurs"),
+        theirsAction: translate("conflict.deleteKind.presentTheirs"),
+        summary: translate("conflict.deleteKind.defaultSummary"),
       };
   }
 }
@@ -89,6 +88,7 @@ function SideCard({
   icon: React.ReactNode;
   tone: "sky" | "violet" | "slate";
 }) {
+  const { t } = useI18n();
   const color =
     tone === "sky"
       ? "border-info-border bg-info-soft"
@@ -109,13 +109,13 @@ function SideCard({
       <div className="mt-2 rounded border border-border-subtle bg-surface/80 p-2 font-mono text-micro text-text-muted">
         {present ? (
           <>
-            <div>size {formatBytes(stage.size)}</div>
+            <div>{t("conflict.meta.size", { size: formatBytes(stage.size) })}</div>
             <div>
-              mode {formatMode(stage.mode)}
-              {stage.executable ? " · exec" : ""}
+              {t("conflict.meta.mode", { mode: formatMode(stage.mode) })}
+              {stage.executable ? t("conflict.meta.exec") : ""}
             </div>
             <div className="truncate" title={stage.oid ?? undefined}>
-              oid {stage.oid}
+              {t("conflict.meta.oid", { oid: stage.oid ?? "—" })}
             </div>
           </>
         ) : (
@@ -133,7 +133,8 @@ export function DeleteConflictView({
   onKeepWorktree,
   onDelete,
 }: DeleteConflictViewProps) {
-  const info = describeKind(file.conflictKind);
+  const { t } = useI18n();
+  const info = describeKind(file.conflictKind, t);
   const availability = resolutionAvailability(file);
   const ours = conflictSideLabel(file, "ours");
   const theirs = conflictSideLabel(file, "theirs");
@@ -161,7 +162,9 @@ export function DeleteConflictView({
             title={ours.title}
             description={ours.description}
             present={file.ours.present}
-            absentLabel={`${info.oursAction} · no stage 2 blob`}
+            absentLabel={t("conflict.deleteKind.noStage2", {
+              action: info.oursAction,
+            })}
             stage={file.ours}
             tone="sky"
             icon={
@@ -176,7 +179,9 @@ export function DeleteConflictView({
             title={theirs.title}
             description={theirs.description}
             present={file.theirs.present}
-            absentLabel={`${info.theirsAction} · no stage 3 blob`}
+            absentLabel={t("conflict.deleteKind.noStage3", {
+              action: info.theirsAction,
+            })}
             stage={file.theirs}
             tone="violet"
             icon={
@@ -188,10 +193,10 @@ export function DeleteConflictView({
             }
           />
           <SideCard
-            title="Base · stage 1"
-            description="Common ancestor"
+            title={t("conflict.baseStage")}
+            description={t("conflict.commonAncestor")}
             present={file.base.present}
-            absentLabel="No base stage (added or deleted)"
+            absentLabel={t("conflict.deleteKind.noBaseStage")}
             stage={file.base}
             tone="slate"
             icon={<FileMinus className="h-4 w-4 text-text-muted" />}
@@ -200,7 +205,7 @@ export function DeleteConflictView({
 
         <div className="rounded-md border border-border bg-surface p-3 text-caption leading-5 text-text-muted">
           <p>
-            Working tree:{" "}
+            {t("conflict.deleteKind.worktreeLabel")}{" "}
             <span className="font-mono text-text">
               {file.worktree.exists
                 ? `${file.worktree.kind}${
@@ -208,12 +213,11 @@ export function DeleteConflictView({
                       ? ` · ${formatBytes(file.worktree.size)}`
                       : ""
                   }`
-                : "missing"}
+                : t("conflict.meta.missing")}
             </span>
             {file.worktree.exists && (
               <span className="ml-2">
-                · modified by an external editor? Reload and use Keep Working
-                Tree when appropriate.
+                {t("conflict.deleteKind.externalEditHint")}
               </span>
             )}
           </p>
@@ -223,7 +227,7 @@ export function DeleteConflictView({
 
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-panel px-4 py-2.5">
         <span className="text-caption text-text-faint">
-          Missing versions cannot be adopted. Actions apply only to this file.
+          {t("conflict.deleteConflictFooterNote")}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           {availability.canUseOurs && file.ours.present && (
@@ -233,7 +237,7 @@ export function DeleteConflictView({
               onClick={() => onUseSide("ours")}
               className="rounded-md border border-info-border bg-info-soft px-2.5 py-1.5 text-caption font-medium text-info-text hover:bg-hover disabled:opacity-40"
             >
-              {busyAction === "ours" ? "Resolving…" : "Keep Ours"}
+              {busyAction === "ours" ? t("conflict.resolving") : t("conflict.keepOurs")}
             </button>
           )}
           {availability.canUseTheirs && file.theirs.present && (
@@ -243,7 +247,7 @@ export function DeleteConflictView({
               onClick={() => onUseSide("theirs")}
               className="rounded-md border border-purple-border bg-purple-soft px-2.5 py-1.5 text-caption font-medium text-purple-text hover:bg-hover disabled:opacity-40"
             >
-              {busyAction === "theirs" ? "Resolving…" : "Keep Theirs"}
+              {busyAction === "theirs" ? t("conflict.resolving") : t("conflict.keepTheirs")}
             </button>
           )}
           {availability.canKeepWorktree && (
@@ -254,8 +258,8 @@ export function DeleteConflictView({
               className="rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption font-medium text-text hover:bg-control-hover disabled:opacity-40"
             >
               {busyAction === "keep"
-                ? "Resolving…"
-                : "Keep Working Tree & Mark Resolved"}
+                ? t("conflict.resolving")
+                : t("conflict.keepWorktreeResolve")}
             </button>
           )}
           {availability.canDelete && (
@@ -266,7 +270,7 @@ export function DeleteConflictView({
               className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption font-medium text-danger-text hover:bg-hover disabled:opacity-40"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete File & Mark Resolved
+              {t("conflict.deleteAndResolve")}
             </button>
           )}
         </div>

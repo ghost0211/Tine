@@ -1,0 +1,462 @@
+export const enCore = {
+  // App shell
+  "app.name": "Tine",
+  "app.commands": "Commands",
+  "app.repositories": "Repositories",
+  "app.repositoriesTooltip": "Repositories, favorites and groups",
+  "app.openRepoManagerAria": "Open repository manager",
+  "app.settings": "Settings",
+  "app.openSettings": "Open Settings",
+  "app.commandPalette": "Command Palette",
+  "app.openCommandPalette": "Open Command Palette",
+  "app.refresh": "Refresh",
+  "app.refreshRepo": "Refresh repository",
+  "app.commandLog": "Command Log",
+  "app.noRepoOpen": "No repository open",
+  "app.headDetached": "HEAD @ {sha}",
+  "app.gitVersion": "git {version}",
+  "app.gitVersionUnsupported": "requires >= {version}",
+  "app.gitMissingBadge": "Git not found",
+  "app.settingsSaveFailed": "Settings could not be saved: {error}",
+  "app.reopenSingleFailed": "Could not reopen saved repository: {path}",
+  "app.reopenMultipleFailed":
+    "Could not reopen {count} saved repositories. They remain in Recent repositories.",
+  "app.configLoadFailed": "Failed to load repository configuration: {error}",
+  "app.configSaveFailed": "Failed to save repository configuration: {error}",
+  "app.loadingFileHistory": "Loading file history…",
+  "app.quitTine": "Quit Tine",
+  "app.openAnotherRepo": "Open another repository",
+  "app.closeRepoTab": "Close repository tab",
+  "app.switchRepo": "Switch repository",
+  "app.switchViews": "Switch views",
+  "app.unsavedConflictTitle": "Unsaved conflict edits",
+  "app.unsavedConflictMultiBody":
+    "{purpose} will close unsaved conflict editors for {count} repositories. None of them will be closed unless you confirm:",
+  "app.unsavedConflictSingleBody":
+    "{purpose} will close the conflict editor for {path}, and it has unsaved changes.",
+  "app.unsavedConflictHint":
+    "Save or copy your conflict resolution result before leaving this repository.",
+  "app.discardAndContinue": "Discard & Continue",
+  "app.dismissErrorAria": "Dismiss error",
+  "app.dismissNoticeAria": "Dismiss notification",
+  "app.rebaseOutcome.completed": "Rebase completed",
+  "app.rebaseOutcome.cancelled": "Rebase cancelled",
+  "app.rebaseOutcome.aborted": "Rebase aborted",
+  "app.rebaseOutcome.failed": "Rebase failed",
+
+  // WelcomeScreen (including Git discovery / missing / outdated / custom path guidance)
+  "welcome.title": "Welcome to Tine",
+  "welcome.subtitle": "Fast, lightweight Git desktop client",
+  "welcome.browserPreviewNotice":
+    "Running in browser preview mode. Launch with {command} to connect to the Rust Git engine.",
+  "welcome.openLocalRepo": "Open Local Repository…",
+  "welcome.pathPlaceholder": "/path/to/git/repository",
+  "welcome.repositoriesButton": "Repositories…",
+  "welcome.manageRepositories": "Manage Repositories",
+  "welcome.settingsButton": "Settings…",
+  "welcome.commandPaletteButton": "Command Palette…",
+  "welcome.restoreWorkspace": "Restore saved tabs and active repository on startup",
+  "welcome.favorites": "Favorites",
+  "welcome.recentRepositories": "Recent Repositories",
+  "welcome.noRecentRepos": "Open a local repository to see it here.",
+  "welcome.addToFavorites": "Add to Favorites",
+  "welcome.removeFromFavorites": "Remove from Favorites",
+  "welcome.addFavoriteAria": "Add {name} to favorites",
+  "welcome.removeFavoriteAria": "Remove {name} from favorites",
+  "welcome.removeFromRecent": "Remove from Recent (does not delete files)",
+  "welcome.removeRecentAria": "Remove {name} from recent",
+  "welcome.gitMissingTitle": "Git executable not found",
+  "welcome.gitMissingDescription":
+    "Tine requires Git >= {minVersion}. Install Git on your system or configure a custom Git executable path (including portable Git).",
+  "welcome.gitOutdatedTitle": "Git version {version} is too old",
+  "welcome.gitOutdatedDescription":
+    "Tine requires Git >= {minVersion} for porcelain v2 status, worktrees, and modern rebase features. Please upgrade Git or select a newer binary.",
+  "welcome.gitCustomPathInvalidTitle": "Custom Git path could not be used",
+  "welcome.gitCustomPathInvalidDescription":
+    "The configured custom Git path ({path}) failed validation: {error}",
+  "welcome.gitConfigurePathButton": "Configure Git Path…",
+  "welcome.gitRedetectButton": "Re-detect Git",
+  "welcome.gitInstallGuideWindows": "Windows: Install Git for Windows (git-scm.com) or run winget install Git.Git",
+  "welcome.gitInstallGuideMacos": "macOS: Run xcode-select --install or brew install git",
+  "welcome.gitInstallGuideLinux": "Linux: Install via your package manager (apt / dnf / pacman install git)",
+
+  // RepoTabBar
+  "tabs.ariaLabel": "Open repositories",
+  "tabs.scrollLeft": "Scroll tabs left",
+  "tabs.scrollLeftAria": "Scroll repository tabs left",
+  "tabs.scrollRight": "Scroll tabs right",
+  "tabs.scrollRightAria": "Scroll repository tabs right",
+  "tabs.openAnother": "Open Git Repository",
+  "tabs.quickSwitcher": "Quick repository switcher",
+  "tabs.menuAria": "Repository tab {name} actions",
+  "tabs.close": "Close",
+  "tabs.closeOthers": "Close Others",
+  "tabs.closeRight": "Close Tabs to the Right",
+  "tabs.closeOthersPurpose": "Close other repository tabs",
+  "tabs.closeRightPurpose": "Close repository tabs to the right",
+  "tabs.copyRepoPath": "Copy Repository Path",
+  "tabs.revealInFileManager": "Reveal in File Manager",
+  "tabs.networkProxySettings": "Network / Proxy Settings…",
+  "tabs.addToFavorites": "Add to Favorites",
+  "tabs.removeFromFavorites": "Remove from Favorites",
+  "tabs.closeTabAria": "Close {name}",
+  "tabs.closeTabTitle": "Close repository tab",
+  "tabs.branchTooltip": "Branch: {branch}",
+  "tabs.conflictsTooltip": "{count} conflicted file(s)",
+  "tabs.changesTooltip": "{count} uncommitted change(s)",
+  "tabs.operationInProgress": "{kind} in progress",
+  "tabs.operationPaused": "{kind} (paused: {reason})",
+  "tabs.taskTooltip": "Task: {task}",
+  "tabs.errorTooltip": "Error: {message}",
+  "tabs.operationAria": "{kind} operation",
+  "tabs.conflictsAria": "{count} conflicts",
+  "tabs.changesAria": "{count} uncommitted changes",
+  "tabs.repoErrorAria": "Repository error",
+  "tabs.opShort.rebase": "REBASE",
+  "tabs.opShort.merge": "MERGE",
+  "tabs.opShort.cherryPick": "CHERRY",
+  "tabs.opShort.revert": "REVERT",
+  "tabs.opName.rebase": "Rebase",
+  "tabs.opName.merge": "Merge",
+  "tabs.opName.cherryPick": "Cherry-pick",
+  "tabs.opName.revert": "Revert",
+
+  // Repo file watcher
+  "repoWatch.unavailableWithShortcut":
+    "Automatic file watching unavailable. Press {shortcut} to refresh.",
+  "repoWatch.unavailableManual":
+    "Automatic file watching unavailable. Use Refresh to update manually.",
+
+  // QuickSwitcher
+  "quickSwitcher.ariaLabel": "Quick repository switcher",
+  "quickSwitcher.placeholder": "Search repositories by name, path or group…",
+  "quickSwitcher.searchAria": "Search repositories",
+  "quickSwitcher.closeAria": "Close quick switcher",
+  "quickSwitcher.listAria": "Repositories",
+  "quickSwitcher.emptyTitle": "No repositories yet",
+  "quickSwitcher.noMatchTitle": "No matching repositories",
+  "quickSwitcher.emptyHintWithShortcut":
+    "Open a repository first, then use {shortcut} to switch quickly.",
+  "quickSwitcher.emptyHint":
+    "Open a repository first, then use Quick Switcher to switch quickly.",
+  "quickSwitcher.noMatchHint": "Try a repository name or part of its path.",
+  "quickSwitcher.badgeCurrent": "Current",
+  "quickSwitcher.badgeOpen": "Open",
+  "quickSwitcher.badgeFavorite": "Favorite",
+  "quickSwitcher.badgeUnavailable": "Unavailable",
+  "quickSwitcher.footerHint": "↑↓ Navigate · Enter Open / Activate · Esc Close",
+  "quickSwitcher.resultsCount": "{count} results",
+
+  // RepoManagerDialog
+  "repoManager.title": "Repositories",
+  "repoManager.dialogAria": "Repository manager",
+  "repoManager.subtitle":
+    "Recent repositories, favorites and groups. Removing entries only changes Tine's configuration — files on disk are never deleted.",
+  "repoManager.closeAria": "Close repository manager",
+  "repoManager.restoreTitle": "Restore workspace on startup",
+  "repoManager.restoreDescription":
+    "Reopen tabs in their saved order and restore the active repository. No Fetch or write operation runs automatically.",
+  "repoManager.recentHeading": "Recent repositories ({count})",
+  "repoManager.noRecent":
+    "No recent repositories yet. Open a local Git repository to add it here.",
+  "repoManager.favoritesAndGroups": "Favorites & groups",
+  "repoManager.newGroupPlaceholder": "New group name",
+  "repoManager.newGroupAria": "New favorite group name",
+  "repoManager.addGroup": "Add Group",
+  "repoManager.groupExistsError": "A group named \"{name}\" already exists.",
+  "repoManager.noFavorites":
+    "No favorites yet. Star a recent repository or use a tab's context menu to add one.",
+  "repoManager.ungrouped": "Ungrouped",
+  "repoManager.noReposInGroup": "No repositories in this group",
+  "repoManager.noUngroupedFavorites": "No ungrouped favorites",
+  "repoManager.groupSelectAria": "Group for {name}",
+  "repoManager.renameGroup": "Rename group",
+  "repoManager.renameGroupAria": "Rename group {name}",
+  "repoManager.deleteGroupTitle": "Delete group (favorites move to Ungrouped)",
+  "repoManager.deleteGroupAria": "Delete group {name}",
+  "repoManager.saveGroupNameAria": "Save group name",
+  "repoManager.cancelGroupRenameAria": "Cancel group rename",
+  "repoManager.removeFromFavoritesTitle":
+    "Remove from Favorites (does not delete files)",
+  "repoManager.removeFromRecentTitle":
+    "Remove from Recent (does not delete the repository)",
+  "repoManager.footerHint":
+    "Missing paths are kept until you remove them from Tine's lists.",
+
+  // CommandLogDrawer
+  "commandLog.title": "Git Command Log",
+  "commandLog.filterPlaceholder": "Filter command, path, error…",
+  "commandLog.filterAria": "Filter commands",
+  "commandLog.failedOnly": "Failed only",
+  "commandLog.clear": "Clear",
+  "commandLog.closeAria": "Close command log",
+  "commandLog.noMatching": "No matching commands",
+  "commandLog.noRecorded": "No commands recorded",
+  "commandLog.exitCode": "exit {code}",
+  "commandLog.copyTooltip": "Copy command and stderr",
+  "commandLog.entryExpired": "This entry has expired.",
+  "commandLog.durationMs": "{ms}ms",
+
+  // ChangesPanel & SubmoduleChangeView
+  "changes.title": "Local Changes",
+  "changes.workingTreeClean": "Working tree clean",
+  "changes.stagedCount": "{count} staged",
+  "changes.unstagedCount": "{count} unstaged",
+  "changes.summaryCounts": "{staged} staged · {unstaged} unstaged",
+  "changes.bareNoWorktree": "Bare repository — no working tree status available.",
+  "changes.readingStatus": "Reading working tree status…",
+  "changes.loadingConflictEditor": "Loading conflict merge editor…",
+  "changes.resolvedNotice": "Resolved {path}.",
+  "changes.selectionFallbackNotice":
+    "{path} is no longer in Local Changes. Selected the nearest available file instead.",
+  "changes.selectionUnavailableNotice":
+    "{path} is no longer in Local Changes. It could not be selected.",
+  "changes.lfsRuleAddedNotice": "Added Git LFS tracking rule for {path}.",
+  "changes.fileListAria": "Local changes files",
+  "changes.conflictsHeader": "Conflicts ({count})",
+  "changes.openConflictTooltip": "Open the three-way conflict merge editor",
+  "changes.resolve": "Resolve",
+  "changes.stagedHeader": "Staged ({count})",
+  "changes.unstageAll": "Unstage All",
+  "changes.noStagedChanges": "No staged changes",
+  "changes.unstagedHeader": "Unstaged ({count})",
+  "changes.stageAll": "Stage All",
+  "changes.nothingToStage": "Nothing to stage",
+  "changes.allStaged": "All working tree changes staged",
+  "changes.stageFile": "Stage file",
+  "changes.unstageFile": "Unstage file",
+  "changes.discardChanges": "Discard working tree changes",
+  "changes.deleteUntracked": "Delete untracked file",
+  "changes.discardConfirmTooltip": "Click again to permanently discard changes",
+  "changes.discardConfirmLabel": "Discard?",
+  "changes.discardDialogTitle": "Discard working tree changes?",
+  "changes.discardDialogBody":
+    "Discard all unstaged changes in {path}? This cannot be undone.",
+  "changes.discardUntrackedDialogTitle": "Delete untracked file?",
+  "changes.discardUntrackedDialogBody":
+    "Permanently delete untracked file {path}? This cannot be undone.",
+  "changes.submoduleNoDiscardError":
+    "Submodule entries cannot be discarded like regular files. Use the Submodules sidebar section instead.",
+  "changes.submoduleBadgeTooltip": "Submodule gitlink pointer",
+  "changes.submoduleBadgeNoDiscardTooltip":
+    "Submodule gitlink pointer (cannot discard directly)",
+  "changes.lfsBadgeTooltip":
+    "Git LFS · object {objectSize} · worktree {worktreeSize}",
+  "changes.commitMessageLabel": "Commit Message",
+  "changes.commitPlaceholder": "Summary (first line)\n\nOptional detailed description…",
+  "changes.amend": "Amend",
+  "changes.amendButton": "Amend",
+  "changes.commit": "Commit",
+  "changes.commitTooltip": "Commit staged changes",
+  "changes.committedNotice": "Committed {sha}",
+  "changes.amendedNotice": "Amended {sha}",
+  "changes.emptyCleanDiff": "Working tree clean — no changes to preview.",
+  "changes.emptySelectDiff":
+    "Select a file from Staged or Unstaged to inspect its diff.",
+  "changes.menu.openSubmodule": "Open Submodule in New Tab",
+  "changes.menu.stageGitlink": "Stage Gitlink Pointer",
+  "changes.menu.unstageGitlink": "Unstage Gitlink Pointer",
+  "changes.menu.gitlinkDesc":
+    "Updates only the recorded commit pointer in the parent repository",
+  "changes.menu.blameSubmoduleUnsupported":
+    "Blame is not supported for submodule gitlink entries.",
+  "changes.menu.fileHistory": "File History",
+  "changes.menu.blame": "Blame",
+  "changes.menu.blameWorktreeDesc": "Blame the working tree file {path}",
+  "changes.menu.viewLfsDetails": "View LFS Details…",
+  "changes.menu.viewLfsDetailsDesc":
+    "Inspect pointer, cache, endpoint, and checkout actions",
+  "changes.menu.trackWithLfs": "Track with Git LFS…",
+  "changes.menu.trackWithLfsDesc": "Add literal rule for {path}",
+  "changes.section.staged": "Staged",
+  "changes.section.unstaged": "Unstaged",
+  "changes.section.untracked": "Untracked",
+  "changes.disabled.bare": "Bare repositories have no working tree to commit.",
+  "changes.disabled.bareCommitBox": "Bare repositories have no commit box.",
+  "changes.disabled.bareShort": "Bare repository.",
+  "changes.disabled.loading": "Repository status is still loading.",
+  "changes.disabled.committing": "A commit is already in progress.",
+  "changes.disabled.conflicts": "Resolve all merge conflicts before committing.",
+  "changes.disabled.noStaged": "Stage at least one file (or enable Amend) first.",
+  "changes.disabled.emptyMessage": "Enter a commit message first.",
+  "changes.disabled.busy": "Another file operation is in progress.",
+  "changes.disabled.selectUnstaged":
+    "Select an unstaged or untracked file first.",
+  "changes.disabled.alreadyStaged": "Selected file is already in Staged.",
+  "changes.disabled.selectStaged": "Select a staged file first.",
+  "changes.disabled.notStaged": "Selected file is not in Staged.",
+  "changes.disabled.noUnstagedToStage":
+    "No unstaged or untracked files to stage.",
+  "changes.disabled.noStagedToUnstage": "No staged files to unstage.",
+  "changes.disabled.cannotCommit": "Cannot commit right now.",
+  "changes.disabled.selectFile": "Select a file in Local Changes first.",
+  "changes.disabled.selectFileShort": "Select a file first.",
+  "changes.disabled.historyUnavailable":
+    "File history is unavailable for this file.",
+  "changes.disabled.blameUnavailable": "Blame is unavailable for this file.",
+  "changes.stale.stageSelectionChanged":
+    "The selected file changed before staging could run.",
+  "changes.stale.unstageSelectionChanged":
+    "The selected file changed before unstaging could run.",
+  "changes.stale.historySelectionChanged":
+    "The selected file changed before opening File History.",
+  "changes.stale.blameSelectionChanged":
+    "The selected file changed before opening Blame.",
+
+  // SubmoduleChangeView
+  "changes.submodule.title": "Submodule: {path}",
+  "changes.submodule.gitlinkBadge": "gitlink 160000",
+  "changes.submodule.openInTabTooltip": "Open submodule in a new repository tab",
+  "changes.submodule.stagePointer": "Stage Pointer",
+  "changes.submodule.unstagePointer": "Unstage Pointer",
+  "changes.submodule.loading": "Loading submodule pointer summary…",
+  "changes.submodule.recordedHead": "Recorded (HEAD)",
+  "changes.submodule.stagedIndex": "Staged (Index)",
+  "changes.submodule.currentHead": "Current (Submodule HEAD)",
+  "changes.submodule.commitChanged": "Commit changed:",
+  "changes.submodule.modifiedContent": "Modified content:",
+  "changes.submodule.untrackedContent": "Untracked content:",
+  "changes.submodule.explanation":
+    "Submodule entries track a single commit pointer (gitlink). Staging or unstaging updates only the pointer in the parent repository — it never stages or commits files inside the submodule. Line/hunk staging and ordinary file discard are disabled to protect submodule data.",
+
+  // DiffViewer & usePatchControls
+  "diff.emptyDefault": "Select a file to inspect its diff.",
+  "diff.loading": "Loading diff…",
+  "diff.loadFailed": "Failed to load diff: {message}",
+  "diff.unified": "Unified",
+  "diff.split": "Split",
+  "diff.unifiedTooltip": "Unified diff view",
+  "diff.splitTooltip": "Side-by-side diff view",
+  "diff.openFileHistory": "Open File History",
+  "diff.blameFile": "Blame this file",
+  "diff.binaryTitle": "Binary file",
+  "diff.binarySize": "Size: {size} · Preview unavailable",
+  "diff.binaryNoPreview": "Binary file differs — text preview unavailable",
+  "diff.largeDiffFolded":
+    "Large diff ({size}) folded to keep the UI responsive",
+  "diff.loadFullAnyway": "Load Full Diff Anyway",
+  "diff.loadedAtLimit": "Loaded at safety limit",
+  "diff.noTextualChanges": "No textual line changes.",
+  "diff.truncatedHistory":
+    "Historical diff is truncated at the configured safety limit.",
+  "diff.truncatedWorktree":
+    "Output truncated at 20,000 lines for responsiveness.",
+  "diff.loadFull": "Load Full Diff",
+  "diff.loaded": "Loaded",
+  "diff.lineActionsUnavailable":
+    "Line actions are unavailable for this file. Use the file list instead.",
+  "diff.ignoreWhitespaceReadOnly":
+    "Line and hunk staging is disabled while Ignore Whitespace is enabled in Diff settings.",
+  "diff.selectLinesHint":
+    "Select changed lines using the checkboxes. Shift-click to select a range.",
+  "diff.linesSelected": "{count} line(s) selected",
+  "diff.clearSelection": "Clear selection",
+  "diff.stageHunk": "Stage Hunk",
+  "diff.unstageHunk": "Unstage Hunk",
+  "diff.discardHunk": "Discard Hunk",
+  "diff.stageSelected": "Stage Selected",
+  "diff.unstageSelected": "Unstage Selected",
+  "diff.discardSelected": "Discard Selected",
+  "diff.selectLineTooltip": "Select change · Shift-click to select a range",
+  "diff.selectAddedLineAria": "Select added line {line}",
+  "diff.selectDeletedLineAria": "Select deleted line {line}",
+  "diff.deleteUntrackedTitle": "Delete untracked file?",
+  "diff.discardChangesTitle": "Discard changes?",
+  "diff.deleteFileButton": "Delete file",
+  "diff.discardChangesButton": "Discard changes",
+  "diff.discardUntrackedBody":
+    "Discarding all lines will delete this untracked file. This cannot be undone.",
+  "diff.discardHunkBody":
+    "Discard hunk {hunk} from the working tree? This cannot be undone.",
+  "diff.discardLinesBody":
+    "Discard {count} selected line(s) from the working tree? This cannot be undone.",
+  "diff.lfs.pointerDiff": "Git LFS Pointer Diff",
+  "diff.lfs.delta": "Delta: {delta}",
+  "diff.lfs.cached": "Current object cached",
+  "diff.lfs.missingLocally": "Current object missing locally",
+  "diff.lfs.showRaw": "Show Raw Pointer Diff",
+  "diff.lfs.hideRaw": "Hide Raw Pointer Diff",
+  "diff.lfs.previous": "Previous",
+  "diff.lfs.current": "Current",
+  "diff.disabled.historyReadOnly": "Historical diffs are read-only.",
+  "diff.disabled.openWorktreeDiff":
+    "Open a working-tree file diff in Local Changes.",
+  "diff.disabled.lfs":
+    "Line-level staging is unavailable for Git LFS pointer files.",
+  "diff.disabled.binary": "Line-level staging is unavailable for binary files.",
+  "diff.disabled.unavailable": "Line actions are unavailable for this diff.",
+  "diff.disabled.alreadyStaged":
+    "This diff is staged; use Unstage Selected Lines instead.",
+  "diff.disabled.alreadyUnstaged":
+    "This diff is unstaged; use Stage Selected Lines instead.",
+  "diff.disabled.busy": "A patch operation is already in progress.",
+  "diff.disabled.selectLines":
+    "Select one or more changed lines in the diff first.",
+  "diff.stale.stageChanged":
+    "The diff or line selection changed before staging could run.",
+  "diff.stale.unstageChanged":
+    "The diff or line selection changed before unstaging could run.",
+
+  // CommitOperationDialog (Cherry-pick & Revert)
+  "commitOp.cherryPick": "Cherry-pick",
+  "commitOp.revert": "Revert",
+  "commitOp.title": "{operation} commit",
+  "commitOp.cherryPickSubtitle":
+    "Apply the selected commit's changes as a new commit on the current branch.",
+  "commitOp.revertSubtitle":
+    "Create a new commit that reverses the selected commit's changes.",
+  "commitOp.closeAria": "Close {operation} dialog",
+  "commitOp.loadingPreview": "Loading commit details…",
+  "commitOp.previewFailedTitle": "Unable to preview this commit",
+  "commitOp.retryPreview": "Retry Preview",
+  "commitOp.operation": "Operation",
+  "commitOp.targetBranch": "Target branch",
+  "commitOp.currentHead": "Current HEAD",
+  "commitOp.author": "Author",
+  "commitOp.commitTime": "Commit time",
+  "commitOp.commitType": "Commit type",
+  "commitOp.typeMerge": "Merge commit",
+  "commitOp.typeRoot": "Root commit",
+  "commitOp.typeRegular": "Regular commit",
+  "commitOp.sourceCommit": "Source commit",
+  "commitOp.fullSha": "Full SHA",
+  "commitOp.copyFullSha": "Copy full commit SHA",
+  "commitOp.mainlineParent": "Mainline Parent",
+  "commitOp.mainlineCherryPickExplain":
+    "This is a merge commit with {count} parents. Git needs to know which parent is the mainline: the changes brought in from the other parent(s) are applied.",
+  "commitOp.mainlineRevertExplain":
+    "This is a merge commit with {count} parents. Git needs to know which parent is the mainline: the changes introduced relative to this parent are reverted.",
+  "commitOp.parentLabel": "Parent {number}",
+  "commitOp.selectMainlinePrompt": "Select a mainline parent to continue.",
+  "commitOp.revertMergeWarning":
+    "Reverting a merge commit can affect future merges of the same branch: Git records a revert against the selected mainline parent and may reapply the reverted changes when the branch is merged again, unless you revert the revert or resolve the conflict.",
+  "commitOp.changedFilesCount": "{count} changed file(s)",
+  "commitOp.noChanges": "No changes",
+  "commitOp.rootCommitNote":
+    "This is a root commit with no parents, so no mainline parent is required.",
+  "commitOp.recordSourceLabel": "Record source commit in message (-x)",
+  "commitOp.recordSourceDesc":
+    "Appends \"(cherry picked from commit {sha}…)\" to the new commit message.",
+  "commitOp.cherryPickImpact":
+    "A new commit will be created on {branch} above {head}. The source commit and its branch stay unchanged.",
+  "commitOp.revertImpact":
+    "A new reverse commit will be created on {branch} above {head}. The original commit and earlier history are preserved.",
+  "commitOp.mergeImpactSuffixCherryPick":
+    "Only the changes relative to the selected mainline parent are applied.",
+  "commitOp.mergeImpactSuffixRevert":
+    "Only the changes relative to the selected mainline parent are reverted.",
+  "commitOp.currentBranchFallback": "the current branch",
+  "commitOp.blockedTitle": "This operation is currently blocked",
+  "commitOp.checkingState": "Checking repository state…",
+  "commitOp.noPreview": "No commit preview available.",
+  "commitOp.resolveBlockersHint": "Resolve the items above to continue.",
+  "commitOp.readyToCherryPick": "Ready to cherry-pick onto {branch}.",
+  "commitOp.readyToRevert": "Ready to revert onto {branch}.",
+  "commitOp.cherryPicking": "Cherry-picking…",
+  "commitOp.reverting": "Reverting…",
+  "commitOp.destinationChangedError":
+    "The target branch or HEAD changed. Retry the preview and review the new target.",
+  "commitOp.waitingStep": "Waiting for the current step to finish.",
+} as const;
+
+export type CoreTranslationKey = keyof typeof enCore;

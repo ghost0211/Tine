@@ -1,0 +1,382 @@
+import type { SettingsTranslationKey } from "../en/settings";
+
+export const zhCNSettings: Record<SettingsTranslationKey, string> = {
+  // Dialog shell & footer
+  "settings.title": "设置",
+  "settings.subtitle": "全局应用偏好设置（保存于 settings.json）",
+  "settings.closeAria": "关闭设置",
+  "settings.closeTitle": "关闭 (Esc)",
+  "settings.categoriesAria": "设置分类",
+  "settings.done": "完成",
+  "settings.saved": "已保存",
+  "settings.saving": "正在保存…",
+  "settings.readOnly": "只读",
+  "settings.saveFailed": "保存失败",
+  "settings.retrySave": "重试保存",
+  "settings.revert": "还原",
+  "settings.autoSaveHint": "更改会自动保存至 settings.json",
+
+  // All 9 Settings Categories (label, sidebar subtitle, full description)
+  "settings.category.appearance.label": "外观",
+  "settings.category.appearance.subtitle": "主题与界面字体",
+  "settings.category.appearance.description": "主题模式与界面排版设置",
+
+  "settings.category.code.label": "代码与 Diff",
+  "settings.category.code.subtitle": "编辑器与 Diff 字体",
+  "settings.category.code.description":
+    "Diff、Blame 与编辑器使用的等宽字体与字号",
+
+  "settings.category.general.label": "常规",
+  "settings.category.general.subtitle": "启动与安全确认",
+  "settings.category.general.description": "启动恢复行为与工作区安全确认选项",
+
+  "settings.category.shortcuts.label": "键盘快捷键",
+  "settings.category.shortcuts.subtitle": "按键绑定与冲突",
+  "settings.category.shortcuts.description": "全局与特定视图的快捷键绑定",
+
+  "settings.category.language.label": "语言",
+  "settings.category.language.subtitle": "显示语言",
+  "settings.category.language.description": "界面显示语言与本地化格式",
+
+  "settings.category.git.label": "Git",
+  "settings.category.git.subtitle": "可执行文件与身份",
+  "settings.category.git.description": "Git 可执行文件路径与全局提交者身份",
+
+  "settings.category.diff.label": "Diff 差异",
+  "settings.category.diff.subtitle": "上下文与空白处理",
+  "settings.category.diff.description": "上下文行数、空白字符忽略与长行折行",
+
+  "settings.category.updates.label": "更新",
+  "settings.category.updates.subtitle": "发布通道与检查",
+  "settings.category.updates.description": "发布通道选择与自动更新检查",
+
+  "settings.category.diagnostics.label": "诊断",
+  "settings.category.diagnostics.subtitle": "日志与诊断包导出",
+  "settings.category.diagnostics.description": "本地滚动日志与脱敏诊断报告导出",
+
+  // 1. Appearance Panel
+  "settings.appearance.title": "外观",
+  "settings.appearance.description":
+    "自定义应用主题与界面排版。修改会立即生效，不会中断已打开的仓库。",
+  "settings.appearance.colorThemeTitle": "颜色主题",
+  "settings.appearance.colorThemeDesc":
+    "选择自动跟随操作系统，或固定使用浅色 / 深色主题。",
+  "settings.appearance.colorThemeAria": "颜色主题",
+  "settings.appearance.activeBadge": "当前生效：{theme}",
+  "settings.appearance.osBadge": "系统：{theme}",
+  "settings.appearance.theme.system": "跟随系统",
+  "settings.appearance.theme.systemDesc": "自动跟随操作系统的浅色或深色模式",
+  "settings.appearance.theme.light": "浅色",
+  "settings.appearance.theme.lightDesc": "柔和中性浅色表面与高对比度文字",
+  "settings.appearance.theme.dark": "深色",
+  "settings.appearance.theme.darkDesc": "深蓝灰低眩光工作区配色",
+  "settings.appearance.uiTypographyTitle": "界面排版",
+  "settings.appearance.uiTypographyDesc":
+    "控制菜单、工具栏、提交列表、弹窗和状态标签的字体与字号。",
+  "settings.appearance.uiFontFamily": "界面字体",
+  "settings.appearance.uiFontCustom": "自定义（{font}）",
+  "settings.appearance.uiFontCustomDesc": "自定义字体（自动附带系统与中文字体回退栈）。",
+  "settings.appearance.uiFontPreset.system.label": "系统默认",
+  "settings.appearance.uiFontPreset.system.desc": "跟随系统界面字体并支持中文回退",
+  "settings.appearance.uiFontPreset.inter.label": "Inter",
+  "settings.appearance.uiFontPreset.inter.desc": "适合紧凑工具栏的现代无衬线字体",
+  "settings.appearance.uiFontPreset.noto-sans.label": "Noto Sans",
+  "settings.appearance.uiFontPreset.noto-sans.desc": "中英文均衡的无衬线字体",
+  "settings.appearance.uiFontPreset.segoe-ui.label": "Segoe UI / SF Pro",
+  "settings.appearance.uiFontPreset.segoe-ui.desc": "经典桌面端界面无衬线字体",
+  "settings.appearance.uiFontPreset.ubuntu.label": "Ubuntu / Cantarell",
+  "settings.appearance.uiFontPreset.ubuntu.desc": "Linux 桌面无衬线字体系列",
+  "settings.appearance.uiFontSize": "界面字号",
+  "settings.appearance.resetSize": "重置（{size}px）",
+  "settings.appearance.decreaseUiSizeAria": "减小界面字号",
+  "settings.appearance.increaseUiSizeAria": "增大界面字号",
+  "settings.appearance.defaultPx": "默认 {size} px",
+  "settings.appearance.pxValue": "{size} px",
+  "settings.appearance.previewTitle": "界面实时预览",
+  "settings.appearance.previewSubtitle": "中英文混排示例",
+  "settings.appearance.previewSampleMeta":
+    "Alice Chen · 2 分钟前 · 4 个文件变更（+128 / -42）",
+  "settings.appearance.resetDefaults": "恢复默认外观",
+  "settings.appearance.resetDefaultsTooltip":
+    "仅将主题、界面字体和代码字体恢复默认，不影响其他设置分区",
+
+  // 2. Code & Diff Typography Panel
+  "settings.code.title": "代码与 Diff 排版",
+  "settings.code.description":
+    "控制 Diff 查看器、Blame、历史文件查看器、三方冲突编辑器和 Git 命令日志中的字体与字号。",
+  "settings.code.fontFamily": "代码字体",
+  "settings.code.fontCustom": "自定义（{font}）",
+  "settings.code.fontCustomDesc": "自定义等宽字体（自动附带平台与中文回退栈）。",
+  "settings.code.fontPreset.default.label": "系统等宽字体",
+  "settings.code.fontPreset.default.desc": "平台默认等宽字体栈",
+  "settings.code.fontPreset.jetbrains-mono.label": "JetBrains Mono",
+  "settings.code.fontPreset.jetbrains-mono.desc": "高可读性开发者等宽字体",
+  "settings.code.fontPreset.fira-code.label": "Fira Code",
+  "settings.code.fontPreset.fira-code.desc": "专为代码与 Diff 优化的清晰等宽字体",
+  "settings.code.fontPreset.cascadia-mono.label": "Cascadia Mono",
+  "settings.code.fontPreset.cascadia-mono.desc": "现代 Windows / 跨平台终端等宽字体",
+  "settings.code.fontPreset.source-code-pro.label": "Source Code Pro",
+  "settings.code.fontPreset.source-code-pro.desc": "中性均衡的编程等宽字体",
+  "settings.code.fontPreset.ibm-plex-mono.label": "IBM Plex Mono",
+  "settings.code.fontPreset.ibm-plex-mono.desc": "辨识度高的技术风格等宽字体",
+  "settings.code.fontSize": "代码字号",
+  "settings.code.decreaseSizeAria": "减小代码字号",
+  "settings.code.increaseSizeAria": "增大代码字号",
+  "settings.code.previewTitle": "代码与 Diff 实时预览",
+  "settings.code.previewSubtitle": "语法高亮、差异行、中文与 Tab 对齐",
+
+  // 3. General Panel
+  "settings.general.title": "常规",
+  "settings.general.description": "配置应用启动行为以及危险本地操作的确认保护。",
+  "settings.general.startupSection": "启动与工作区",
+  "settings.general.restoreWorkspaceLabel": "启动时恢复工作区",
+  "settings.general.restoreWorkspaceDesc":
+    "启动 Tine 时自动重新打开上次的仓库标签页并恢复活动仓库。",
+  "settings.general.safetySection": "确认与安全保护",
+  "settings.general.confirmDiscardLabel": "丢弃本地改动前要求确认",
+  "settings.general.confirmDiscardDesc":
+    "在本地变更中丢弃未暂存修改或删除未追踪文件前要求明确确认。",
+  "settings.general.resetDefaults": "恢复常规默认设置",
+  "settings.general.resetDefaultsTooltip":
+    "仅重置常规选项为默认值，不影响其他设置",
+
+  // 4. Keyboard Shortcuts Panel
+  "settings.shortcuts.title": "键盘快捷键",
+  "settings.shortcuts.description":
+    "自定义 Tine 窗口内的键盘快捷键。快捷键会根据当前视图、弹窗和文本输入状态自动适配。",
+  "settings.shortcuts.conflictsBanner":
+    "当前平台下有 {count} 条命令存在快捷键冲突。",
+  "settings.shortcuts.showConflicts": "查看冲突",
+  "settings.shortcuts.searchPlaceholder": "搜索命令或快捷键…",
+  "settings.shortcuts.searchAria": "搜索键盘快捷键",
+  "settings.shortcuts.clearSearchAria": "清除快捷键搜索",
+  "settings.shortcuts.filterAria": "筛选键盘快捷键",
+  "settings.shortcuts.filter.all": "全部",
+  "settings.shortcuts.filter.customized": "已自定义",
+  "settings.shortcuts.filter.unbound": "未绑定",
+  "settings.shortcuts.filter.conflicts": "存在冲突",
+  "settings.shortcuts.listAria": "键盘快捷键列表",
+  "settings.shortcuts.colCommand": "命令",
+  "settings.shortcuts.colShortcut": "快捷键",
+  "settings.shortcuts.colContext": "上下文",
+  "settings.shortcuts.colActions": "操作",
+  "settings.shortcuts.emptyTitle": "没有匹配的命令",
+  "settings.shortcuts.emptyHint": "请尝试其他关键词，或切回“全部”筛选视图。",
+  "settings.shortcuts.customBadge": "自定义",
+  "settings.shortcuts.unbound": "未绑定",
+  "settings.shortcuts.conflictsWith": "与以下项冲突：{titles}",
+  "settings.shortcuts.recordTooltip": "为“{title}”录制快捷键",
+  "settings.shortcuts.editAria": "编辑“{title}”的快捷键",
+  "settings.shortcuts.clearTooltip": "解绑快捷键",
+  "settings.shortcuts.clearAria": "清除“{title}”的快捷键",
+  "settings.shortcuts.resetTooltip": "恢复默认（{shortcut}）",
+  "settings.shortcuts.resetUnboundTooltip": "恢复默认（未绑定）",
+  "settings.shortcuts.resetAria": "重置“{title}”的快捷键",
+  "settings.shortcuts.resetAllLabel": "重置全部快捷键",
+  "settings.shortcuts.resetAllTooltip":
+    "将所有快捷键恢复为默认值，不影响外观或其他设置",
+  "settings.shortcuts.resetAllConfirmPrompt": "确定将全部快捷键恢复为默认吗？",
+  "settings.shortcuts.resetAllConfirmButton": "确认重置",
+  "settings.shortcuts.recorder.title": "编辑快捷键 · {command}",
+  "settings.shortcuts.recorder.meta": "{category} · 上下文：{context}",
+  "settings.shortcuts.recorder.cancelAria": "取消快捷键录制",
+  "settings.shortcuts.recorder.current": "当前：",
+  "settings.shortcuts.recorder.default": "默认：",
+  "settings.shortcuts.recorder.pressPrompt": "请按下目标组合键…",
+  "settings.shortcuts.recorder.modifierOnlyHint":
+    "仅修饰键无法保存，请再按下一个非修饰键以完成录制。",
+  "settings.shortcuts.recorder.pausedHint":
+    "录制期间已暂停应用内快捷键。按 Esc 取消。",
+  "settings.shortcuts.recorder.invalidBinding": "无效绑定",
+  "settings.shortcuts.recorder.unsupportedKey": "不支持将此按键用作快捷键。",
+  "settings.shortcuts.recorder.conflictsHeading": "与 {count} 条现有命令冲突",
+  "settings.shortcuts.recorder.conflictsReplaceHint":
+    "替换此快捷键将自动解绑以下冲突命令：",
+  "settings.shortcuts.recorder.clearBinding": "清除绑定",
+  "settings.shortcuts.recorder.clearBindingTooltip": "解绑此命令",
+  "settings.shortcuts.recorder.restoreDefaultTooltip": "恢复默认快捷键",
+  "settings.shortcuts.recorder.recordAgain": "重新录制",
+  "settings.shortcuts.recorder.saveShortcut": "保存快捷键",
+  "settings.shortcuts.recorder.replaceAndUnbind": "替换并解绑冲突项",
+  "settings.shortcuts.resetConflict.aria": "解决重置快捷键时的冲突",
+  "settings.shortcuts.resetConflict.title": "恢复默认快捷键？",
+  "settings.shortcuts.resetConflict.body":
+    "将 {command} 恢复为 {shortcut} 会与以下项冲突：",
+  "settings.shortcuts.resetConflict.note":
+    "确认后将恢复此命令的默认快捷键，并自动解绑冲突命令。",
+  "settings.shortcuts.resetConflict.confirm": "恢复并解绑冲突项",
+
+  // 5. Language Panel
+  "settings.language.title": "语言",
+  "settings.language.description":
+    "选择 Tine 的界面显示语言。切换会立即生效，无需重启或中断已打开的仓库。",
+  "settings.language.selectorAria": "显示语言",
+  "settings.language.activeBadge": "当前生效：{language}",
+  "settings.language.option.system": "跟随系统",
+  "settings.language.option.systemDesc":
+    "自动匹配操作系统语言（当前检测为：{detected}）",
+  "settings.language.option.en": "English",
+  "settings.language.option.enDesc": "English (United States)",
+  "settings.language.option.zhCN": "简体中文",
+  "settings.language.option.zhCNDesc": "简体中文 (Simplified Chinese)",
+  "settings.language.bilingualSearchNote":
+    "命令面板支持双语搜索：在中文界面下，输入中文或英文关键词均可快速定位命令。",
+  "settings.language.formatPreviewTitle": "本地化格式预览",
+  "settings.language.formatPreviewDate": "日期与时间",
+  "settings.language.formatPreviewRelative": "相对时间",
+  "settings.language.formatPreviewNumber": "数字与文件大小",
+  "settings.language.resetDefaults": "恢复默认语言",
+  "settings.language.resetDefaultsTooltip": "将显示语言恢复为跟随系统",
+
+  // 6. Git Panel (Custom Git Path & Global Git Identity)
+  "settings.git.title": "Git",
+  "settings.git.description":
+    "配置系统 Git 可执行文件路径，并管理全局 Git 提交者身份。",
+  "settings.git.executableSection": "Git 可执行文件",
+  "settings.git.executableDesc":
+    "Tine 使用系统 Git CLI（>= 2.30）执行状态查询、Diff 与所有写操作。留空将自动从系统 PATH 检测。",
+  "settings.git.detectedVersion": "已检测版本",
+  "settings.git.resolvedPath": "解析路径",
+  "settings.git.sourceLabel": "来源",
+  "settings.git.source.custom": "自定义路径",
+  "settings.git.source.path": "系统 PATH",
+  "settings.git.source.windowsDefault": "Git for Windows",
+  "settings.git.status.ready": "版本受支持（>= {minVersion}）",
+  "settings.git.status.outdated": "版本过低（需要 >= {minVersion}）",
+  "settings.git.status.missing": "未找到 Git",
+  "settings.git.status.customError": "自定义路径无效",
+  "settings.git.redetect": "重新检测",
+  "settings.git.customPathLabel": "自定义 Git 可执行文件路径",
+  "settings.git.customPathPlaceholder":
+    "/usr/bin/git 或 C:\\Program Files\\Git\\cmd\\git.exe",
+  "settings.git.customPathHint":
+    "可选。可直接指向 git 或 git.exe（兼容便携版 Git）。优先级：自定义路径 > 系统 PATH > Windows 默认路径。",
+  "settings.git.browseExecutable": "浏览…",
+  "settings.git.validatePath": "验证路径",
+  "settings.git.savePath": "应用路径",
+  "settings.git.clearCustomPath": "恢复自动检测",
+  "settings.git.validationSuccess": "有效的 Git 可执行文件：{version}（{path}）",
+  "settings.git.validationFailed": "Git 路径无效：{error}",
+  "settings.git.validationOutdated":
+    "Git {version} 低于最低支持版本（{minVersion}）。",
+  "settings.git.pickerTitle": "选择 Git 可执行文件",
+  "settings.git.pathApplied": "已保存自定义 Git 路径。",
+  "settings.git.autoDetectActive": "当前使用自动检测 Git。",
+  "settings.git.identitySection": "全局 Git 身份",
+  "settings.git.identityDesc":
+    "读取并更新全局 user.name 与 user.email（~/.gitconfig），绝不会修改仓库本地的 .git/config。",
+  "settings.git.identityRepoOverrideNote":
+    "仓库本地的 .git/config 配置优先级高于全局身份，此处绝不会修改任何仓库配置。留空并保存可取消对应全局项。",
+  "settings.git.userNameLabel": "用户名 (user.name)",
+  "settings.git.userNamePlaceholder": "你的名字",
+  "settings.git.userEmailLabel": "邮箱地址 (user.email)",
+  "settings.git.userEmailPlaceholder": "you@example.com",
+  "settings.git.identityNotSet": "尚未在全局配置",
+  "settings.git.saveIdentity": "保存全局身份",
+  "settings.git.savingIdentity": "正在保存身份…",
+  "settings.git.identitySaved": "全局 Git 身份已更新。",
+  "settings.git.identityLoadFailed": "读取全局 Git 身份失败：{error}",
+  "settings.git.identitySaveFailed": "保存全局 Git 身份失败：{error}",
+  "settings.git.resetDefaults": "恢复默认 Git 设置",
+  "settings.git.resetDefaultsTooltip": "清除自定义 Git 路径并恢复自动检测",
+
+  // 7. Diff Panel
+  "settings.diff.title": "Diff 差异",
+  "settings.diff.description":
+    "配置本地变更与提交详情中 Diff 的计算与渲染行为。",
+  "settings.diff.contextLinesLabel": "上下文行数",
+  "settings.diff.contextLinesDesc":
+    "每个 Diff 代码块上下显示的未变更上下文行数（1–20）。",
+  "settings.diff.contextLinesValue": "{count} 行",
+  "settings.diff.decreaseContextAria": "减少 Diff 上下文行数",
+  "settings.diff.increaseContextAria": "增加 Diff 上下文行数",
+  "settings.diff.defaultContext": "默认 {count} 行",
+  "settings.diff.ignoreWhitespaceLabel": "忽略空白变更 (-w)",
+  "settings.diff.ignoreWhitespaceDesc":
+    "查看 Diff 时隐藏仅由缩进或空格差异引起的变更。",
+  "settings.diff.ignoreWhitespaceSafetyNote":
+    "安全提示：开启“忽略空白变更”后，行级与块级暂存会自动禁用，以防将忽略空白的补丁误写入暂存区。",
+  "settings.diff.wordWrapLabel": "长行自动折行",
+  "settings.diff.wordWrapDesc":
+    "在 Diff 查看器中自动折行显示超长代码行，而非横向滚动。",
+  "settings.diff.resetDefaults": "恢复默认 Diff 设置",
+  "settings.diff.resetDefaultsTooltip":
+    "将上下文行数、空白忽略和折行选项恢复为默认值",
+
+  // 8. Updates Panel
+  "settings.updates.title": "更新",
+  "settings.updates.description": "管理发布通道偏好并检查 Tine 新版本。",
+  "settings.updates.currentVersion": "当前版本：v{version}",
+  "settings.updates.autoCheckLabel": "自动检查更新",
+  "settings.updates.autoCheckDesc":
+    "启动时定期检查 GitHub Releases 是否有新版本的 Tine。",
+  "settings.updates.channelLabel": "发布通道",
+  "settings.updates.channelDesc":
+    "选择仅接收正式稳定版，或同时接收抢先体验的预发布版本。",
+  "settings.updates.channel.stable": "稳定版 (Stable)",
+  "settings.updates.channel.stableDesc": "仅接收推荐的正式稳定版本",
+  "settings.updates.channel.prerelease": "预发布版 (Pre-release)",
+  "settings.updates.channel.prereleaseDesc": "包含 Beta 与 Release Candidate 预览版本",
+  "settings.updates.checkNow": "检查更新",
+  "settings.updates.checking": "正在检查更新…",
+  "settings.updates.upToDateTitle": "已是最新版本",
+  "settings.updates.upToDateDesc": "Tine v{version} 已是当前可用最新版本。",
+  "settings.updates.availableTitle": "发现新版本：v{version}",
+  "settings.updates.publishedAt": "发布于 {date}",
+  "settings.updates.releaseNotes": "更新说明",
+  "settings.updates.downloadAndInstall": "下载并安装",
+  "settings.updates.downloadingProgress": "正在下载更新… {percent}%",
+  "settings.updates.downloadingBytes": "正在下载… {downloaded} / {total}",
+  "settings.updates.installing": "正在安装更新…",
+  "settings.updates.restartPrompt":
+    "更新已安装，请重启 Tine 以完成应用 v{version}。",
+  "settings.updates.skipVersion": "跳过此版本",
+  "settings.updates.skippedNotice": "当前已跳过版本 v{version}。",
+  "settings.updates.clearSkipped": "取消跳过版本",
+  "settings.updates.unconfiguredTitle": "当前构建未启用自动更新签名",
+  "settings.updates.unconfiguredDesc":
+    "此本地或未签名构建未内置发布签名公钥，你可以前往 GitHub Releases 手动查看新版本。",
+  "settings.updates.errorTitle": "检查更新失败",
+  "settings.updates.installFailed": "安装更新失败：{error}",
+  "settings.updates.prereleaseBadge": "预发布版",
+  "settings.updates.lastChecked": "上次检查：{time}",
+  "settings.updates.resetDefaults": "恢复默认更新设置",
+  "settings.updates.resetDefaultsTooltip":
+    "重置发布通道、自动检查与跳过版本设置",
+
+  // 9. Diagnostics Panel
+  "settings.diagnostics.title": "诊断",
+  "settings.diagnostics.description":
+    "查看运行环境信息、本地滚动日志文件，并导出脱敏后的诊断报告。",
+  "settings.diagnostics.privacyBanner":
+    "仅限本地诊断：Tine 零遥测、绝不上传数据。日志与导出报告均保存在本地，并自动脱敏凭据、Token、提交草稿与文件内容。",
+  "settings.diagnostics.envSection": "环境摘要",
+  "settings.diagnostics.appVersion": "应用版本",
+  "settings.diagnostics.osArch": "系统 / 架构",
+  "settings.diagnostics.gitEnv": "Git 环境",
+  "settings.diagnostics.lfsEnv": "Git LFS",
+  "settings.diagnostics.openRepos": "已打开仓库数",
+  "settings.diagnostics.commandLogCount": "命令日志条数",
+  "settings.diagnostics.configDir": "配置目录",
+  "settings.diagnostics.logDir": "日志目录",
+  "settings.diagnostics.copySummary": "复制摘要",
+  "settings.diagnostics.logsSection": "本地滚动日志",
+  "settings.diagnostics.logsDesc": "按天滚动保存在本地的日志文件（最多保留 7 天）。",
+  "settings.diagnostics.openLogDir": "打开日志目录",
+  "settings.diagnostics.noLogFiles": "尚未生成本地日志文件。",
+  "settings.diagnostics.logFileMeta": "{size} · 修改于 {date}",
+  "settings.diagnostics.exportSection": "导出诊断报告",
+  "settings.diagnostics.exportDesc":
+    "导出脱敏后的 JSON 诊断包，包含系统/Git/LFS 摘要、脱敏设置与仓库配置摘要、近期命令日志以及最新滚动日志尾部内容。",
+  "settings.diagnostics.exportButton": "导出诊断报告…",
+  "settings.diagnostics.exporting": "正在导出诊断报告…",
+  "settings.diagnostics.exportSuccess": "诊断报告已导出至 {path}",
+  "settings.diagnostics.exportFailed": "导出诊断报告失败：{error}",
+  "settings.diagnostics.loadFailed": "加载诊断信息失败：{error}",
+  "settings.diagnostics.saveDialogTitle": "导出诊断报告",
+  "settings.diagnostics.loggingFallback": "文件日志未激活（已回退至标准错误输出）",
+  "settings.diagnostics.openLogDirFailed": "打开日志目录失败：{error}",
+  "settings.diagnostics.exportSuccessDetails": "已导出 {size} 至 {path}",
+  "settings.diagnostics.lfsInstalled": "已安装（{version}）",
+  "settings.diagnostics.lfsNotInstalled": "未安装",
+};

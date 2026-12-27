@@ -9,6 +9,7 @@ import {
   User,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatLocalizedNumber, useI18n, type TranslateFn } from "@/i18n";
 import { normalizeAppError } from "@/lib/ipc";
 import { ipc } from "@/lib/ipc";
 import { blameColumnMetrics, blameRowHeight } from "@/lib/layoutMetrics";
@@ -35,31 +36,50 @@ import {
 } from "./historyModel";
 import { useHistoryStore } from "./historyStore";
 
-const OPTION_LABELS: { key: keyof BlameOptions; label: string; title: string }[] = [
-  {
-    key: "ignoreWhitespace",
-    label: "-w",
-    title: "Ignore whitespace-only changes (git blame -w)",
-  },
-  {
-    key: "detectMoved",
-    label: "-M",
-    title: "Detect moved lines within the file (git blame -M); slower on large histories",
-  },
-  {
-    key: "detectCopied",
-    label: "-C",
-    title: "Detect copied lines across files (git blame -C); can be expensive, disabled by default",
-  },
-];
+function buildOptionLabels(
+  translate: TranslateFn,
+): { key: keyof BlameOptions; flag: string; label: string; title: string }[] {
+  return [
+    {
+      key: "ignoreWhitespace",
+      flag: "-w",
+      label: translate("blame.optIgnoreWs"),
+      title: translate("blame.optIgnoreWsTooltip"),
+    },
+    {
+      key: "detectMoved",
+      flag: "-M",
+      label: translate("blame.optMoved"),
+      title: translate("blame.optMovedTooltip"),
+    },
+    {
+      key: "detectCopied",
+      flag: "-C",
+      label: translate("blame.optCopied"),
+      title: translate("blame.optCopiedTooltip"),
+    },
+  ];
+}
 
-function targetDescription(target: BlameTarget): { label: string; title: string } {
+function targetDescription(
+  target: BlameTarget,
+  translate: TranslateFn,
+): { label: string; title: string } {
   if (target.mode === "worktree") {
-    return { label: `Working tree · ${target.path}`, title: `Working tree blame for ${target.path}` };
+    return {
+      label: translate("blame.workingTreeLabel", { path: target.path }),
+      title: translate("blame.workingTreeTooltip", { path: target.path }),
+    };
   }
   return {
-    label: `Blame at ${target.oid.slice(0, 7)} · ${target.path}`,
-    title: `Blame of ${target.path} in commit ${target.oid}`,
+    label: translate("blame.atCommitLabel", {
+      sha: target.oid.slice(0, 7),
+      path: target.path,
+    }),
+    title: translate("blame.atCommitTooltip", {
+      path: target.path,
+      oid: target.oid,
+    }),
   };
 }
 
@@ -82,6 +102,8 @@ export function BlameViewer({
   onShowChanges,
   onResetToSelected,
 }: BlameViewerProps) {
+  const { t, locale } = useI18n();
+  const optionLabels = useMemo(() => buildOptionLabels(t), [t]);
   const target = workspace.blameTarget;
   const targetKey = blameTargetKey(target);
   const [hoverCommitKey, setHoverCommitKey] = useState<string | null>(null);
@@ -137,8 +159,8 @@ export function BlameViewer({
   );
 
   const rows = useMemo(
-    () => (result && result.status === "ok" ? buildBlameRows(result) : []),
-    [result],
+    () => (result && result.status === "ok" ? buildBlameRows(result, t) : []),
+    [result, t],
   );
 
   const virtualizer = useVirtualizer({
@@ -210,7 +232,7 @@ export function BlameViewer({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-xs text-text-faint">
         <User className="h-8 w-8 text-text-disabled" />
-        <p>Select a history commit or open working tree blame.</p>
+        <p>{t("blame.selectPrompt")}</p>
       </div>
     );
   }
@@ -236,7 +258,7 @@ export function BlameViewer({
         target: currentTarget,
         selectedLine: current.blameSelectedLine,
         scrollTop: scrollRef.current?.scrollTop ?? current.blameScrollTop,
-        label: options.label ?? targetDescription(currentTarget).label,
+        label: options.label ?? targetDescription(currentTarget, t).label,
       };
       trail = [...trail, entry];
     }
@@ -276,8 +298,11 @@ export function BlameViewer({
     if (!headTarget) return;
     jumpToTarget(headTarget, {
       pushTrail: true,
-      notice: `Showing the committed ${headVersionLabel} version of ${workspace.historyPath}.`,
-      label: "Working tree",
+      notice: t("blame.showingCommittedNotice", {
+        ref: headVersionLabel,
+        path: workspace.historyPath,
+      }),
+      label: t("blame.workingTreeShort"),
     });
   };
 
@@ -313,7 +338,7 @@ export function BlameViewer({
         line: mapped.line,
         exact: mapped.exact,
         notice: mapped.notice,
-        label: targetDescription(current.blameTarget ?? target).label,
+        label: targetDescription(current.blameTarget ?? target, t).label,
       });
     } catch (err) {
       const current = useHistoryStore.getState().workspace;
@@ -368,8 +393,8 @@ export function BlameViewer({
     setPopover({ rowIndex: row.index, x, y });
   };
 
-  const statusView = result ? describeBlameStatus(result) : null;
-  const description = targetDescription(target);
+  const statusView = result ? describeBlameStatus(result, t) : null;
+  const description = targetDescription(target, t);
   const virtualItems = virtualizer.getVirtualItems();
   const activePopoverRow = popover ? rows[popover.rowIndex] : null;
 
@@ -388,11 +413,11 @@ export function BlameViewer({
             <button
               type="button"
               onClick={handleBackTrail}
-              title={`Back to previous blame position (${workspace.blameTrail.length} in history)`}
+              title={t("blame.backTrailTooltip", { count: workspace.blameTrail.length })}
               className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-text hover:bg-control-hover hover:text-text-strong"
             >
               <ChevronLeft className="h-3 w-3" />
-              Back
+              {t("common.back")}
             </button>
           )}
           {workspace.selectedEntryOid && workspace.selectedEntryPath &&
@@ -406,11 +431,11 @@ export function BlameViewer({
                   setPopover(null);
                   onResetToSelected();
                 }}
-                title="Reset blame to the selected history commit"
+                title={t("blame.resetToSelectedTooltip")}
                 className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
               >
                 <RotateCcw className="h-3 w-3" />
-                Selected commit
+                {t("blame.selectedCommit")}
               </button>
             )}
         </div>
@@ -418,8 +443,10 @@ export function BlameViewer({
 
       {/* Options and notices */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-subtle px-3 py-1 text-micro text-text-muted">
-        <span className="font-semibold tracking-wide text-text-faint uppercase">Options</span>
-        {OPTION_LABELS.map((option) => (
+        <span className="font-semibold tracking-wide text-text-faint uppercase">
+          {t("blame.options")}
+        </span>
+        {optionLabels.map((option) => (
           <label
             key={option.key}
             title={option.title}
@@ -442,20 +469,18 @@ export function BlameViewer({
               }
               className="h-3 w-3 accent-accent"
             />
-            <span className="font-mono">{option.label}</span>
-            <span className="hidden sm:inline">
-              {option.key === "ignoreWhitespace"
-                ? "Ignore ws"
-                : option.key === "detectMoved"
-                  ? "Moved"
-                  : "Copied"}
-            </span>
+            <span className="font-mono">{option.flag}</span>
+            <span className="hidden sm:inline">{option.label}</span>
           </label>
         ))}
         {result && result.uncommittedLines > 0 && (
           <span className="inline-flex items-center gap-1 rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-warning-text">
             <AlertTriangle className="h-3 w-3" />
-            {result.uncommittedLines} uncommitted line{result.uncommittedLines === 1 ? "" : "s"}
+            {result.uncommittedLines === 1
+              ? t("blame.uncommittedLinesOne")
+              : t("blame.uncommittedLinesMany", {
+                  count: formatLocalizedNumber(result.uncommittedLines, locale),
+                })}
           </span>
         )}
         {canBlameHeadVersion && result && result.uncommittedLines === 0 && (
@@ -463,9 +488,12 @@ export function BlameViewer({
             type="button"
             onClick={handleBlameHeadVersion}
             className="rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
-            title={`Blame the committed ${headVersionLabel} version of ${workspace.historyPath}`}
+            title={t("blame.blameCommittedTooltip", {
+              ref: headVersionLabel,
+              path: workspace.historyPath,
+            })}
           >
-            {headVersionLabel} version
+            {t("blame.headVersion", { ref: headVersionLabel })}
           </button>
         )}
         {canBlameHeadVersion && result && result.uncommittedLines > 0 && (
@@ -473,9 +501,12 @@ export function BlameViewer({
             type="button"
             onClick={handleBlameHeadVersion}
             className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-warning-text hover:opacity-90"
-            title={`Blame the committed ${headVersionLabel} version of ${workspace.historyPath}`}
+            title={t("blame.blameCommittedTooltip", {
+              ref: headVersionLabel,
+              path: workspace.historyPath,
+            })}
           >
-            View {headVersionLabel} version
+            {t("blame.viewHeadVersion", { ref: headVersionLabel })}
           </button>
         )}
       </div>
@@ -488,7 +519,7 @@ export function BlameViewer({
             onClick={() => patch({ blameNotice: null })}
             className="shrink-0 rounded px-1 text-warning-text hover:bg-hover"
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -497,12 +528,13 @@ export function BlameViewer({
       {isLoading ? (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-text-muted">
           <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-          Loading blame...
+          {t("blame.loading")}
         </div>
       ) : error ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-xs text-danger-text">
-          Failed to load blame:{" "}
-          {String((error as { message?: string }).message ?? error)}
+          {t("blame.loadFailed", {
+            message: String((error as { message?: string }).message ?? error),
+          })}
         </div>
       ) : !result || !statusView ? null : !statusView.showLines ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-muted">
@@ -515,7 +547,10 @@ export function BlameViewer({
           <p className="max-w-md text-text-faint">{statusView.message}</p>
           {result.lineCount !== null && (
             <p className="font-mono text-micro text-text-faint">
-              {formatBytes(result.sizeBytes)} · {result.lineCount.toLocaleString()} lines
+              {formatBytes(result.sizeBytes, t)} ·{" "}
+              {t("history.file.linesCount", {
+                count: formatLocalizedNumber(result.lineCount, locale),
+              })}
             </p>
           )}
           {statusView.showForceLarge && (
@@ -524,7 +559,7 @@ export function BlameViewer({
               onClick={() => patch({ blameForceLarge: true })}
               className="mt-1 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-strong hover:bg-control-hover"
             >
-              Load Full Blame
+              {t("blame.loadFull")}
             </button>
           )}
           {statusView.fallback && (
@@ -539,14 +574,19 @@ export function BlameViewer({
                   },
                   {
                     pushTrail: true,
-                    notice: `Opened ${formatRevisionLabel(statusView.fallback)}.`,
+                    notice: t("blame.openedFallbackNotice", {
+                      revision: formatRevisionLabel(statusView.fallback),
+                    }),
                   },
                 )
               }
               title={formatRevisionLabel(statusView.fallback)}
               className="mt-1 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text hover:opacity-90"
             >
-              Blame {statusView.fallback.label} version {statusView.fallback.shortOid}
+              {t("blame.blameFallback", {
+                label: statusView.fallback.label,
+                sha: statusView.fallback.shortOid,
+              })}
             </button>
           )}
           {!statusView.fallback && canBlameHeadVersion && (
@@ -555,14 +595,14 @@ export function BlameViewer({
               onClick={handleBlameHeadVersion}
               className="mt-1 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text hover:opacity-90"
             >
-              Blame {headVersionLabel} version
+              {t("blame.blameVersion", { ref: headVersionLabel })}
             </button>
           )}
         </div>
       ) : rows.length === 0 ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-xs text-text-faint">
           <User className="h-8 w-8 text-text-disabled" />
-          <p>Empty file — no lines to blame.</p>
+          <p>{t("blame.emptyFile")}</p>
         </div>
       ) : (
         <>
@@ -570,19 +610,19 @@ export function BlameViewer({
           <div className="flex shrink-0 items-center border-b border-border bg-surface-subtle font-mono text-micro text-text-faint select-none">
             <div style={{ width: cols.totalMeta }} className="flex shrink-0 items-center">
               <span style={{ width: cols.author }} className="px-2">
-                Author
+                {t("blame.colAuthor")}
               </span>
               <span style={{ width: cols.date }} className="px-1">
-                Date
+                {t("blame.colDate")}
               </span>
               <span style={{ width: cols.commit }} className="px-1">
-                Commit
+                {t("blame.colCommit")}
               </span>
               <span style={{ width: cols.line }} className="pr-2 text-right">
-                Line
+                {t("blame.colLine")}
               </span>
             </div>
-            <span className="px-2">Code</span>
+            <span className="px-2">{t("blame.colCode")}</span>
           </div>
 
           {/* Virtualized single-list blame rows */}
@@ -625,8 +665,15 @@ export function BlameViewer({
                     data-line={row.line.finalLineNo}
                     title={
                       uncommitted
-                        ? `Uncommitted Changes · line ${row.line.finalLineNo}`
-                        : `${row.commitLabel} · ${row.authorLabel} · ${row.dateLabel} · line ${row.line.finalLineNo}`
+                        ? t("blame.uncommittedLineTooltip", {
+                            line: row.line.finalLineNo,
+                          })
+                        : t("blame.commitLineTooltip", {
+                            commit: row.commitLabel,
+                            author: row.authorLabel,
+                            date: row.dateLabel,
+                            line: row.line.finalLineNo,
+                          })
                     }
                     style={{
                       position: "absolute",
@@ -681,14 +728,14 @@ export function BlameViewer({
                         title={
                           row.isGroupStart
                             ? uncommitted
-                              ? "Uncommitted Changes"
+                              ? t("blame.uncommittedChanges")
                               : row.authorLabel
                             : undefined
                         }
                       >
                         {uncommitted
                           ? row.isGroupStart
-                            ? "Uncommitted"
+                            ? t("blame.uncommitted")
                             : ""
                           : row.isGroupStart
                             ? row.authorLabel

@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CheckCircle2, Copy, Terminal, Trash2, X, XCircle } from "lucide-react";
 import { useState } from "react";
+import { formatLocalizedTime, useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { CommandLogEntry } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 
 export function CommandLogDrawer() {
+  const { t, locale } = useI18n();
   const open = useUiStore((s) => s.commandLogOpen);
   const toggle = useUiStore((s) => s.toggleCommandLog);
   const setError = useUiStore((s) => s.setLastError);
@@ -29,9 +31,14 @@ export function CommandLogDrawer() {
   async function copy(entry: CommandLogEntry) {
     try {
       const stderr = await ipc.getLogStderr(entry.id);
-      if (stderr === null) throw Error("This entry has expired.");
+      if (stderr === null) throw Error(t("commandLog.entryExpired"));
       await ipc.copyText(
-        [entry.repoPath, entry.command, "Exit code " + (entry.exitCode ?? "—"), stderr]
+        [
+          entry.repoPath,
+          entry.command,
+          t("commandLog.exitCode", { code: entry.exitCode ?? "—" }),
+          stderr,
+        ]
           .filter(Boolean)
           .join("\n"),
       );
@@ -54,17 +61,17 @@ export function CommandLogDrawer() {
       <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs">
         <Terminal size={14} className="text-accent-icon" />
         <span className="font-medium text-text-strong">
-          Git Command Log{" "}
+          {t("commandLog.title")}{" "}
           <span className="font-normal text-text-faint">
             ({items.length}/{logs.length})
           </span>
         </span>
         <input
           type="search"
-          aria-label="Filter commands"
+          aria-label={t("commandLog.filterAria")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter command, path, error…"
+          placeholder={t("commandLog.filterPlaceholder")}
           className="ml-auto w-60 rounded border border-input-border bg-input-bg px-2 py-1 text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
         />
         <label className="flex items-center gap-1.5 text-text-secondary">
@@ -74,7 +81,7 @@ export function CommandLogDrawer() {
             onChange={(e) => setFailed(e.target.checked)}
             className="accent-accent"
           />
-          Failed only
+          {t("commandLog.failedOnly")}
         </label>
         <button
           type="button"
@@ -82,12 +89,12 @@ export function CommandLogDrawer() {
           className="flex items-center gap-1 rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
         >
           <Trash2 size={13} />
-          Clear
+          {t("commandLog.clear")}
         </button>
         <button
           type="button"
           onClick={toggle}
-          aria-label="Close command log"
+          aria-label={t("commandLog.closeAria")}
           className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
         >
           <X size={15} />
@@ -99,7 +106,7 @@ export function CommandLogDrawer() {
       >
         {items.length === 0 ? (
           <div className="grid h-full place-content-center text-text-faint">
-            {logs.length ? "No matching commands" : "No commands recorded"}
+            {logs.length ? t("commandLog.noMatching") : t("commandLog.noRecorded")}
           </div>
         ) : (
           <ul className="divide-y divide-border-subtle">
@@ -112,7 +119,7 @@ export function CommandLogDrawer() {
                     <XCircle size={14} className="shrink-0 text-danger-icon" />
                   )}
                   <span className="shrink-0 text-text-faint">
-                    {new Date(entry.timestampMs).toLocaleTimeString()}
+                    {formatLocalizedTime(entry.timestampMs, locale)}
                   </span>
                   <span className="max-w-36 truncate text-text-muted" title={entry.repoPath ?? ""}>
                     {entry.repoPath?.split(/[\\/]/).pop()}
@@ -120,11 +127,15 @@ export function CommandLogDrawer() {
                   <span className="min-w-0 flex-1 truncate text-text" title={entry.command}>
                     {entry.command}
                   </span>
-                  <span className="text-text-muted">exit {entry.exitCode ?? "—"}</span>
-                  <span className="w-16 text-right text-text-faint">{entry.durationMs}ms</span>
+                  <span className="text-text-muted">
+                    {t("commandLog.exitCode", { code: entry.exitCode ?? "—" })}
+                  </span>
+                  <span className="w-16 text-right text-text-faint">
+                    {t("commandLog.durationMs", { ms: entry.durationMs })}
+                  </span>
                   <button
-                    title="Copy command and stderr"
-                    aria-label="Copy command and stderr"
+                    title={t("commandLog.copyTooltip")}
+                    aria-label={t("commandLog.copyTooltip")}
                     onClick={() => void copy(entry)}
                     className="rounded p-1 text-text-muted hover:bg-active hover:text-text-strong"
                   >

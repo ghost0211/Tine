@@ -1,4 +1,5 @@
 import {
+  Activity,
   Archive,
   ArrowDown,
   ArrowLeft,
@@ -10,6 +11,7 @@ import {
   Columns2,
   Command,
   Copy,
+  Download,
   FileDiff,
   FileText,
   FolderGit2,
@@ -17,9 +19,11 @@ import {
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
+  Globe,
   HardDrive,
   History,
   Keyboard,
+  Languages,
   Layers,
   Minus,
   Monitor,
@@ -53,6 +57,7 @@ import type {
   CommandIconId,
   CommandId,
 } from "@/commands/commandTypes";
+import { useI18n } from "@/i18n";
 import { isMacShortcutPlatform } from "@/lib/shortcutModel";
 import { isImeEvent } from "@/lib/shortcutParser";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -96,6 +101,14 @@ function CommandIcon({ icon, className }: { icon: CommandIconId; className?: str
       return <Moon className={cls} />;
     case "monitor":
       return <Monitor className={cls} />;
+    case "languages":
+      return <Languages className={cls} />;
+    case "globe":
+      return <Globe className={cls} />;
+    case "activity":
+      return <Activity className={cls} />;
+    case "download":
+      return <Download className={cls} />;
     case "refresh":
       return <RefreshCw className={cls} />;
     case "close":
@@ -171,6 +184,7 @@ export function CommandPalette({
   onBlocked,
   onError,
 }: CommandPaletteProps) {
+  const { t, locale } = useI18n();
   const effectiveShortcuts = useSettingsStore((s) => s.effectiveShortcuts);
   const mac = useMemo(() => isMacShortcutPlatform(), []);
   const [query, setQuery] = useState("");
@@ -196,8 +210,9 @@ export function CommandPalette({
         getAvailability: (id) => evaluateCommandAvailability(id, snapshot),
         recentCommandIds: getRecentCommandIds(),
         mac,
+        locale,
       }),
-    [effectiveShortcuts, mac, snapshot],
+    [effectiveShortcuts, locale, mac, snapshot],
   );
 
   const items = useMemo(
@@ -265,7 +280,7 @@ export function CommandPalette({
     if (!item || executedCommandRef.current) return;
     if (!item.enabled) {
       setDisabledFeedback(
-        item.disabledReason ?? "This command is currently unavailable.",
+        item.disabledReason ?? t("palette.defaultUnavailable"),
       );
       return;
     }
@@ -294,7 +309,7 @@ export function CommandPalette({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Command Palette"
+        aria-label={t("palette.ariaLabel")}
         data-tine-command-palette=""
         data-testid="command-palette"
         className="w-full max-w-2xl overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
@@ -364,8 +379,8 @@ export function CommandPalette({
                 if (!event.repeat) runItem(items[selectedIndex]);
               }
             }}
-            placeholder="Type a command, category, or shortcut…"
-            aria-label="Search commands"
+            placeholder={t("palette.placeholder")}
+            aria-label={t("palette.searchAria")}
             data-testid="command-palette-input"
             className="min-w-0 flex-1 bg-transparent text-sm text-text-strong placeholder:text-text-faint outline-none"
           />
@@ -379,10 +394,10 @@ export function CommandPalette({
                   setSelectedIndex(initialPaletteIndex(allItems));
                   inputRef.current?.focus();
                 }}
-                aria-label="Clear search"
+                aria-label={t("palette.clearAria")}
                 className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-micro text-text-muted hover:bg-hover hover:text-text-strong"
               >
-                Clear
+                {t("palette.clear")}
               </button>
               <span className="h-4 w-px bg-border" />
             </>
@@ -390,7 +405,7 @@ export function CommandPalette({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close command palette"
+            aria-label={t("palette.closeAria")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X className="h-3.5 w-3.5" />
@@ -402,24 +417,24 @@ export function CommandPalette({
             role="status"
             className="border-b border-warning-border bg-warning-soft px-3 py-1.5 text-caption text-warning-text"
           >
-            Unavailable: {disabledFeedback}
+            {t("palette.unavailablePrefix", { reason: disabledFeedback })}
           </div>
         )}
 
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Commands"
+          aria-label={t("palette.listAria")}
           className="max-h-[54vh] overflow-y-auto p-1.5"
         >
           {items.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center text-text-faint">
               <Search className="h-7 w-7 text-text-disabled" />
               <p className="font-medium text-text-secondary">
-                No matching commands
+                {t("palette.emptyTitle")}
               </p>
               <p className="text-caption">
-                Try searching by action name, category, or key binding.
+                {t("palette.emptyHint")}
               </p>
             </div>
           ) : (
@@ -469,11 +484,11 @@ export function CommandPalette({
                           item.enabled ? "text-text-strong" : "text-text-muted"
                         }`}
                       >
-                        {item.definition.title}
+                        {item.title}
                       </span>
                       {!query.trim() && item.recentRank >= 0 && item.enabled && (
                         <span className="shrink-0 rounded border border-accent-border bg-accent-soft px-1 py-0.2 text-[9px] font-medium text-accent-text">
-                          Recent
+                          {t("palette.recentBadge")}
                         </span>
                       )}
                     </span>
@@ -482,9 +497,7 @@ export function CommandPalette({
                         item.enabled ? "text-text-muted" : "text-warning-text/90"
                       }`}
                     >
-                      {item.enabled
-                        ? item.definition.description
-                        : item.disabledReason}
+                      {item.enabled ? item.description : item.disabledReason}
                     </span>
                   </span>
 
@@ -500,10 +513,8 @@ export function CommandPalette({
         </div>
 
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-chrome px-3 py-1.5 text-micro text-text-faint">
-          <span>↑↓ Navigate · Enter Run · Esc Close</span>
-          <span>
-            {items.length} {items.length === 1 ? "command" : "commands"}
-          </span>
+          <span>{t("palette.footerHint")}</span>
+          <span>{t("palette.commandCount", { count: items.length })}</span>
         </div>
       </div>
     </div>

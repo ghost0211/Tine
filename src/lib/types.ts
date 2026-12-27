@@ -27,6 +27,8 @@ export interface AppError {
   retryable: boolean;
 }
 
+export type GitExecutableSource = "custom" | "path" | "windowsDefault";
+
 export interface GitEnvironment {
   executable: string;
   versionRaw: string;
@@ -35,6 +37,27 @@ export interface GitEnvironment {
   patch: number;
   supported: boolean;
   minSupported: string;
+  source?: GitExecutableSource;
+  customPath?: string | null;
+  customPathError?: string | null;
+}
+
+export interface GitPathValidation {
+  valid: boolean;
+  supported: boolean;
+  inputPath: string;
+  resolvedPath: string | null;
+  versionRaw: string | null;
+  major: number | null;
+  minor: number | null;
+  patch: number | null;
+  minSupported: string;
+  error: string | null;
+}
+
+export interface GlobalGitIdentity {
+  name: string | null;
+  email: string | null;
 }
 
 export type RepoState =
@@ -244,6 +267,8 @@ export interface PatchRequest {
   patchId: string;
   action: PatchAction;
   selection: PatchSelection;
+  contextLines?: number | null;
+  ignoreWhitespace?: boolean | null;
 }
 
 export interface FileDiff {
@@ -259,6 +284,7 @@ export interface FileDiff {
   hunks: DiffHunk[];
   rawHeaders: string[];
   lfsDiff?: LfsDiffMetadata | null;
+  ignoreWhitespace?: boolean;
 }
 
 export type DiffTarget =
@@ -870,6 +896,8 @@ export interface HistoricalFileDiffRequest {
   oldPath: string | null;
   parentIndex: number | null;
   forceLarge: boolean;
+  contextLines?: number | null;
+  ignoreWhitespace?: boolean | null;
 }
 
 export interface HistoricalFileDiffResult {
@@ -1904,6 +1932,8 @@ export interface LfsConflictMeta {
 
 export type ThemeMode = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
+export type AppLocale = "system" | "en" | "zh-CN";
+export type UpdateChannel = "stable" | "prerelease";
 
 export interface AppearanceSettings {
   theme: ThemeMode;
@@ -1918,10 +1948,44 @@ export interface ShortcutSettings {
   [key: string]: unknown;
 }
 
+export interface LanguageSettings {
+  locale: AppLocale;
+  [key: string]: unknown;
+}
+
+export interface GeneralSettings {
+  confirmBeforeDiscard: boolean;
+  [key: string]: unknown;
+}
+
+export interface GitSettings {
+  customGitPath: string | null;
+  [key: string]: unknown;
+}
+
+export interface DiffSettings {
+  contextLines: number;
+  ignoreWhitespace: boolean;
+  wordWrap: boolean;
+  [key: string]: unknown;
+}
+
+export interface UpdateSettings {
+  autoCheck: boolean;
+  channel: UpdateChannel;
+  skippedVersion: string | null;
+  [key: string]: unknown;
+}
+
 export interface AppSettings {
   version: number;
   appearance: AppearanceSettings;
   shortcuts?: ShortcutSettings;
+  language: LanguageSettings;
+  general: GeneralSettings;
+  git: GitSettings;
+  diff: DiffSettings;
+  updates: UpdateSettings;
   [key: string]: unknown;
 }
 
@@ -1937,4 +2001,96 @@ export interface AppSettingsState {
 
 export interface WindowThemeSyncResult {
   systemTheme: ResolvedTheme | null;
+}
+
+export interface LogFileInfo {
+  name: string;
+  sizeBytes: number;
+  modifiedMs: number | null;
+}
+
+export interface LfsDiagnosticStatus {
+  installed: boolean;
+  supported: boolean;
+  versionRaw: string | null;
+  diagnostic: string | null;
+}
+
+export interface DiagnosticsInfo {
+  appVersion: string;
+  os: string;
+  arch: string;
+  osFamily: string;
+  gitEnv: GitEnvironment | null;
+  gitError: string | null;
+  lfsStatus: LfsDiagnosticStatus;
+  configDir: string | null;
+  logDir: string | null;
+  loggingActive: boolean;
+  logFiles: LogFileInfo[];
+  openRepoCount: number;
+  commandLogCount: number;
+}
+
+export interface ExportDiagnosticBundleResult {
+  path: string;
+  sizeBytes: number;
+  includedLogFile: string | null;
+  logTailTruncated: boolean;
+  commandLogEntries: number;
+}
+
+export interface UpdaterConfigStatus {
+  configured: boolean;
+  currentVersion: string;
+  channel: UpdateChannel;
+  autoCheck: boolean;
+  skippedVersion: string | null;
+  endpointsConfigured: boolean;
+  pubkeyConfigured: boolean;
+  endpoints: string[];
+  unconfiguredReason: string | null;
+}
+
+export type UpdateCheckStatus =
+  | "unconfigured"
+  | "upToDate"
+  | "available"
+  | "error";
+
+export interface AvailableUpdateInfo {
+  version: string;
+  currentVersion: string;
+  date: string | null;
+  notes: string | null;
+  channel: UpdateChannel;
+  isPrerelease: boolean;
+  skipped: boolean;
+}
+
+export interface UpdateCheckResult {
+  status: UpdateCheckStatus;
+  currentVersion: string;
+  channel: UpdateChannel;
+  available: AvailableUpdateInfo | null;
+  message: string | null;
+  checkedAtMs: number;
+}
+
+export type UpdateProgressEvent =
+  | { event: "started"; version: string; contentLength: number | null }
+  | {
+      event: "progress";
+      chunkLength: number;
+      downloadedBytes: number;
+      contentLength: number | null;
+    }
+  | { event: "finished"; version: string; downloadedBytes: number }
+  | { event: "installing"; version: string };
+
+export interface UpdateInstallResult {
+  version: string;
+  installed: boolean;
+  restartRequired: boolean;
+  message: string;
 }

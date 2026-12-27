@@ -1,4 +1,10 @@
 import {
+  formatContextListLocalized,
+  getResolvedLocale,
+  t,
+  type ResolvedLocale,
+} from "@/i18n";
+import {
   FUNCTION_KEY_SET,
   hasAnyModifier,
   hasNonShiftModifier,
@@ -63,9 +69,11 @@ export function maxContextSpecificity(contexts: readonly CommandContextId[]): nu
   return max;
 }
 
-export function formatContextList(contexts: readonly CommandContextId[]): string {
-  if (contexts.length === 0) return "Global";
-  return contexts.map((ctx) => CONTEXT_LABELS[ctx]).join(" · ");
+export function formatContextList(
+  contexts: readonly CommandContextId[],
+  locale: ResolvedLocale = getResolvedLocale(),
+): string {
+  return formatContextListLocalized(contexts, locale);
 }
 
 const MUTUALLY_EXCLUSIVE_CONTEXTS: Readonly<
@@ -271,7 +279,7 @@ export function validateShortcutForCommand(
   if (!parsed) {
     return {
       status: "error",
-      message: "Unsupported or incomplete key combination.",
+      message: t("command.validation.unsupported"),
     };
   }
 
@@ -283,13 +291,13 @@ export function validateShortcutForCommand(
   if (parsed.key === "Escape" && !anyMod) {
     return {
       status: "error",
-      message: "Escape alone is reserved for closing dialogs and cancelling input.",
+      message: t("command.validation.escapeReserved"),
     };
   }
   if (parsed.key === "Tab" && !nonShiftMod) {
     return {
       status: "error",
-      message: "Tab and Shift+Tab are reserved for keyboard focus navigation.",
+      message: t("command.validation.tabReserved"),
     };
   }
 
@@ -297,14 +305,14 @@ export function validateShortcutForCommand(
   if (!mac && resolved.alt && !resolved.ctrl && !resolved.meta && parsed.key === "F4") {
     return {
       status: "error",
-      message: "Alt+F4 is reserved by the operating system to close windows.",
+      message: t("command.validation.altF4Reserved"),
     };
   }
   if (mac && resolved.meta && !resolved.ctrl && !resolved.alt && !resolved.shift) {
     if (parsed.key === "Q" || parsed.key === "H" || parsed.key === "M") {
       return {
         status: "error",
-        message: `⌘${parsed.key} is reserved by macOS for system window management.`,
+        message: t("command.validation.macReserved", { key: parsed.key }),
       };
     }
   }
@@ -313,8 +321,7 @@ export function validateShortcutForCommand(
   if (PRINTABLE_KEY_SET.has(parsed.key) && !nonShiftMod) {
     return {
       status: "error",
-      message:
-        "Single printable characters cannot be used without Ctrl, Alt, or Cmd modifiers.",
+      message: t("command.validation.printableNeedsMod"),
     };
   }
 
@@ -330,8 +337,7 @@ export function validateShortcutForCommand(
   ) {
     return {
       status: "error",
-      message:
-        "Commands active inside text or conflict editors require a modifier key (Ctrl/Alt/Cmd) or a Function key (F1–F12).",
+      message: t("command.validation.editableNeedsMod"),
     };
   }
 
@@ -341,15 +347,20 @@ export function validateShortcutForCommand(
     !resolved.alt &&
     (!resolved.shift || parsed.key === "Z");
   if (isPrimaryOnly && STANDARD_EDITING_KEYS.has(parsed.key)) {
+    const shortcutLabel = `${mac ? "⌘" : "Ctrl+"}${parsed.key}`;
     if (inEditableContext) {
       return {
         status: "error",
-        message: `Standard editing shortcut (${mac ? "⌘" : "Ctrl+"}${parsed.key}) cannot be overridden inside editors.`,
+        message: t("command.validation.standardEditingError", {
+          shortcut: shortcutLabel,
+        }),
       };
     }
     return {
       status: "warning",
-      message: `${mac ? "⌘" : "Ctrl+"}${parsed.key} is a standard text editing shortcut; it will remain disabled while typing in inputs or editors.`,
+      message: t("command.validation.standardEditingWarning", {
+        shortcut: shortcutLabel,
+      }),
     };
   }
 
@@ -370,7 +381,7 @@ export function validateShortcutForCommand(
     ) {
       return {
         status: "warning",
-        message: `Binding ${parsed.key} at a broad scope will not override focused inputs, buttons, or checkboxes.`,
+        message: t("command.validation.broadScopeWarning", { key: parsed.key }),
       };
     }
   }
@@ -378,7 +389,7 @@ export function validateShortcutForCommand(
   if (!hasAnyModifier(parsed) && !FUNCTION_KEY_SET.has(parsed.key) && parsed.key !== "Space" && parsed.key !== "Enter") {
     return {
       status: "warning",
-      message: `Unmodified ${parsed.key} may overlap with list navigation in some views.`,
+      message: t("command.validation.unmodifiedNavWarning", { key: parsed.key }),
     };
   }
 

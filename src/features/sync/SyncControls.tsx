@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCommandHandlers } from "@/commands/commandRegistry";
+import { t as translateGlobal, useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { proxyBadgeInfo } from "@/lib/proxyModel";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
@@ -21,10 +22,20 @@ import type { OpenedRepo, Progress, StatusSummary, SyncAction } from "@/lib/type
 import { ActionDialog, field } from "./ActionDialog";
 import { defaultTarget, syncAction } from "./syncOptions";
 
-const labels = { fetch: "Fetch", pull: "Pull", push: "Push" };
-type Kind = keyof typeof labels;
+type Kind = "fetch" | "pull" | "push";
 type Draft = { kind: Kind; local: string; remote: string; branch: string };
 type Task = { id: string; kind: Kind; progress: Progress; stopping: boolean };
+
+function syncLabel(kind: Kind, translate: TranslateFn = translateGlobal): string {
+  switch (kind) {
+    case "fetch":
+      return translate("sync.fetch");
+    case "pull":
+      return translate("sync.pull");
+    case "push":
+      return translate("sync.push");
+  }
+}
 
 export function SyncControls({
   repo,
@@ -37,12 +48,21 @@ export function SyncControls({
   status?: StatusSummary;
   onOpenNetworkSettings?: (repoId: string) => void;
 }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const { repoId, info } = repo;
   const rawProxy = useRepoConfigStore(
     (s) => s.config.repoSettings[info.rootPath]?.proxy,
   );
   const proxyBadge = proxyBadgeInfo(rawProxy);
+  const localizedProxyBadgeLabel =
+    proxyBadge.tone === "rose"
+      ? t("proxy.badge.invalid")
+      : proxyBadge.tone === "amber"
+        ? t("proxy.badge.direct")
+        : proxyBadge.tone === "sky"
+          ? t("proxy.badge.custom")
+          : t("proxy.badge.system");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [task, setTask] = useState<Task | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -54,9 +74,9 @@ export function SyncControls({
   });
   useEffect(() => {
     useUiStore.getState().updateRepoRuntime(repoId, {
-      taskLabel: task ? labels[task.kind] : null,
+      taskLabel: task ? syncLabel(task.kind, t) : null,
     });
-  }, [repoId, task]);
+  }, [repoId, task, t]);
 
   const local = info.headBranch ?? "";
   const defaults = defaultTarget(remotes, status?.upstream ?? null, local);
@@ -65,14 +85,14 @@ export function SyncControls({
     if (task) {
       return {
         enabled: false,
-        reason: `${labels[task.kind]} is currently in progress.`,
+        reason: translateGlobal("sync.inProgress", { action: syncLabel(task.kind) }),
       };
     }
     if (!remotes.length) {
-      return { enabled: false, reason: "Add a remote in the sidebar first." };
+      return { enabled: false, reason: translateGlobal("sync.addRemoteFirst") };
     }
     if (kind !== "fetch" && (!local || !info.headOid || info.isBare)) {
-      return { enabled: false, reason: "Switch to a local branch first." };
+      return { enabled: false, reason: translateGlobal("sync.switchLocalBranchFirst") };
     }
     return { enabled: true, reason: null };
   };
@@ -108,14 +128,19 @@ export function SyncControls({
     setTask({
       id,
       kind: action.kind,
-      progress: { message: "Connecting to " + action.remote + "…", percent: null },
+      progress: {
+        message: translateGlobal("sync.connecting", { remote: action.remote }),
+        percent: null,
+      },
       stopping: false,
     });
     try {
       await ipc.syncRemote(repoId, id, action, (progress) =>
         setTask((prev) => (prev?.id === id ? { ...prev, progress } : prev)),
       );
-      const doneLabel = labels[action.kind] + " complete";
+      const doneLabel = translateGlobal("sync.complete", {
+        action: syncLabel(action.kind),
+      });
       setNotice(doneLabel);
       if (useUiStore.getState().activeRepoId !== repoId) {
         useUiStore.getState().updateRepoRuntime(repoId, {
@@ -126,7 +151,9 @@ export function SyncControls({
     } catch (err) {
       const error = normalizeAppError(err);
       const cancelled = error.code === "cancelled";
-      const label = labels[action.kind] + (cancelled ? " cancelled" : " failed");
+      const label = cancelled
+        ? translateGlobal("sync.cancelled", { action: syncLabel(action.kind) })
+        : translateGlobal("sync.failed", { action: syncLabel(action.kind) });
       setNotice(label);
       if (!cancelled) {
         useUiStore.getState().setRepoError(repoId, error);
@@ -168,10 +195,10 @@ export function SyncControls({
           className="flex w-72 items-center gap-2 rounded-md border border-border-strong bg-surface px-2 py-1 text-caption"
         >
           <Loader2 size={13} className="shrink-0 animate-spin text-accent-icon" />
-          <span className="font-medium text-text-strong">{labels[task.kind]}</span>
+          <span className="font-medium text-text-strong">{syncLabel(task.kind, t)}</span>
           <div className="min-w-0 flex-1">
             <p title={task.progress.message} className="truncate text-text-secondary">
-              {task.stopping ? "Cancelling…" : task.progress.message}
+              {task.stopping ? t("common.cancelling") : task.progress.message}
             </p>
             {task.progress.percent !== null && (
               <div className="mt-0.5 h-0.5 bg-border">
@@ -185,11 +212,11 @@ export function SyncControls({
           <button
             type="button"
             disabled={task.stopping}
-            aria-label="Cancel network operation"
+            aria-label={t("sync.cancelOperationAria")}
             onClick={() => void cancel(task.id)}
             className="rounded px-1 text-danger-text hover:bg-danger-soft"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
         </div>
         {onOpenNetworkSettings && (
@@ -197,7 +224,7 @@ export function SyncControls({
             type="button"
             onClick={() => onOpenNetworkSettings(repoId)}
             title={proxyBadge.title}
-            aria-label="Network and proxy settings"
+            aria-label={t("sync.networkSettingsAria")}
             className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-1.5 py-1 text-caption text-text-secondary hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
           >
             {proxyBadge.tone === "rose" ? (
@@ -235,7 +262,7 @@ export function SyncControls({
     <>
       {notice && (
         <button
-          title="Dismiss"
+          title={t("common.dismiss")}
           onClick={() => setNotice(null)}
           className="flex items-center gap-1 text-caption text-text-secondary hover:text-text-strong"
         >
@@ -248,19 +275,20 @@ export function SyncControls({
           type="button"
           onClick={() => onOpenNetworkSettings(repoId)}
           title={proxyBadge.title}
-          aria-label="Network and proxy settings"
+          aria-label={t("sync.networkSettingsAria")}
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-caption transition ${proxyButtonTone}`}
         >
           <ProxyIcon size={13} className="shrink-0" />
-          <span className="hidden xl:inline">{proxyBadge.shortLabel}</span>
+          <span className="hidden xl:inline">{localizedProxyBadgeLabel}</span>
           {proxyBadge.tone !== "neutral" && (
-            <span className="xl:hidden">{proxyBadge.shortLabel}</span>
+            <span className="xl:hidden">{localizedProxyBadgeLabel}</span>
           )}
         </button>
       )}
       <div className="flex rounded-md border border-border bg-control-bg text-xs">
         {(["fetch", "pull", "push"] as const).map((kind) => {
           const Icon = { fetch: CloudDownload, pull: ArrowDown, push: ArrowUp }[kind];
+          const label = syncLabel(kind, t);
           const disabled =
             !remotes.length || (kind !== "fetch" && (!local || !info.headOid || info.isBare));
           const count =
@@ -273,20 +301,20 @@ export function SyncControls({
             <button
               key={kind}
               type="button"
-              aria-label={labels[kind]}
+              aria-label={label}
               title={
                 !remotes.length
-                  ? "Add a remote in the sidebar"
+                  ? t("sync.addRemoteTooltip")
                   : disabled
-                    ? "Switch to a local branch first"
-                    : labels[kind]
+                    ? t("sync.switchLocalBranchFirst")
+                    : label
               }
               disabled={disabled}
               onClick={() => setDraft({ kind, local, ...defaults })}
               className="flex items-center gap-1 rounded px-2 py-1 text-text hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
             >
               <Icon size={13} className="text-info-icon" />
-              {labels[kind]}
+              {label}
               {count ? <span className="text-accent-text">{count}</span> : null}
             </button>
           );
@@ -294,13 +322,13 @@ export function SyncControls({
       </div>
       {draft && (
         <ActionDialog
-          title={labels[draft.kind] + " · " + info.name}
-          submit={labels[draft.kind]}
+          title={syncLabel(draft.kind, t) + " · " + info.name}
+          submit={syncLabel(draft.kind, t)}
           onClose={clear}
           onSubmit={(form) => void run(syncAction(draft.kind, draft.local, form))}
         >
           <label className="block">
-            Remote
+            {t("sync.remote")}
             <select
               name="remote"
               required
@@ -325,13 +353,11 @@ export function SyncControls({
             </span>
           </label>
           {draft.kind === "fetch" ? (
-            <p className="text-text-muted">
-              Update remote references without changing the working tree.
-            </p>
+            <p className="text-text-muted">{t("sync.fetchHint")}</p>
           ) : (
             <>
               <label className="block">
-                Remote branch
+                {t("sync.remoteBranch")}
                 <input
                   name="branch"
                   type="text"
@@ -359,9 +385,7 @@ export function SyncControls({
                   : draft.local + " → " + draft.remote + "/" + draft.branch}
               </p>
               {draft.kind === "pull" ? (
-                <p className="text-text-muted">
-                  Fast-forward only. Diverged branches will stop the pull.
-                </p>
+                <p className="text-text-muted">{t("sync.pullFastForwardHint")}</p>
               ) : (
                 <label className="flex items-center gap-2">
                   <input
@@ -370,7 +394,7 @@ export function SyncControls({
                     className="accent-accent"
                     defaultChecked={!status?.upstream}
                   />
-                  Set upstream for this branch
+                  {t("sync.setUpstream")}
                 </label>
               )}
             </>

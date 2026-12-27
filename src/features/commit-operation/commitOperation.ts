@@ -1,3 +1,4 @@
+import { t, type TranslateFn } from "@/i18n";
 import type {
   AppError,
   CommitOperationBlocker,
@@ -83,12 +84,13 @@ export function buildExecuteRequest(
 export function validateMainlineSelection(
   preview: Pick<CommitOperationPreview, "requiresMainlineParent" | "parents">,
   mainlineParent: number | null,
+  translate: TranslateFn = t,
 ): CommitOperationBlocker | null {
   if (!preview.requiresMainlineParent) {
     if (mainlineParent !== null) {
       return {
         code: "invalidMainline",
-        message: "A mainline parent is only valid for merge commits.",
+        message: translate("commitOpModel.invalidMainlineNonMerge"),
       };
     }
     return null;
@@ -96,7 +98,7 @@ export function validateMainlineSelection(
   if (mainlineParent === null) {
     return {
       code: "mainlineRequired",
-      message: "Select a mainline parent before applying this merge commit.",
+      message: translate("commitOpModel.mainlineRequired"),
     };
   }
   if (
@@ -106,7 +108,9 @@ export function validateMainlineSelection(
   ) {
     return {
       code: "invalidMainline",
-      message: `Mainline parent must be between 1 and ${preview.parents.length}.`,
+      message: translate("commitOpModel.mainlineOutOfRange", {
+        max: preview.parents.length,
+      }),
     };
   }
   return null;
@@ -118,12 +122,17 @@ export function effectiveCommitOperationBlockers(
     "blockers" | "requiresMainlineParent" | "parents"
   >,
   mainlineParent: number | null,
+  translate: TranslateFn = t,
 ): CommitOperationBlocker[] {
   const blockers = preview.blockers.filter(
     (blocker) =>
       blocker.code !== "mainlineRequired" && blocker.code !== "invalidMainline",
   );
-  const mainlineBlocker = validateMainlineSelection(preview, mainlineParent);
+  const mainlineBlocker = validateMainlineSelection(
+    preview,
+    mainlineParent,
+    translate,
+  );
   if (mainlineBlocker) blockers.push(mainlineBlocker);
   return blockers;
 }
@@ -137,8 +146,13 @@ export function canSubmitCommitOperation(
   return effectiveCommitOperationBlockers(preview, mainlineParent).length === 0;
 }
 
-export function operationKindLabel(kind: CommitOperationKind): string {
-  return kind === "cherryPick" ? "Cherry-pick" : "Revert";
+export function operationKindLabel(
+  kind: CommitOperationKind,
+  translate: TranslateFn = t,
+): string {
+  return kind === "cherryPick"
+    ? translate("commitOp.cherryPick")
+    : translate("commitOp.revert");
 }
 
 export interface CommitOperationResultView {
@@ -154,13 +168,14 @@ export interface CommitOperationResultView {
 
 export function describeCommitOperationResult(
   result: CommitOperationResult,
+  translate: TranslateFn = t,
 ): CommitOperationResultView {
-  const label = operationKindLabel(result.kind);
+  const label = operationKindLabel(result.kind, translate);
   switch (result.outcome) {
     case "completed":
       return {
         outcome: result.outcome,
-        title: `${label} completed`,
+        title: translate("commitOpModel.outcome.completed", { operation: label }),
         message: result.message,
         tone: "success",
         openLocalChanges: false,
@@ -171,7 +186,7 @@ export function describeCommitOperationResult(
     case "pausedConflict":
       return {
         outcome: result.outcome,
-        title: `${label} paused — conflicts need resolution`,
+        title: translate("commitOpModel.outcome.pausedConflict", { operation: label }),
         message: result.message,
         tone: "warning",
         openLocalChanges: true,
@@ -182,7 +197,7 @@ export function describeCommitOperationResult(
     case "empty":
       return {
         outcome: result.outcome,
-        title: `${label} produced no changes`,
+        title: translate("commitOpModel.outcome.empty", { operation: label }),
         message: result.message,
         tone: "warning",
         openLocalChanges: false,
@@ -217,12 +232,15 @@ export interface CommitOperationErrorView {
 
 export function classifyCommitOperationError(
   error: AppError,
+  translate: TranslateFn = t,
 ): CommitOperationErrorView {
   if (error.code === "staleSnapshot") {
     return {
       kind: "stalePreview",
-      title: "Repository changed since preview",
-      message: `${error.message} The preview will be refreshed; review it and confirm again.`,
+      title: translate("commitOpModel.error.staleTitle"),
+      message: translate("commitOpModel.error.staleMessage", {
+        message: error.message,
+      }),
       refreshPreview: true,
       keepDialogOpen: true,
     };
@@ -230,7 +248,7 @@ export function classifyCommitOperationError(
   if (error.code === "invalidInput") {
     return {
       kind: "blocked",
-      title: "Operation cannot run",
+      title: translate("commitOpModel.error.blockedTitle"),
       message: error.message,
       refreshPreview: true,
       keepDialogOpen: true,
@@ -243,7 +261,7 @@ export function classifyCommitOperationError(
   ) {
     return {
       kind: "commandFailed",
-      title: "Git command failed",
+      title: translate("commitOpModel.error.commandFailedTitle"),
       message: error.message,
       refreshPreview: false,
       keepDialogOpen: true,
@@ -251,7 +269,7 @@ export function classifyCommitOperationError(
   }
   return {
     kind: "other",
-    title: "Operation failed",
+    title: translate("commitOpModel.error.otherTitle"),
     message: error.message,
     refreshPreview: false,
     keepDialogOpen: true,

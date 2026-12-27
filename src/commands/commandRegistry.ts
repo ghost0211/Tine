@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useHistoryStore } from "@/features/history/historyStore";
+import { getCommandUnavailableReason, t } from "@/i18n";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
 import {
@@ -100,15 +101,19 @@ export function evaluateCommandAvailability(
 ): CommandAvailability {
   const def = COMMAND_DEFINITION_MAP.get(commandId);
   if (!def) {
-    return { enabled: false, reason: "Unknown command." };
+    return { enabled: false, reason: t("command.reason.unknownCommand") };
   }
   const repoId =
     snapshot !== undefined ? snapshot.repoId : useUiStore.getState().activeRepoId;
   const handler = getActiveCommandHandler(commandId, repoId);
+  const fallbackReason =
+    getCommandUnavailableReason(commandId) ??
+    def.unavailableReason ??
+    t("command.reason.unavailableInContext");
   if (!handler) {
     return {
       enabled: false,
-      reason: def.unavailableReason ?? "Unavailable in the current context.",
+      reason: fallbackReason,
     };
   }
   try {
@@ -116,7 +121,7 @@ export function evaluateCommandAvailability(
   } catch {
     return {
       enabled: false,
-      reason: def.unavailableReason ?? "Unavailable in the current context.",
+      reason: fallbackReason,
     };
   }
 }
@@ -194,7 +199,7 @@ export async function executeCommand(
 ): Promise<CommandExecutionResult> {
   const def = COMMAND_DEFINITION_MAP.get(commandId);
   if (!def) {
-    const reason = `Unknown command: ${commandId}`;
+    const reason = t("command.reason.unknownCommandWithId", { id: commandId });
     options.onBlocked?.(reason);
     return { ok: false, commandId, reason };
   }
@@ -205,7 +210,7 @@ export async function executeCommand(
 
   // Guard against another modal taking control before execution.
   if (hasBlockingModalOrMenu(options.fromPalette)) {
-    const reason = "Close the active dialog before running this command.";
+    const reason = t("command.reason.closeActiveDialog");
     options.onBlocked?.(reason);
     return { ok: false, commandId, reason };
   }
@@ -215,7 +220,7 @@ export async function executeCommand(
     const isRepoScoped = !def.contexts.includes("global") && !def.contexts.includes("welcome");
     if (isRepoScoped) {
       if (snapshot.repoId !== liveRepoId) {
-        const reason = "The active repository changed before this command could run.";
+        const reason = t("command.reason.activeRepoChanged");
         options.onBlocked?.(reason);
         return { ok: false, commandId, reason };
       }
@@ -223,18 +228,18 @@ export async function executeCommand(
         snapshot.repoId &&
         !ui.openRepos.some((repo) => repo.repoId === snapshot.repoId)
       ) {
-        const reason = "The target repository is no longer open.";
+        const reason = t("command.reason.targetRepoClosed");
         options.onBlocked?.(reason);
         return { ok: false, commandId, reason };
       }
       const liveSurface = getRepoRuntimeSurface(liveRepoId);
       if (snapshot.hasConflictEditor && liveSurface?.conflictPath !== snapshot.conflictPath) {
-        const reason = "The active conflict file changed before this command could run.";
+        const reason = t("command.reason.conflictFileChanged");
         options.onBlocked?.(reason);
         return { ok: false, commandId, reason };
       }
       if (def.affectsRepoState && snapshot.statusStillCurrent && !snapshot.statusStillCurrent()) {
-        const reason = "Repository status changed. Review the changes and reopen the command palette.";
+        const reason = t("command.reason.repoStatusChanged");
         options.onBlocked?.(reason);
         return { ok: false, commandId, reason };
       }
@@ -246,16 +251,20 @@ export async function executeCommand(
           (lineAction && ((liveSurface?.diffSelection ?? null) !== snapshot.diffSelection ||
             liveSurface?.diffSelectedLineCount !== snapshot.diffSelectedLineCount)))
       ) {
-        const reason = "The diff changed since the command was opened. Re-select lines and try again.";
+        const reason = t("command.reason.diffChanged");
         options.onBlocked?.(reason);
         return { ok: false, commandId, reason };
       }
     }
   }
 
+  const localizedUnavailable =
+    getCommandUnavailableReason(commandId) ?? def.unavailableReason;
+
   const handler = getActiveCommandHandler(commandId, liveRepoId);
   if (!handler) {
-    const reason = def.unavailableReason ?? "This command is not available right now.";
+    const reason =
+      localizedUnavailable ?? t("command.reason.notAvailableRightNow");
     options.onBlocked?.(reason);
     return { ok: false, commandId, reason };
   }
@@ -274,8 +283,8 @@ export async function executeCommand(
   if (!availability.enabled) {
     const reason =
       availability.reason ??
-      def.unavailableReason ??
-      "This command is currently unavailable.";
+      localizedUnavailable ??
+      t("palette.defaultUnavailable");
     options.onBlocked?.(reason);
     return { ok: false, commandId, reason };
   }
@@ -328,8 +337,9 @@ export function useCommandHandlers(
             return {
               enabled: false,
               reason:
+                getCommandUnavailableReason(id) ??
                 COMMAND_DEFINITION_MAP.get(id)?.unavailableReason ??
-                "Unavailable.",
+                t("common.unavailable"),
             };
           }
           return current.getAvailability(snapshot);

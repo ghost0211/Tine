@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { t as translateGlobal, useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { OpenedRepo, RefAction, WorktreeEntry } from "@/lib/types";
 import {
@@ -30,7 +31,7 @@ import {
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
-import { titles, trackingName } from "./actions";
+import { refActionTitle, trackingName } from "./actions";
 import type { CreateWorktreeInitial } from "@/features/worktrees/WorktreeDialogs";
 
 const RefDialog = lazy(() =>
@@ -76,6 +77,7 @@ function Group({
   onAction: (action: RefAction) => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const [localOpen, setLocalOpen] = useState(count <= 50);
   const open = expanded ?? localOpen;
   const setOpen = (next: boolean) => {
@@ -98,8 +100,8 @@ function Group({
         {add && (
           <button
             type="button"
-            aria-label={titles[add.kind]}
-            title={titles[add.kind]}
+            aria-label={refActionTitle(add.kind, t)}
+            title={refActionTitle(add.kind, t)}
             onClick={() => {
               setOpen(true);
               onAction(add);
@@ -112,7 +114,7 @@ function Group({
       </div>
       {open && (
         <ul className="space-y-0.5 px-1.5">
-          {!count && <li className="px-3 py-1 text-caption text-text-faint italic">None</li>}
+          {!count && <li className="px-3 py-1 text-caption text-text-faint italic">{t("common.none")}</li>}
           {children}
         </ul>
       )}
@@ -143,6 +145,7 @@ function Row({
   onSelect?: () => void;
   detail?: string;
 }) {
+  const { t } = useI18n();
   return (
     <li
       className={`group flex items-center gap-1 rounded px-2 py-1 text-xs focus-within:bg-hover hover:bg-hover ${
@@ -167,7 +170,7 @@ function Row({
       )}
       {current && (
         <span className="text-[9px] font-semibold text-accent-text group-hover:hidden group-focus-within:hidden">
-          HEAD
+          {t("sidebar.headBadge")}
         </span>
       )}
       {!current && badge && (
@@ -176,7 +179,7 @@ function Row({
       <div className="flex w-0 shrink-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto">
         {extraActions}
         {actions.map((action) => {
-          const label = titles[action.kind] + " · " + name;
+          const label = refActionTitle(action.kind, t) + " · " + name;
           const remove =
             action.kind === "deleteBranch" ||
             action.kind === "deleteTag" ||
@@ -217,6 +220,7 @@ export function Sidebar({
   onOpenNetworkSettings,
   onNotice,
 }: SidebarProps) {
+  const { t } = useI18n();
   const { repoId, info, refs } = repo;
   const openRepos = useUiStore((s) => s.openRepos);
   const workspace = useUiStore(
@@ -312,7 +316,7 @@ export function Sidebar({
           ? { enabled: true, reason: null }
           : {
               enabled: false,
-              reason: "Repository needs at least one commit before creating a branch.",
+              reason: translateGlobal("sidebar.needCommitForBranch"),
             },
       execute: () => {
         if (!target) return;
@@ -342,7 +346,7 @@ export function Sidebar({
           ? { enabled: true, reason: null }
           : {
               enabled: false,
-              reason: "Bare repositories do not have a submodule working tree.",
+              reason: translateGlobal("sidebar.bareNoSubmoduleWorktree"),
             },
       execute: () => {
         if (info.isBare) return;
@@ -357,7 +361,7 @@ export function Sidebar({
   });
 
   function inspect(oid: string) {
-    guardConflictLeave(repoId, "Open commit in history", () => {
+    guardConflictLeave(repoId, t("sidebar.openCommitInHistory"), () => {
       closeAllHistoryForRepo(repoId);
       setSelected(oid);
       setActiveView("graph");
@@ -371,7 +375,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={() =>
-            guardConflictLeave(repoId, "Switch views", () => {
+            guardConflictLeave(repoId, t("app.switchViews"), () => {
               closeAllHistoryForRepo(repoId);
               setActiveView("changes");
             })
@@ -383,7 +387,7 @@ export function Sidebar({
           }`}
         >
           <FileDiff className="h-4 w-4 text-warning-icon" />
-          <span>Local Changes</span>
+          <span>{t("sidebar.localChanges")}</span>
           {conflictCount > 0 ? (
             <span className="ml-auto rounded-full bg-danger-soft px-1.5 py-0.5 text-micro font-semibold text-danger-text">
               {conflictCount} !
@@ -398,7 +402,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={() =>
-            guardConflictLeave(repoId, "Switch views", () => {
+            guardConflictLeave(repoId, t("app.switchViews"), () => {
               closeAllHistoryForRepo(repoId);
               setActiveView("graph");
             })
@@ -410,7 +414,7 @@ export function Sidebar({
           }`}
         >
           <History className="h-4 w-4 text-accent-icon" />
-          <span>Commit History</span>
+          <span>{t("sidebar.commitHistory")}</span>
         </button>
       </div>
 
@@ -427,7 +431,7 @@ export function Sidebar({
         className="min-h-0 flex-1 overflow-y-auto py-2"
       >
         <Group
-          title="Branches"
+          title={t("sidebar.branches")}
           count={local.length}
           expanded={groupExpanded("branches", local.length <= 50)}
           onToggle={(open) => setGroupExpanded("branches", open)}
@@ -445,7 +449,7 @@ export function Sidebar({
               actions.push({ kind: "deleteBranch", name });
             }
             const title = occupied
-              ? `${fullName} · ${targetOid.slice(0, 8)}\nChecked out in worktree: ${occupied.path}`
+              ? `${fullName} · ${targetOid.slice(0, 8)}\n${t("sidebar.checkedOutInWorktree", { path: occupied.path })}`
               : `${fullName} · ${targetOid.slice(0, 8)}`;
             return (
               <Row
@@ -456,9 +460,9 @@ export function Sidebar({
                   occupied ? (
                     <span
                       className="rounded border border-info-border bg-info-soft px-1 py-0.5 text-[8px] font-semibold text-info-text"
-                      title={`Checked out in worktree: ${occupied.path}`}
+                      title={t("sidebar.checkedOutInWorktree", { path: occupied.path })}
                     >
-                      WT
+                      {t("sidebar.worktreeBadge")}
                     </span>
                   ) : null
                 }
@@ -471,8 +475,8 @@ export function Sidebar({
                     {occupied && (
                       <button
                         type="button"
-                        title={`Open worktree (${occupied.path})`}
-                        aria-label={`Open worktree for ${name}`}
+                        title={t("sidebar.openWorktree", { path: occupied.path })}
+                        aria-label={t("sidebar.openWorktreeAria", { name })}
                         onClick={() => void openOccupiedWorktree(occupied)}
                         className="rounded p-1 text-info-icon hover:bg-active hover:text-info-text"
                       >
@@ -483,10 +487,10 @@ export function Sidebar({
                       type="button"
                       title={
                         occupied || isHead
-                          ? `Create worktree from ${name} (new branch)`
-                          : `Create worktree for ${name}`
+                          ? t("sidebar.createWorktreeNewBranch", { name })
+                          : t("sidebar.createWorktreeFromBranch", { name })
                       }
-                      aria-label={`Create worktree from ${name}`}
+                      aria-label={t("sidebar.createWorktreeFromAria", { name })}
                       onClick={() => {
                         setGroupExpanded("worktrees", true);
                         setExternalWorktreeCreate(
@@ -507,7 +511,7 @@ export function Sidebar({
           })}
         </Group>
         <Group
-          title="Remotes"
+          title={t("sidebar.remotes")}
           count={remotes.length}
           expanded={groupExpanded("remotes", remotes.length <= 50)}
           onToggle={(open) => setGroupExpanded("remotes", open)}
@@ -517,8 +521,8 @@ export function Sidebar({
           {error && (
             <li className="px-3 py-1 text-xs text-danger-text">
               {refreshShortcut
-                ? `Unable to load remotes. Press ${refreshShortcut} to retry.`
-                : "Unable to load remotes. Refresh the repository to retry."}
+                ? t("sidebar.remotesLoadErrorShortcut", { shortcut: refreshShortcut })
+                : t("sidebar.remotesLoadError")}
             </li>
           )}
           {remotes.map(({ name, fetchUrl, pushUrls }) => (
@@ -526,7 +530,10 @@ export function Sidebar({
               key={name}
               name={name}
               detail={fetchUrl}
-              title={["Fetch · " + fetchUrl, ...pushUrls.map((url) => "Push · " + url)].join("\n")}
+              title={[
+                t("sidebar.fetchLabel", { url: fetchUrl }),
+                ...pushUrls.map((url) => t("sidebar.pushLabel", { url })),
+              ].join("\n")}
               icon={<Cloud size={14} className="text-info-icon" />}
               onAction={setAction}
               actions={[
@@ -543,7 +550,7 @@ export function Sidebar({
         </Group>
         {remote.length > 0 && (
           <Group
-            title="Remote branches"
+            title={t("sidebar.remoteBranches")}
             count={remote.length}
             expanded={groupExpanded("remoteBranches", remote.length <= 50)}
             onToggle={(open) => setGroupExpanded("remoteBranches", open)}
@@ -561,8 +568,8 @@ export function Sidebar({
                 extraActions={
                   <button
                     type="button"
-                    title={`Create worktree tracking ${name}`}
-                    aria-label={`Create worktree tracking ${name}`}
+                    title={t("sidebar.createWorktreeTracking", { name })}
+                    aria-label={t("sidebar.createWorktreeTrackingAria", { name })}
                     onClick={() => {
                       setGroupExpanded("worktrees", true);
                       setExternalWorktreeCreate({
@@ -625,7 +632,7 @@ export function Sidebar({
           <LfsSection key={repoId} repo={repo} onNotice={onNotice} />
         </Suspense>
         <Group
-          title="Tags"
+          title={t("sidebar.tags")}
           count={tags.length}
           expanded={groupExpanded("tags", tags.length <= 50)}
           onToggle={(open) => setGroupExpanded("tags", open)}

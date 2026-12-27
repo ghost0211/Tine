@@ -1,3 +1,14 @@
+import {
+  formatLocalizedBytes,
+  formatLocalizedDate,
+  formatLocalizedDateTime,
+  formatLocalizedNumber,
+  formatLocalizedRelativeTime,
+  formatLocalizedTime,
+  getResolvedLocale,
+  tForLocale,
+  type ResolvedLocale,
+} from "@/i18n";
 import type { ConflictKind, FileChangeKind, RepoState } from "./types";
 
 const LANE_COLORS = [
@@ -15,26 +26,51 @@ export function laneColor(colorIndex: number): string {
   return LANE_COLORS[((colorIndex % LANE_COLORS.length) + LANE_COLORS.length) % LANE_COLORS.length];
 }
 
-export function formatCommitTime(epochSeconds: number): string {
+export function formatCommitTime(
+  epochSeconds: number,
+  locale: ResolvedLocale = getResolvedLocale(),
+): string {
   if (!epochSeconds) return "";
-  const nowSec = Math.floor(Date.now() / 1000);
-  const diff = nowSec - epochSeconds;
-
-  if (diff < 60 && diff >= 0) return "just now";
-  if (diff < 3600 && diff >= 0) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400 && diff >= 0) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 86400 * 7 && diff >= 0) return `${Math.floor(diff / 86400)}d ago`;
-
-  const d = new Date(epochSeconds * 1000);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return formatLocalizedRelativeTime(epochSeconds, locale);
 }
 
-export function formatExactDate(epochSeconds: number): string {
+export function formatExactDate(
+  epochSeconds: number,
+  locale: ResolvedLocale = getResolvedLocale(),
+): string {
   if (!epochSeconds) return "";
-  return new Date(epochSeconds * 1000).toLocaleString();
+  return formatLocalizedDateTime(epochSeconds, locale);
+}
+
+export function formatDate(
+  input: number | Date,
+  locale: ResolvedLocale = getResolvedLocale(),
+  options?: Intl.DateTimeFormatOptions,
+): string {
+  return formatLocalizedDate(input, locale, options);
+}
+
+export function formatTime(
+  input: number | Date,
+  locale: ResolvedLocale = getResolvedLocale(),
+  options?: Intl.DateTimeFormatOptions,
+): string {
+  return formatLocalizedTime(input, locale, options);
+}
+
+export function formatBytes(
+  bytes: number | null | undefined,
+  locale: ResolvedLocale = getResolvedLocale(),
+): string {
+  return formatLocalizedBytes(bytes, locale);
+}
+
+export function formatNumber(
+  value: number,
+  locale: ResolvedLocale = getResolvedLocale(),
+  options?: Intl.NumberFormatOptions,
+): string {
+  return formatLocalizedNumber(value, locale, options);
 }
 
 export function statusBadgeMeta(kind: FileChangeKind): { label: string; className: string } {
@@ -58,42 +94,48 @@ export function statusBadgeMeta(kind: FileChangeKind): { label: string; classNam
   }
 }
 
-export function conflictLabel(kind: ConflictKind): string {
+export function conflictLabel(
+  kind: ConflictKind,
+  locale: ResolvedLocale = getResolvedLocale(),
+): string {
   switch (kind) {
     case "bothModified":
-      return "UU · Both Modified";
+      return tForLocale(locale, "gitStatus.conflict.bothModified");
     case "bothAdded":
-      return "AA · Both Added";
+      return tForLocale(locale, "gitStatus.conflict.bothAdded");
     case "bothDeleted":
-      return "DD · Both Deleted";
+      return tForLocale(locale, "gitStatus.conflict.bothDeleted");
     case "addedByUs":
-      return "AU · Added by Us";
+      return tForLocale(locale, "gitStatus.conflict.addedByUs");
     case "addedByThem":
-      return "UA · Added by Them";
+      return tForLocale(locale, "gitStatus.conflict.addedByThem");
     case "deletedByUs":
-      return "DU · Deleted by Us";
+      return tForLocale(locale, "gitStatus.conflict.deletedByUs");
     case "deletedByThem":
-      return "UD · Deleted by Them";
+      return tForLocale(locale, "gitStatus.conflict.deletedByThem");
   }
 }
 
-export function repoStateLabel(state: RepoState): string | null {
+export function repoStateLabel(
+  state: RepoState,
+  locale: ResolvedLocale = getResolvedLocale(),
+): string | null {
   switch (state) {
     case "clean":
       return null;
     case "merging":
-      return "MERGING";
+      return tForLocale(locale, "gitStatus.repoState.merging");
     case "rebasing":
-      return "REBASING";
+      return tForLocale(locale, "gitStatus.repoState.rebasing");
     case "rebasingInteractive":
-      return "REBASING -i";
+      return tForLocale(locale, "gitStatus.repoState.rebasingInteractive");
     case "cherryPicking":
-      return "CHERRY-PICKING";
+      return tForLocale(locale, "gitStatus.repoState.cherryPicking");
     case "reverting":
-      return "REVERTING";
+      return tForLocale(locale, "gitStatus.repoState.reverting");
     case "bisecting":
-      return "BISECTING";
+      return tForLocale(locale, "gitStatus.repoState.bisecting");
     case "applyMailbox":
-      return "APPLYING PATCH";
+      return tForLocale(locale, "gitStatus.repoState.applyMailbox");
   }
 }

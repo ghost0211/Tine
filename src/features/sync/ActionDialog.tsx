@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode, type FormEvent } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "@/i18n";
 
 export const field =
   "mt-1.5 block w-full rounded-md border border-input-border bg-input-bg px-3 py-2 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring";
@@ -21,6 +22,7 @@ export function ActionDialog({
   pending?: boolean;
   danger?: boolean;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -48,7 +50,7 @@ export function ActionDialog({
           <button
             type="button"
             disabled={pending}
-            aria-label="Close dialog"
+            aria-label={t("common.closeDialog")}
             onClick={onClose}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
@@ -65,14 +67,14 @@ export function ActionDialog({
             disabled={pending}
             className="rounded-md px-3 py-2 text-text-secondary hover:bg-hover hover:text-text-strong"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="submit"
             disabled={pending}
             className={`rounded-md px-3 py-2 font-semibold disabled:opacity-60 ${danger ? "bg-danger-solid text-danger-fg hover:bg-danger-solid-hover" : "bg-accent text-accent-fg hover:bg-accent-hover"}`}
           >
-            {pending ? "Working…" : submit}
+            {pending ? t("sync.working") : submit}
           </button>
         </footer>
       </form>

@@ -6,6 +6,7 @@ import {
   updateRepoRuntimeSurface,
 } from "@/commands/commandContext";
 import { useCommandHandlers } from "@/commands/commandRegistry";
+import { t as translateGlobal, useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
 import type {
@@ -38,6 +39,7 @@ import {
   adjacentBlockId,
   buildConflictModel,
   computeProgress,
+  describeEol,
   formatBytes,
   needsUnresolvedConfirmation,
   nextUnresolvedBlockId,
@@ -74,6 +76,7 @@ export function ConflictEditor({
   onClose,
   onResolved,
 }: ConflictEditorProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const setLastError = (error: AppError | null) =>
     useUiStore.getState().setRepoError(repoId, error);
@@ -257,7 +260,7 @@ export function ConflictEditor({
           setLastError(result.stageError);
           setNotice(
             result.notice ??
-              `Saved to the working tree, but Git staging failed: ${result.stageError.message}`,
+              t("conflict.stageFailedSaved", { message: result.stageError.message }),
           );
           await refreshRepo(queryClient, repoId, false);
           return;
@@ -268,10 +271,7 @@ export function ConflictEditor({
           onResolved({ path });
           return;
         }
-        setNotice(
-          result.notice ??
-            "Saved to the working tree. The conflict remains unresolved.",
-        );
+        setNotice(result.notice ?? t("conflict.savedUnresolvedNotice"));
         await refreshRepo(queryClient, repoId, false);
         void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
       } catch (err) {
@@ -312,6 +312,7 @@ export function ConflictEditor({
           doc.mapping,
           doc.blocks.length,
           progress,
+          t,
         ),
         retry: () => {
           setModal(null);
@@ -338,7 +339,7 @@ export function ConflictEditor({
           setLastError(result.stageError);
           setNotice(
             result.notice ??
-              `Working tree updated, but staging failed: ${result.stageError.message}`,
+              t("conflict.stageFailedUpdated", { message: result.stageError.message }),
           );
           await refreshRepo(queryClient, repoId, false);
           setDocMode("worktree");
@@ -382,13 +383,18 @@ export function ConflictEditor({
       controller.acceptAll(choice);
     };
     if (controller.hasCustomizedBlocks()) {
-      const label = choice === "ours" ? "Ours" : "Theirs";
+      const label =
+        choice === "ours" ? t("conflict.oursShort") : t("conflict.theirsShort");
       const editedNote =
-        editedCount > 0 ? ` (${editedCount} block${editedCount === 1 ? "" : "s"} manually edited)` : "";
+        editedCount > 0
+          ? editedCount === 1
+            ? t("conflict.modal.batchEditedOne")
+            : t("conflict.modal.batchEditedMany", { count: editedCount })
+          : "";
       setModal({
         kind: "batch",
         choice,
-        message: `Accept All ${label} replaces every editable conflict block, including blocks you already resolved or manually edited${editedNote}. Auto-merged non-conflict content is preserved.`,
+        message: t("conflict.modal.batchBody", { side: label, editedNote }),
         action: run,
       });
     } else {
@@ -429,7 +435,7 @@ export function ConflictEditor({
     const text = controllerRef.current?.getText() ?? "";
     void ipc
       .copyText(text)
-      .then(() => setNotice("Current result copied to the clipboard."))
+      .then(() => setNotice(t("conflict.copiedResultNotice")))
       .catch((err) => setLastError(normalizeAppError(err)));
   }
 
@@ -439,13 +445,13 @@ export function ConflictEditor({
     "conflict.next": {
       getAvailability: () => {
         if (!doc || !model) {
-          return { enabled: false, reason: "Conflict merge document is still loading." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.loadingDoc") };
         }
         if (doc.blocks.length === 0) {
-          return { enabled: false, reason: "No conflict blocks in this file." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.noBlocks") };
         }
         if (modal || busy !== null) {
-          return { enabled: false, reason: "Finish the current conflict dialog or save first." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.finishDialogOrSave") };
         }
         return { enabled: true, reason: null };
       },
@@ -454,13 +460,13 @@ export function ConflictEditor({
     "conflict.previous": {
       getAvailability: () => {
         if (!doc || !model) {
-          return { enabled: false, reason: "Conflict merge document is still loading." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.loadingDoc") };
         }
         if (doc.blocks.length === 0) {
-          return { enabled: false, reason: "No conflict blocks in this file." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.noBlocks") };
         }
         if (modal || busy !== null) {
-          return { enabled: false, reason: "Finish the current conflict dialog or save first." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.finishDialogOrSave") };
         }
         return { enabled: true, reason: null };
       },
@@ -469,10 +475,10 @@ export function ConflictEditor({
     "conflict.find": {
       getAvailability: () => {
         if (!doc || !controllerReady) {
-          return { enabled: false, reason: "Conflict result editor is not ready yet." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.editorNotReady") };
         }
         if (modal || busy !== null) {
-          return { enabled: false, reason: "Close the current conflict dialog first." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.closeDialogFirst") };
         }
         return { enabled: true, reason: null };
       },
@@ -481,19 +487,19 @@ export function ConflictEditor({
     "conflict.save": {
       getAvailability: () => {
         if (!doc || !controllerReady) {
-          return { enabled: false, reason: "Conflict result editor is not ready yet." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.editorNotReady") };
         }
         if (busy !== null || busyRef.current) {
-          return { enabled: false, reason: "A conflict save operation is already in progress." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.saveInProgress") };
         }
         if (modal) {
-          return { enabled: false, reason: "Close the current conflict dialog first." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.closeDialogFirst") };
         }
         return { enabled: true, reason: null };
       },
       validateSnapshot: (snapshot) => {
         if (snapshot.conflictPath !== path) {
-          return "The active conflict file changed before saving could run.";
+          return translateGlobal("conflict.cmd.staleSave");
         }
         return null;
       },
@@ -502,19 +508,19 @@ export function ConflictEditor({
     "conflict.saveAndResolve": {
       getAvailability: () => {
         if (!doc || !model || !progress || !controllerReady) {
-          return { enabled: false, reason: "Conflict result editor is not ready yet." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.editorNotReady") };
         }
         if (busy !== null || busyRef.current) {
-          return { enabled: false, reason: "A conflict save operation is already in progress." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.saveInProgress") };
         }
         if (modal) {
-          return { enabled: false, reason: "Close the current conflict dialog first." };
+          return { enabled: false, reason: translateGlobal("conflict.cmd.closeDialogFirst") };
         }
         return { enabled: true, reason: null };
       },
       validateSnapshot: (snapshot) => {
         if (snapshot.conflictPath !== path) {
-          return "The active conflict file changed before resolving could run.";
+          return translateGlobal("conflict.cmd.staleResolve");
         }
         return null;
       },
@@ -626,7 +632,7 @@ export function ConflictEditor({
       )}
       {modal?.kind === "unresolved" && (
         <ConflictDialog
-          title="Mark file resolved anyway?"
+          title={t("conflict.modal.unresolvedTitle")}
           tone="warning"
           onCancel={() => setModal(null)}
           footer={
@@ -636,28 +642,27 @@ export function ConflictEditor({
                 onClick={() => setModal(null)}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
                 onClick={modal.retry}
                 className={dialogPrimaryButton}
               >
-                Save & Mark Resolved
+                {t("conflict.saveAndResolve")}
               </button>
             </>
           }
         >
           <p>{modal.message}</p>
           <p className="text-caption leading-5 text-warning-text">
-            Only this file is staged. Other conflicted files remain untouched,
-            and Continue stays blocked while any conflict remains.
+            {t("conflict.modal.unresolvedNote")}
           </p>
         </ConflictDialog>
       )}
       {modal?.kind === "discard" && (
         <ConflictDialog
-          title="Discard unsaved changes?"
+          title={t("conflict.modal.discardTitle")}
           tone="warning"
           onCancel={() => setModal(null)}
           footer={
@@ -667,7 +672,7 @@ export function ConflictEditor({
                 onClick={() => setModal(null)}
                 className={dialogSecondaryButton}
               >
-                Continue Editing
+                {t("conflict.modal.continueEditing")}
               </button>
               <button
                 type="button"
@@ -678,24 +683,25 @@ export function ConflictEditor({
                 }}
                 className={dialogDangerButton}
               >
-                Discard Changes
+                {t("conflict.modal.discardButton")}
               </button>
             </>
           }
         >
-          <p>
-            The result editor has changes that have not been saved to the
-            working tree. Closing now will discard those edits.
-          </p>
+          <p>{t("conflict.modal.discardBody")}</p>
           <p className="text-caption text-text-muted">
-            Use Save if you want to keep a partial resolution; Save does not
-            mark the conflict resolved.
+            {t("conflict.modal.discardHint")}
           </p>
         </ConflictDialog>
       )}
       {modal?.kind === "batch" && (
         <ConflictDialog
-          title={`Accept All ${modal.choice === "ours" ? "Ours" : "Theirs"}?`}
+          title={t("conflict.modal.batchTitle", {
+            side:
+              modal.choice === "ours"
+                ? t("conflict.oursShort")
+                : t("conflict.theirsShort"),
+          })}
           tone="warning"
           onCancel={() => setModal(null)}
           footer={
@@ -705,14 +711,14 @@ export function ConflictEditor({
                 onClick={() => setModal(null)}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
                 onClick={modal.action}
                 className={dialogPrimaryButton}
               >
-                Replace All Blocks
+                {t("conflict.modal.batchConfirm")}
               </button>
             </>
           }
@@ -722,7 +728,7 @@ export function ConflictEditor({
       )}
       {modal?.kind === "reset" && (
         <ConflictDialog
-          title="Reset result to generated merge?"
+          title={t("conflict.modal.resetTitle")}
           tone="warning"
           onCancel={() => setModal(null)}
           footer={
@@ -732,26 +738,21 @@ export function ConflictEditor({
                 onClick={() => setModal(null)}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
                 onClick={doResetToMerge}
                 className={dialogPrimaryButton}
               >
-                Reset to Merge
+                {t("conflict.resetToMerge")}
               </button>
             </>
           }
         >
-          <p>
-            This regenerates conflict blocks from the Git stages and replaces
-            the editor content with conflict markers.
-          </p>
+          <p>{t("conflict.modal.resetBody")}</p>
           <p className="text-caption text-text-muted">
-            Unsaved manual edits in the editor will be lost. The working tree
-            file is not changed until you press Save. You can also copy your
-            current result first.
+            {t("conflict.modal.resetHint")}
           </p>
           <button
             type="button"
@@ -759,13 +760,18 @@ export function ConflictEditor({
             className={`${dialogSecondaryButton} inline-flex items-center gap-1`}
           >
             <Copy className="h-3.5 w-3.5" />
-            Copy Current Result
+            {t("conflict.staleCopyResult")}
           </button>
         </ConflictDialog>
       )}
       {modal?.kind === "whole-file" && (
         <ConflictDialog
-          title={`Use ${modal.side === "ours" ? "Ours" : "Theirs"} for the whole file?`}
+          title={t("conflict.modal.wholeFileTitle", {
+            side:
+              modal.side === "ours"
+                ? t("conflict.oursShort")
+                : t("conflict.theirsShort"),
+          })}
           tone="warning"
           busy={busy === "whole"}
           onCancel={() => setModal(null)}
@@ -777,7 +783,7 @@ export function ConflictEditor({
                 onClick={() => setModal(null)}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -786,20 +792,27 @@ export function ConflictEditor({
                 className={dialogDangerButton}
               >
                 {busy === "whole"
-                  ? "Resolving…"
-                  : `Use ${modal.side === "ours" ? "Ours" : "Theirs"} & Resolve`}
+                  ? t("conflict.resolving")
+                  : t("conflict.modal.wholeFileConfirm", {
+                      side:
+                        modal.side === "ours"
+                          ? t("conflict.oursShort")
+                          : t("conflict.theirsShort"),
+                    })}
               </button>
             </>
           }
         >
           <p>
-            This replaces the entire file with the{" "}
-            {modal.side === "ours" ? "Ours (stage 2)" : "Theirs (stage 3)"}{" "}
-            version and marks this file resolved.
+            {t("conflict.modal.wholeFileBody", {
+              stage:
+                modal.side === "ours"
+                  ? t("conflict.modal.wholeFileStageOurs")
+                  : t("conflict.modal.wholeFileStageTheirs"),
+            })}
           </p>
           <p className="text-caption leading-5 text-danger-text">
-            All auto-merged changes and manual edits in this editor for this
-            file are discarded. Other conflicted files are not affected.
+            {t("conflict.modal.wholeFileWarning")}
           </p>
         </ConflictDialog>
       )}
@@ -809,7 +822,7 @@ export function ConflictEditor({
   if (!isDesktop) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-text-muted">
-        Conflict editor is available in the desktop app.
+        {t("conflict.desktopOnly")}
       </div>
     );
   }
@@ -818,9 +831,9 @@ export function ConflictEditor({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-bg text-xs text-text-muted">
         <Loader2 className="h-5 w-5 animate-spin text-accent-icon" />
-        <p>Loading conflict for {path}…</p>
+        <p>{t("conflict.loadingFile", { path })}</p>
         <button type="button" onClick={onClose} className={dialogSecondaryButton}>
-          Back to Conflicts
+          {t("conflict.backToConflicts")}
         </button>
       </div>
     );
@@ -833,14 +846,14 @@ export function ConflictEditor({
         <p className="max-w-lg text-center">{fileError.message}</p>
         <div className="flex gap-2">
           <button type="button" onClick={onClose} className={dialogSecondaryButton}>
-            Back to Conflicts
+            {t("conflict.backToConflicts")}
           </button>
           <button
             type="button"
             onClick={() => setLoadSeq((value) => value + 1)}
             className={dialogPrimaryButton}
           >
-            Retry
+            {t("common.retry")}
           </button>
         </div>
       </div>
@@ -878,7 +891,7 @@ export function ConflictEditor({
         />
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-xs text-text-muted">
           <Loader2 className="h-5 w-5 animate-spin text-accent-icon" />
-          <p>Computing three-way merge and conflict blocks…</p>
+          <p>{t("conflict.computingMerge")}</p>
         </div>
       </div>
     );
@@ -904,14 +917,14 @@ export function ConflictEditor({
           <p className="max-w-lg text-center">{docError.message}</p>
           <div className="flex gap-2">
             <button type="button" onClick={requestClose} className={dialogSecondaryButton}>
-              Back to Conflicts
+              {t("conflict.backToConflicts")}
             </button>
             <button
               type="button"
               onClick={() => setLoadSeq((value) => value + 1)}
               className={dialogPrimaryButton}
             >
-              Retry
+              {t("common.retry")}
             </button>
           </div>
         </div>
@@ -930,17 +943,9 @@ export function ConflictEditor({
   const activeBaseRange =
     activeBlock?.baseRange ?? null;
   const activeBaseText = doc.base?.text ?? "";
-  const baseTitle = "Base · stage 1";
-  const baseDescription =
-    "Common ancestor used by the three-way merge";
-  const eolLabel =
-    doc.eol.style === "crLf"
-      ? "CRLF"
-      : doc.eol.style === "mixed"
-        ? "Mixed EOL"
-        : doc.eol.style === "lf"
-          ? "LF"
-          : "No newline";
+  const baseTitle = t("conflict.baseStage");
+  const baseDescription = t("conflict.baseDescFull");
+  const eolLabel = describeEol(doc.eol.style, t);
 
   return (
     <div
@@ -969,7 +974,7 @@ export function ConflictEditor({
             onClick={() => setNotice(null)}
             className="shrink-0 rounded px-1 text-warning-text hover:bg-hover"
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -1011,7 +1016,7 @@ export function ConflictEditor({
               present={file.ours.present}
               activeRange={activeOursRange}
               showAccept
-              acceptLabel="Accept Ours"
+              acceptLabel={t("conflict.acceptOurs")}
               acceptDisabled={busy !== null || !blockActionsAvailable}
               onAccept={() => handleAcceptActive("ours")}
               onScrollerReady={(el) => registerScroller("ours", el)}
@@ -1023,7 +1028,7 @@ export function ConflictEditor({
               aria-orientation="vertical"
               onPointerDown={(event) => beginResize("x", event)}
               className="w-1.5 shrink-0 cursor-col-resize bg-border transition hover:bg-accent-border"
-              title="Drag to resize Ours / Theirs panes"
+              title={t("conflict.resizePanesTooltip")}
             />
           ) : null}
           {showBase && baseAvailable && (
@@ -1051,7 +1056,7 @@ export function ConflictEditor({
               present={file.theirs.present}
               activeRange={activeTheirsRange}
               showAccept
-              acceptLabel="Accept Theirs"
+              acceptLabel={t("conflict.acceptTheirs")}
               acceptDisabled={busy !== null || !blockActionsAvailable}
               onAccept={() => handleAcceptActive("theirs")}
               onScrollerReady={(el) => registerScroller("theirs", el)}
@@ -1064,7 +1069,7 @@ export function ConflictEditor({
           aria-orientation="horizontal"
           onPointerDown={(event) => beginResize("y", event)}
           className="h-1.5 shrink-0 cursor-row-resize bg-border transition hover:bg-accent-border"
-          title="Drag to resize merge panes and result editor"
+          title={t("conflict.resizeResultTooltip")}
         />
 
         <div className="flex min-h-[190px] min-w-0 flex-1 flex-col">
@@ -1125,15 +1130,14 @@ export function ConflictEditor({
               {progress.manualMapping ? (
                 <span className="inline-flex flex-wrap items-center gap-1.5 text-warning-text">
                   <AlertTriangle className="h-3.5 w-3.5 text-warning-icon" />
-                  Conflict marker mapping unavailable — edit the result directly
-                  or reset it to the generated merge.
+                  {t("conflict.footer.manualWarning")}
                   <button
                     type="button"
                     disabled={busy !== null}
                     onClick={requestResetToMerge}
                     className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro text-warning-text hover:bg-hover disabled:opacity-40"
                   >
-                    Reset to Merge
+                    {t("conflict.resetToMerge")}
                   </button>
                 </span>
               ) : (
@@ -1153,26 +1157,38 @@ export function ConflictEditor({
                       }`}
                     />
                     {progress.remaining === 0
-                      ? "All conflict blocks resolved"
-                      : `${progress.remaining} conflict block${
-                          progress.remaining === 1 ? "" : "s"
-                        } remaining`}
+                      ? t("conflict.allBlocksResolved")
+                      : progress.remaining === 1
+                        ? t("conflict.footer.remainingOne")
+                        : t("conflict.footer.remainingMany", {
+                            count: progress.remaining,
+                          })}
                   </span>
                   <span className="text-text-faint">
-                    · {progress.resolved}/{progress.total} resolved
+                    ·{" "}
+                    {t("conflict.progressResolved", {
+                      resolved: progress.resolved,
+                      total: progress.total,
+                    })}
                   </span>
                   {progress.assumedResolved > 0 && (
                     <span className="text-text-faint">
-                      · {progress.assumedResolved} already resolved in working
-                      tree
+                      ·{" "}
+                      {t("conflict.footer.assumedResolved", {
+                        count: progress.assumedResolved,
+                      })}
                     </span>
                   )}
                 </>
               )}
               {doc.file.worktree.size !== null && (
                 <span className="hidden text-text-faint lg:inline">
-                  · worktree {formatBytes(doc.file.worktree.size)} ·{" "}
-                  {doc.file.snapshot.worktreeKind} · {eolLabel}
+                  ·{" "}
+                  {t("conflict.footer.worktreeMeta", {
+                    size: formatBytes(doc.file.worktree.size),
+                    kind: doc.file.snapshot.worktreeKind,
+                    eol: eolLabel,
+                  })}
                   {doc.bom ? " · BOM" : ""}
                 </span>
               )}
@@ -1184,7 +1200,7 @@ export function ConflictEditor({
                 onClick={requestClose}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -1192,11 +1208,11 @@ export function ConflictEditor({
                 onClick={requestSave}
                 className={dialogSecondaryButton}
                 title={formatWithShortcut(
-                  "Save to working tree without resolving",
+                  t("conflict.footer.saveTooltip"),
                   saveShortcut,
                 )}
               >
-                Save
+                {t("common.save")}
               </button>
               <button
                 type="button"
@@ -1204,11 +1220,11 @@ export function ConflictEditor({
                 onClick={requestSaveResolve}
                 className={dialogPrimaryButton}
                 title={formatWithShortcut(
-                  "Save and mark resolved",
+                  t("conflict.footer.saveResolveTooltip"),
                   saveResolveShortcut,
                 )}
               >
-                Save & Mark Resolved
+                {t("conflict.saveAndResolve")}
               </button>
             </div>
           </footer>

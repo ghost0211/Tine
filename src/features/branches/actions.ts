@@ -1,4 +1,27 @@
+import { t, type TranslateFn } from "@/i18n";
 import type { RefAction, RemoteInfo } from "@/lib/types";
+
+const TITLE_KEYS = {
+  createBranch: "refs.title.createBranch",
+  switchBranch: "refs.title.switchBranch",
+  trackBranch: "refs.title.trackBranch",
+  renameBranch: "refs.title.renameBranch",
+  deleteBranch: "refs.title.deleteBranch",
+  createTag: "refs.title.createTag",
+  renameTag: "refs.title.renameTag",
+  deleteTag: "refs.title.deleteTag",
+  addRemote: "refs.title.addRemote",
+  renameRemote: "refs.title.renameRemote",
+  setRemoteUrl: "refs.title.setRemoteUrl",
+  removeRemote: "refs.title.removeRemote",
+} as const satisfies Record<RefAction["kind"], string>;
+
+export function refActionTitle(
+  kind: RefAction["kind"],
+  translate: TranslateFn = t,
+): string {
+  return translate(TITLE_KEYS[kind]);
+}
 
 export const titles: Record<RefAction["kind"], string> = {
   createBranch: "Create branch",

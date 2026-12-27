@@ -10,15 +10,77 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useCommandHandlers } from "@/commands/commandRegistry";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
-  describeLfsEnvSummary,
   lfsEnvQueryKey,
   lfsFilesQueryKey,
   lfsRulesQueryKey,
 } from "@/lib/lfsModel";
-import type { OpenedRepo } from "@/lib/types";
+import type { LfsEnvironment, OpenedRepo } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
+
+function localizedLfsEnvSummary(
+  env: LfsEnvironment | undefined,
+  t: TranslateFn,
+): {
+  label: string;
+  tone: "emerald" | "amber" | "rose" | "slate" | "sky";
+  title: string;
+} {
+  if (!env) {
+    return {
+      label: t("lfs.env.checking"),
+      tone: "slate",
+      title: t("lfs.envTitle.checking"),
+    };
+  }
+  if (!env.installed) {
+    return {
+      label: env.repoUsesLfs ? t("lfs.env.missing") : t("lfs.env.notInstalled"),
+      tone: env.repoUsesLfs ? "rose" : "slate",
+      title: env.repoUsesLfs
+        ? t("lfs.envTitle.missingRepoUses")
+        : t("lfs.envTitle.notInstalledOptional"),
+    };
+  }
+  if (!env.supported) {
+    return {
+      label: t("lfs.env.outdated"),
+      tone: "rose",
+      title: t("lfs.envTitle.outdated", { min: env.minSupported }),
+    };
+  }
+  if (!env.repoUsesLfs && !env.filterConfigured) {
+    return {
+      label: t("lfs.env.unused"),
+      tone: "slate",
+      title: t("lfs.envTitle.unused"),
+    };
+  }
+  if (env.configuredOk) {
+    const version = `${env.major ?? "?"}.${env.minor ?? "?"}.${env.patch ?? "?"}`;
+    return {
+      label: t("lfs.env.ready"),
+      tone: "emerald",
+      title: t("lfs.envTitle.ready", { version }),
+    };
+  }
+  if (env.hookState === "customHook" || env.hookState === "sharedHooksDir") {
+    return {
+      label: t("lfs.env.manualHook"),
+      tone: "amber",
+      title: env.hookWarning ?? t("lfs.envTitle.manualHook"),
+    };
+  }
+  return {
+    label: t("lfs.env.setupNeeded"),
+    tone: "amber",
+    title: env.filterConfigured
+      ? t("lfs.envTitle.missingHook")
+      : t("lfs.envTitle.missingFilters"),
+  };
+}
 
 const LfsManagerDialog = lazy(() =>
   import("./LfsManagerDialog").then((m) => ({ default: m.LfsManagerDialog })),
@@ -30,6 +92,7 @@ interface LfsSectionProps {
 }
 
 export function LfsSection({ repo, onNotice }: LfsSectionProps) {
+  const { t } = useI18n();
   const { repoId } = repo;
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(true);
@@ -46,7 +109,7 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
     staleTime: 60_000,
   });
   const env = envQuery.data;
-  const summary = describeLfsEnvSummary(env);
+  const summary = localizedLfsEnvSummary(env, t);
 
   const rulesQuery = useQuery({
     queryKey: lfsRulesQueryKey(repoId),
@@ -89,8 +152,10 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
       ]);
       onNotice?.(
         fresh.installed
-          ? `Git LFS ${fresh.major ?? "?"}.${fresh.minor ?? "?"}.${fresh.patch ?? "?"} detected.`
-          : "Git LFS is not installed on this machine.",
+          ? t("lfs.detectedNotice", {
+              version: `${fresh.major ?? "?"}.${fresh.minor ?? "?"}.${fresh.patch ?? "?"}`,
+            })
+          : t("lfs.notInstalledNotice"),
         fresh.installed ? "success" : "warning",
       );
     } catch (err) {
@@ -121,7 +186,7 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {expanded ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
-          <span className="shrink-0 whitespace-nowrap">Git LFS</span>
+          <span className="shrink-0 whitespace-nowrap">{t("lfs.title")}</span>
           <span
             className={`ml-auto mr-1 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`}
             title={summary.title}
@@ -136,8 +201,8 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
         <button
           type="button"
           onClick={() => void recheck()}
-          title="Re-detect Git LFS environment"
-          aria-label="Re-detect Git LFS environment"
+          title={t("lfs.redetect")}
+          aria-label={t("lfs.redetect")}
           className="rounded p-1 hover:bg-hover hover:text-text-strong"
         >
           <RefreshCw size={12} className={envQuery.isFetching ? "animate-spin text-accent-icon" : ""} />
@@ -148,12 +213,12 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
           onClick={() => openManager("rules", true)}
           title={
             !env?.installed
-              ? "Git LFS is not installed"
+              ? t("lfs.notInstalled")
               : repo.info.isBare
-                ? "Tracking rules require a working tree"
-                : "Track Pattern with Git LFS"
+                ? t("lfs.requiresWorktree")
+                : t("lfs.trackPattern")
           }
-          aria-label="Track Pattern with Git LFS"
+          aria-label={t("lfs.trackPattern")}
           className="rounded p-1 hover:bg-hover hover:text-accent-text disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus size={14} />
@@ -172,7 +237,9 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
             <span className="min-w-0 flex-1 truncate">{summary.label}</span>
             {env?.repoUsesLfs && (
               <span className="shrink-0 text-micro text-text-faint">
-                {rulesCount} {rulesCount === 1 ? "rule" : "rules"}
+                {rulesCount === 1
+                  ? t("lfs.rulesCountOne")
+                  : t("lfs.rulesCountMany", { count: rulesCount })}
               </span>
             )}
           </button>
@@ -185,7 +252,9 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
             >
               <Download size={11} className="shrink-0 text-warning-icon" />
               <span className="truncate">
-                {missingCount} object{missingCount === 1 ? "" : "s"} missing locally
+                {missingCount === 1
+                  ? t("lfs.objectsMissingOne")
+                  : t("lfs.objectsMissingMany", { count: missingCount })}
               </span>
             </button>
           )}
@@ -197,7 +266,7 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
               className="flex w-full items-center gap-1.5 rounded border border-danger-border bg-danger-soft px-2 py-1 text-left text-micro text-danger-text hover:bg-hover"
             >
               <AlertTriangle size={11} className="shrink-0 text-danger-icon" />
-              <span className="truncate">Install Git LFS for full support</span>
+              <span className="truncate">{t("lfs.installPrompt")}</span>
             </button>
           )}
 
@@ -206,7 +275,7 @@ export function LfsSection({ repo, onNotice }: LfsSectionProps) {
             onClick={() => openManager("overview")}
             className="w-full rounded border border-border bg-control-bg px-2 py-1 text-center text-caption text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
           >
-            Manage Git LFS…
+            {t("lfs.manage")}
           </button>
         </div>
       )}

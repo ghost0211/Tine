@@ -21,6 +21,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { t as translateCurrent, useI18n } from "@/i18n";
 import { formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
@@ -40,10 +41,8 @@ import {
   classifyCommitOperationError,
   effectiveCommitOperationBlockers,
   makeOperationTarget,
-  operationKindLabel,
   shouldAcceptPreviewResponse,
   SubmitGate,
-  type CommitOperationErrorView,
 } from "./commitOperation";
 import { dialogSecondaryButton } from "@/features/conflict/ConflictDialog";
 
@@ -65,6 +64,7 @@ export function CommitOperationDialog({
   onClose,
   onResult,
 }: CommitOperationDialogProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const activeRepoId = useUiStore((s) => s.activeRepoId);
   const setLastError = (error: AppError | null) =>
@@ -73,7 +73,7 @@ export function CommitOperationDialog({
     () => makeOperationTarget(repoId, kind, sourceOid),
     [repoId, kind, sourceOid],
   );
-  const label = operationKindLabel(kind);
+  const label = kind === "cherryPick" ? t("commitOp.cherryPick") : t("commitOp.revert");
 
   const [preview, setPreview] = useState<CommitOperationPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(true);
@@ -81,10 +81,7 @@ export function CommitOperationDialog({
   const [mainlineParent, setMainlineParent] = useState<number | null>(null);
   const [recordSource, setRecordSource] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [localError, setLocalError] = useState<{
-    view: CommitOperationErrorView;
-    error: AppError;
-  } | null>(null);
+  const [localError, setLocalError] = useState<AppError | null>(null);
 
   const seqRef = useRef(0);
   const submitGateRef = useRef(new SubmitGate());
@@ -115,7 +112,7 @@ export function CommitOperationDialog({
           return;
         }
         if (previous && !samePreviewDestination(previous, data)) {
-          throw new Error("The target branch or HEAD changed. Retry the preview and review the new target.");
+          throw new Error(translateCurrent("commitOp.destinationChangedError"));
         }
         setPreview(data);
         setMainlineParent(parent);
@@ -204,14 +201,17 @@ export function CommitOperationDialog({
   const blockers = useMemo(
     () =>
       preview
-        ? effectiveCommitOperationBlockers(preview, mainlineParent)
+        ? effectiveCommitOperationBlockers(preview, mainlineParent, t)
         : [],
-    [preview, mainlineParent],
+    [preview, mainlineParent, t],
   );
+  const localErrorView = localError
+    ? classifyCommitOperationError(localError, t)
+    : null;
   const canExecute = canSubmitCommitOperation(preview, mainlineParent, busy);
   const disabledReason =
     blockers.map((blocker) => blocker.message).join(" ") ||
-    (busy ? "Waiting for the current step to finish." : "");
+    (busy ? t("commitOp.waitingStep") : "");
 
   const handleCopySha = () => {
     const oid = preview?.sourceOid ?? sourceOid;
@@ -245,8 +245,7 @@ export function CommitOperationDialog({
       void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
     } catch (err) {
       const error = normalizeAppError(err);
-      const view = classifyCommitOperationError(error);
-      setLocalError({ view, error });
+      setLocalError(error);
       // Git may have changed the index or started a sequencer even on failure.
       void refreshRelatedWorktrees(queryClient, repoId, true);
       void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
@@ -290,7 +289,7 @@ export function CommitOperationDialog({
               ) : (
                 <RotateCcw className="h-4 w-4 shrink-0 text-danger-icon" />
               )}
-              {label} commit
+              {t("commitOp.title", { operation: label })}
               {preview && (
                 <span className="font-mono text-caption font-normal text-text-muted">
                   {preview.sourceShortOid}
@@ -299,15 +298,15 @@ export function CommitOperationDialog({
             </h2>
             <p className="mt-1 text-caption text-text-muted">
               {kind === "cherryPick"
-                ? "Apply the selected commit's changes as a new commit on the current branch."
-                : "Create a new commit that reverses the selected commit's changes."}
+                ? t("commitOp.cherryPickSubtitle")
+                : t("commitOp.revertSubtitle")}
             </p>
           </div>
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            aria-label={`Close ${label} dialog`}
+            aria-label={t("commitOp.closeAria", { operation: label })}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -318,7 +317,7 @@ export function CommitOperationDialog({
           {previewLoading && !preview ? (
             <div className="flex items-center justify-center gap-2 py-10 text-xs text-text-muted">
               <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-              Loading commit details...
+              {t("commitOp.loadingPreview")}
             </div>
           ) : previewError ? (
             <div className="space-y-3 py-4">
@@ -326,7 +325,7 @@ export function CommitOperationDialog({
                 role="alert"
                 className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-danger-text"
               >
-                <p className="font-medium">Unable to preview this commit</p>
+                <p className="font-medium">{t("commitOp.previewFailedTitle")}</p>
                 <p className="mt-0.5 text-caption">{previewError}</p>
               </div>
               <div className="flex justify-center">
@@ -335,16 +334,16 @@ export function CommitOperationDialog({
                   onClick={() => void loadPreview()}
                   className={dialogSecondaryButton}
                 >
-                  Retry Preview
+                  {t("commitOp.retryPreview")}
                 </button>
               </div>
             </div>
           ) : preview ? (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <InfoCell label="Operation" value={label} />
+                <InfoCell label={t("commitOp.operation")} value={label} />
                 <InfoCell
-                  label="Target branch"
+                  label={t("commitOp.targetBranch")}
                   value={
                     preview.targetBranch ? (
                       <span className="inline-flex items-center gap-1 text-accent-text">
@@ -352,20 +351,20 @@ export function CommitOperationDialog({
                         {preview.targetBranch}
                       </span>
                     ) : (
-                      "Detached HEAD"
+                      t("common.detachedHead")
                     )
                   }
                 />
                 <InfoCell
-                  label="Current HEAD"
+                  label={t("commitOp.currentHead")}
                   value={
                     <span className="font-mono" title={preview.targetHeadOid ?? undefined}>
-                      {preview.targetHeadShortOid ?? "unborn"}
+                      {preview.targetHeadShortOid ?? t("common.unborn")}
                     </span>
                   }
                 />
                 <InfoCell
-                  label="Author"
+                  label={t("commitOp.author")}
                   value={
                     <span title={`${preview.sourceAuthorName} <${preview.sourceAuthorEmail}>`}>
                       {preview.sourceAuthorName}
@@ -373,17 +372,17 @@ export function CommitOperationDialog({
                   }
                 />
                 <InfoCell
-                  label="Commit time"
+                  label={t("commitOp.commitTime")}
                   value={formatExactDate(preview.sourceCommitTime)}
                 />
                 <InfoCell
-                  label="Commit type"
+                  label={t("commitOp.commitType")}
                   value={
                     preview.isMerge
-                      ? "Merge commit"
+                      ? t("commitOp.typeMerge")
                       : preview.isRoot
-                        ? "Root commit"
-                        : "Regular commit"
+                        ? t("commitOp.typeRoot")
+                        : t("commitOp.typeRegular")
                   }
                 />
               </div>
@@ -392,10 +391,10 @@ export function CommitOperationDialog({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-micro font-semibold tracking-wider text-text-faint uppercase">
-                      Source commit
+                      {t("commitOp.sourceCommit")}
                     </div>
                     <p className="mt-1 text-sm font-medium break-words text-text-strong">
-                      {preview.sourceSubject || "(no commit message)"}
+                      {preview.sourceSubject || t("common.noCommitMessage")}
                     </p>
                     <p className="mt-1 text-caption text-text-muted">
                       {preview.sourceAuthorName}{" "}
@@ -407,7 +406,7 @@ export function CommitOperationDialog({
                   <button
                     type="button"
                     onClick={handleCopySha}
-                    title="Copy full commit SHA"
+                    title={t("commitOp.copyFullSha")}
                     className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 font-mono text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
                   >
                     <Copy className="h-3 w-3" />
@@ -415,7 +414,7 @@ export function CommitOperationDialog({
                   </button>
                 </div>
                 <div className="mt-2 flex items-center gap-1.5 text-micro text-text-faint">
-                  <span className="shrink-0">Full SHA</span>
+                  <span className="shrink-0">{t("commitOp.fullSha")}</span>
                   <code
                     className="min-w-0 flex-1 break-all font-mono text-text-muted"
                     title={preview.sourceOid}
@@ -429,18 +428,16 @@ export function CommitOperationDialog({
                 <fieldset className="rounded-md border border-warning-border bg-warning-soft p-3">
                   <legend className="flex items-center gap-1.5 px-1 text-caption font-semibold text-warning-text">
                     <GitMerge className="h-3.5 w-3.5 text-warning-icon" />
-                    Mainline Parent
+                    {t("commitOp.mainlineParent")}
                   </legend>
                   <p className="text-caption leading-5 text-warning-text">
-                    This is a merge commit with {preview.parents.length} parents. Git needs
-                    to know which parent is the mainline:{" "}
                     {kind === "cherryPick"
-                      ? "the changes brought in from the other parent(s) are applied."
-                      : "the changes introduced relative to this parent are reverted."}
+                      ? t("commitOp.mainlineCherryPickExplain", { count: preview.parents.length })
+                      : t("commitOp.mainlineRevertExplain", { count: preview.parents.length })}
                   </p>
                   <div
                     role="radiogroup"
-                    aria-label="Mainline parent"
+                    aria-label={t("commitOp.mainlineParent")}
                     className="mt-2 space-y-1.5"
                   >
                     {preview.parents.map((parent) => {
@@ -466,7 +463,7 @@ export function CommitOperationDialog({
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-1.5">
                               <span className="font-semibold text-text-strong">
-                                Parent {parent.number}
+                                {t("commitOp.parentLabel", { number: parent.number })}
                               </span>
                               <span className="font-mono text-caption text-text-muted">
                                 {parent.shortOid}
@@ -481,7 +478,7 @@ export function CommitOperationDialog({
                               ))}
                             </span>
                             <span className="mt-0.5 block truncate text-caption text-text-secondary">
-                              {parent.subject || "(no commit message)"}
+                              {parent.subject || t("common.noCommitMessage")}
                             </span>
                           </span>
                         </label>
@@ -491,15 +488,12 @@ export function CommitOperationDialog({
                   {!mainlineParent && (
                     <p className="mt-2 flex items-center gap-1.5 text-caption text-warning-text">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
-                      Select a mainline parent to continue.
+                      {t("commitOp.selectMainlinePrompt")}
                     </p>
                   )}
                   {kind === "revert" && (
                     <p className="mt-2 rounded border border-danger-border bg-danger-soft px-2.5 py-2 text-caption leading-5 text-danger-text">
-                      Reverting a merge commit can affect future merges of the same
-                      branch: Git records a revert against the selected mainline parent
-                      and may reapply the reverted changes when the branch is merged
-                      again, unless you revert the revert or resolve the conflict.
+                      {t("commitOp.revertMergeWarning")}
                     </p>
                   )}
                 </fieldset>
@@ -510,8 +504,7 @@ export function CommitOperationDialog({
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 font-medium text-text">
                       <FileText className="h-3.5 w-3.5 text-text-muted" />
-                      {preview.changedFiles.length} changed file
-                      {preview.changedFiles.length === 1 ? "" : "s"}
+                      {t("commitOp.changedFilesCount", { count: preview.changedFiles.length })}
                     </span>
                     <span className="font-mono text-caption">
                       {preview.changedFiles.length > 0 ? (
@@ -520,7 +513,7 @@ export function CommitOperationDialog({
                           <span className="text-diff-del-sign">-{preview.deletions}</span>
                         </>
                       ) : (
-                        <span className="text-text-faint">No changes</span>
+                        <span className="text-text-faint">{t("commitOp.noChanges")}</span>
                       )}
                     </span>
                   </div>
@@ -535,7 +528,7 @@ export function CommitOperationDialog({
                             {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
                           </span>
                           {file.isBinary ? (
-                            <span className="text-micro text-text-faint">binary</span>
+                            <span className="text-micro text-text-faint">{t("common.binary")}</span>
                           ) : (
                             <span className="shrink-0 font-mono text-micro">
                               {file.additions !== null && (
@@ -556,8 +549,7 @@ export function CommitOperationDialog({
               {preview.isRoot && (
                 <p className="flex items-start gap-2 rounded-md border border-border bg-surface px-3 py-2 text-caption text-text-secondary">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
-                  This is a root commit with no parents, so no mainline parent is
-                  required.
+                  {t("commitOp.rootCommitNote")}
                 </p>
               )}
 
@@ -572,12 +564,10 @@ export function CommitOperationDialog({
                   />
                   <span>
                     <span className="font-medium text-text-strong">
-                      Record source commit in message (-x)
+                      {t("commitOp.recordSourceLabel")}
                     </span>
                     <span className="mt-0.5 block text-text-muted">
-                      Appends “(cherry picked from commit{" "}
-                      <span className="font-mono">{preview.sourceOid.slice(0, 7)}</span>…)” to
-                      the new commit message.
+                      {t("commitOp.recordSourceDesc", { sha: preview.sourceOid.slice(0, 7) })}
                     </span>
                   </span>
                 </label>
@@ -586,42 +576,38 @@ export function CommitOperationDialog({
               <div className="rounded-md border border-border bg-surface px-3 py-2 text-caption leading-5 text-text-secondary">
                 {kind === "cherryPick" ? (
                   <p>
-                    A new commit will be created on{" "}
-                    <span className="font-semibold text-text-strong">
-                      {preview.targetBranch ?? "the current branch"}
-                    </span>{" "}
-                    above <span className="font-mono">{preview.targetHeadShortOid ?? "HEAD"}</span>.
-                    The source commit and its branch stay unchanged.
-                    {preview.isMerge && " Only the changes relative to the selected mainline parent are applied."}
+                    {t("commitOp.cherryPickImpact", {
+                      branch: preview.targetBranch ?? t("commitOp.currentBranchFallback"),
+                      head: preview.targetHeadShortOid ?? "HEAD",
+                    })}
+                    {preview.isMerge ? ` ${t("commitOp.mergeImpactSuffixCherryPick")}` : ""}
                   </p>
                 ) : (
                   <p>
-                    A new reverse commit will be created on{" "}
-                    <span className="font-semibold text-text-strong">
-                      {preview.targetBranch ?? "the current branch"}
-                    </span>{" "}
-                    above <span className="font-mono">{preview.targetHeadShortOid ?? "HEAD"}</span>.
-                    The original commit and earlier history are preserved.
-                    {preview.isMerge && " Only the changes relative to the selected mainline parent are reverted."}
+                    {t("commitOp.revertImpact", {
+                      branch: preview.targetBranch ?? t("commitOp.currentBranchFallback"),
+                      head: preview.targetHeadShortOid ?? "HEAD",
+                    })}
+                    {preview.isMerge ? ` ${t("commitOp.mergeImpactSuffixRevert")}` : ""}
                   </p>
                 )}
               </div>
 
-              {localError && (
+              {localError && localErrorView && (
                 <div
                   role="alert"
                   className={`rounded-md border px-3 py-2 text-caption ${
-                    localError.view.kind === "stalePreview" ||
-                    localError.view.kind === "blocked"
+                    localErrorView.kind === "stalePreview" ||
+                    localErrorView.kind === "blocked"
                       ? "border-warning-border bg-warning-soft text-warning-text"
                       : "border-danger-border bg-danger-soft text-danger-text"
                   }`}
                 >
-                  <p className="font-semibold">{localError.view.title}</p>
-                  <p className="mt-0.5">{localError.view.message}</p>
-                  {localError.error.command && (
+                  <p className="font-semibold">{localErrorView.title}</p>
+                  <p className="mt-0.5">{localErrorView.message}</p>
+                  {localError.command && (
                     <p className="mt-1 truncate font-mono text-micro opacity-80">
-                      $ {localError.error.command}
+                      $ {localError.command}
                     </p>
                   )}
                 </div>
@@ -634,7 +620,7 @@ export function CommitOperationDialog({
                 >
                   <p className="flex items-center gap-1.5 font-semibold text-warning-text">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
-                    This operation is currently blocked
+                    {t("commitOp.blockedTitle")}
                   </p>
                   <ul className="mt-1 space-y-0.5">
                     {blockers.map((blocker) => (
@@ -655,19 +641,21 @@ export function CommitOperationDialog({
             {previewLoading ? (
               <span className="inline-flex items-center gap-1.5 text-text-muted">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
-                Checking repository state...
+                {t("commitOp.checkingState")}
               </span>
             ) : !hasPreview ? (
-              <span className="text-text-faint">No commit preview available.</span>
+              <span className="text-text-faint">{t("commitOp.noPreview")}</span>
             ) : blockers.length > 0 ? (
-              <span className="text-warning-text">Resolve the items above to continue.</span>
+              <span className="text-warning-text">{t("commitOp.resolveBlockersHint")}</span>
             ) : (
               <span className="text-text-muted">
-                Ready to {kind === "cherryPick" ? "cherry-pick" : "revert"} onto{" "}
-                <span className="font-mono text-text-secondary">
-                  {preview?.targetBranch ?? "current branch"}
-                </span>
-                .
+                {kind === "cherryPick"
+                  ? t("commitOp.readyToCherryPick", {
+                      branch: preview?.targetBranch ?? t("commitOp.currentBranchFallback"),
+                    })
+                  : t("commitOp.readyToRevert", {
+                      branch: preview?.targetBranch ?? t("commitOp.currentBranchFallback"),
+                    })}
               </span>
             )}
           </div>
@@ -678,7 +666,7 @@ export function CommitOperationDialog({
               onClick={onClose}
               className={dialogSecondaryButton}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -692,7 +680,11 @@ export function CommitOperationDialog({
               ) : (
                 <Check className="h-3.5 w-3.5" />
               )}
-              {submitting ? (kind === "cherryPick" ? "Cherry-picking..." : "Reverting...") : label}
+              {submitting
+                ? kind === "cherryPick"
+                  ? t("commitOp.cherryPicking")
+                  : t("commitOp.reverting")
+                : label}
             </button>
           </div>
         </footer>

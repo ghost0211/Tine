@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { t } from "@/i18n";
 import { ipc, normalizeAppError } from "./ipc";
 import type {
   RebaseStateResponse,
@@ -144,8 +145,8 @@ export function useRepoWatch(repoId: string | null) {
         );
         warn(
           refreshKey
-            ? `Automatic file watching unavailable. Press ${refreshKey} to refresh.`
-            : "Automatic file watching unavailable. Use Refresh to update manually.",
+            ? t("repoWatch.unavailableWithShortcut", { shortcut: refreshKey })
+            : t("repoWatch.unavailableManual"),
         );
       },
     );

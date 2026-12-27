@@ -1,4 +1,5 @@
 import { guardConflictLeave } from "@/features/conflict/conflictGuard";
+import { t } from "@/i18n";
 import { ipc } from "@/lib/ipc";
 import type { AppError, CommitFileChange, StatusEntry } from "@/lib/types";
 import {
@@ -74,17 +75,17 @@ export function startChangesFileHistory(
   const headOid = findRepoHeadOid(repoId);
   const access = resolveChangesHistoryAccess(entry, section, headOid !== null);
   if (!access.enabled || !access.queryPath) {
-    unavailable(access.reason ?? "File history is unavailable for this file.");
+    unavailable(access.reason ?? t("changes.disabled.historyUnavailable"));
     return false;
   }
   if (!headOid) {
-    unavailable("The repository has no commits yet.");
+    unavailable(t("history.access.noCommits"));
     return false;
   }
   if (mode === "blame") {
     const blameAccess = resolveChangesBlameAccess(entry, section, true);
     if (!blameAccess.enabled) {
-      unavailable(blameAccess.reason ?? "Blame is unavailable for this file.");
+      unavailable(blameAccess.reason ?? t("changes.disabled.blameUnavailable"));
       return false;
     }
   }
@@ -114,13 +115,13 @@ export function startCommitFileHistory(
   const headOid = findRepoHeadOid(repoId);
   const startHead = mode === "historyHead";
   if (startHead && !headOid) {
-    unavailable("The repository has no commits yet.");
+    unavailable(t("history.access.noCommits"));
     return false;
   }
   if (mode === "blame") {
     const blameAccess = resolveCommitBlameAccess(file);
     if (!blameAccess.enabled) {
-      unavailable(blameAccess.reason ?? "Blame is unavailable for this file.");
+      unavailable(blameAccess.reason ?? t("changes.disabled.blameUnavailable"));
       return false;
     }
   }
@@ -213,7 +214,7 @@ export function switchHistoryToHead(repoId: string): boolean {
   if (!workspace || workspace.repoId !== repoId) return false;
   const headOid = findRepoHeadOid(repoId);
   if (!headOid) {
-    unavailable("The repository has no commits yet.");
+    unavailable(t("history.access.noCommits"));
     return false;
   }
   openWorkspace({

@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/i18n";
 import type { FavoriteRepoRecord } from "@/lib/types";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -41,6 +42,8 @@ function FavoriteRow({
   onMove: (path: string, groupId: string | null) => void;
   onRemove: (path: string) => void;
 }) {
+  const { t } = useI18n();
+  const repoLabel = favorite.name || favorite.path;
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs">
       <FolderGit2
@@ -53,13 +56,13 @@ function FavoriteRow({
           </span>
           {isOpen && (
             <span className="rounded border border-accent-border bg-accent-soft px-1 text-[9px] text-accent-text">
-              Open
+              {t("quickSwitcher.badgeOpen")}
             </span>
           )}
           {missing && (
             <span className="inline-flex items-center gap-0.5 rounded border border-danger-border bg-danger-soft px-1 text-[9px] text-danger-text">
               <AlertTriangle className="h-2.5 w-2.5" />
-              Unavailable
+              {t("common.unavailable")}
             </span>
           )}
         </div>
@@ -71,14 +74,14 @@ function FavoriteRow({
         </div>
       </div>
       <select
-        aria-label={`Group for ${favorite.name}`}
+        aria-label={t("repoManager.groupSelectAria", { name: repoLabel })}
         value={groupId ?? ""}
         onChange={(event) =>
           onMove(favorite.path, event.target.value || null)
         }
         className="rounded border border-input-border bg-input-bg px-1.5 py-1 text-caption text-text outline-none focus:border-focus-ring"
       >
-        <option value="">Ungrouped</option>
+        <option value="">{t("repoManager.ungrouped")}</option>
         {groups.map((group) => (
           <option key={group.id} value={group.id}>
             {group.name}
@@ -90,13 +93,13 @@ function FavoriteRow({
         onClick={() => onOpen(favorite.path)}
         className="rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:border-accent-border hover:bg-control-hover hover:text-text-strong"
       >
-        Open
+        {t("common.open")}
       </button>
       <button
         type="button"
         onClick={() => onRemove(favorite.path)}
-        title="Remove from Favorites (does not delete files)"
-        aria-label={`Remove ${favorite.name} from favorites`}
+        title={t("repoManager.removeFromFavoritesTitle")}
+        aria-label={t("welcome.removeFavoriteAria", { name: repoLabel })}
         className="rounded p-1 text-text-faint hover:bg-danger-soft hover:text-danger-icon"
       >
         <StarOff className="h-3.5 w-3.5" />
@@ -109,6 +112,7 @@ export function RepoManagerDialog({
   onClose,
   onOpenPath,
 }: RepoManagerDialogProps) {
+  const { t } = useI18n();
   const config = useRepoConfigStore((s) => s.config);
   const missingPaths = useRepoConfigStore((s) => s.missingPaths);
   const openRepos = useUiStore((s) => s.openRepos);
@@ -157,7 +161,7 @@ export function RepoManagerDialog({
     if (!name) return;
     const group = useRepoConfigStore.getState().createGroup(name);
     if (!group) {
-      setError(`A group named "${name}" already exists.`);
+      setError(t("repoManager.groupExistsError", { name }));
       return;
     }
     setNewGroupName("");
@@ -184,21 +188,22 @@ export function RepoManagerDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Repository manager"
+        aria-label={t("repoManager.dialogAria")}
         className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
       >
         <header className="flex shrink-0 items-center justify-between border-b border-border bg-chrome px-4 py-3">
           <div>
-            <h2 className="text-sm font-semibold text-text-strong">Repositories</h2>
+            <h2 className="text-sm font-semibold text-text-strong">
+              {t("repoManager.title")}
+            </h2>
             <p className="mt-0.5 text-caption text-text-faint">
-              Recent repositories, favorites and groups. Removing entries only
-              changes Tine&apos;s configuration — files on disk are never deleted.
+              {t("repoManager.subtitle")}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close repository manager"
+            aria-label={t("repoManager.closeAria")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X className="h-4 w-4" />
@@ -215,7 +220,7 @@ export function RepoManagerDialog({
                 onClick={() => setError(null)}
                 className="rounded px-1 hover:bg-hover"
               >
-                Dismiss
+                {t("common.dismiss")}
               </button>
             </div>
           )}
@@ -233,11 +238,10 @@ export function RepoManagerDialog({
             />
             <span>
               <span className="block font-medium text-text-strong">
-                Restore workspace on startup
+                {t("repoManager.restoreTitle")}
               </span>
               <span className="mt-0.5 block text-caption text-text-faint">
-                Reopen tabs in their saved order and restore the active repository.
-                No Fetch or write operation runs automatically.
+                {t("repoManager.restoreDescription")}
               </span>
             </span>
           </label>
@@ -246,12 +250,12 @@ export function RepoManagerDialog({
             <div className="mb-2 flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-caption font-semibold tracking-wider text-text-muted uppercase">
                 <Clock className="h-3.5 w-3.5" />
-                Recent repositories ({config.recent.length})
+                {t("repoManager.recentHeading", { count: config.recent.length })}
               </h3>
             </div>
             {config.recent.length === 0 ? (
               <p className="rounded-md border border-dashed border-border px-3 py-3 text-caption text-text-faint">
-                No recent repositories yet. Open a local Git repository to add it here.
+                {t("repoManager.noRecent")}
               </p>
             ) : (
               <ul className="space-y-1">
@@ -260,6 +264,7 @@ export function RepoManagerDialog({
                     (item) => item.path === entry.path,
                   );
                   const missing = missingSet.has(entry.path);
+                  const repoLabel = entry.name || entry.path;
                   return (
                     <li
                       key={entry.path}
@@ -271,17 +276,17 @@ export function RepoManagerDialog({
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate font-medium text-text-strong">
-                            {entry.name || entry.path}
+                            {repoLabel}
                           </span>
                           {missing && (
                             <span className="inline-flex items-center gap-0.5 rounded border border-danger-border bg-danger-soft px-1 text-[9px] text-danger-text">
                               <AlertTriangle className="h-2.5 w-2.5" />
-                              Unavailable
+                              {t("common.unavailable")}
                             </span>
                           )}
                           {openPaths.has(entry.path) && (
                             <span className="rounded border border-accent-border bg-accent-soft px-1 text-[9px] text-accent-text">
-                              Open
+                              {t("quickSwitcher.badgeOpen")}
                             </span>
                           )}
                         </div>
@@ -297,27 +302,26 @@ export function RepoManagerDialog({
                         onClick={() => void openPath(entry.path)}
                         className="rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:border-accent-border hover:bg-control-hover hover:text-text-strong"
                       >
-                        Open
+                        {t("common.open")}
                       </button>
                       <button
                         type="button"
                         onClick={() =>
                           useRepoConfigStore
                             .getState()
-                            .toggleFavorite(
-                              entry.path,
-                              entry.name || entry.path,
-                            )
+                            .toggleFavorite(entry.path, repoLabel)
                         }
                         title={
                           favorite
-                            ? "Remove from Favorites"
-                            : "Add to Favorites"
+                            ? t("welcome.removeFromFavorites")
+                            : t("welcome.addToFavorites")
                         }
                         aria-label={
                           favorite
-                            ? `Remove ${entry.name ?? entry.path} from favorites`
-                            : `Add ${entry.name ?? entry.path} to favorites`
+                            ? t("welcome.removeFavoriteAria", {
+                                name: repoLabel,
+                              })
+                            : t("welcome.addFavoriteAria", { name: repoLabel })
                         }
                         className="rounded p-1 text-warning-icon hover:bg-warning-soft"
                       >
@@ -334,8 +338,10 @@ export function RepoManagerDialog({
                             .getState()
                             .removeRecent(entry.path)
                         }
-                        title="Remove from Recent (does not delete the repository)"
-                        aria-label={`Remove ${entry.name ?? entry.path} from recent`}
+                        title={t("repoManager.removeFromRecentTitle")}
+                        aria-label={t("welcome.removeRecentAria", {
+                          name: repoLabel,
+                        })}
                         className="rounded p-1 text-text-faint hover:bg-danger-soft hover:text-danger-icon"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -351,7 +357,7 @@ export function RepoManagerDialog({
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-caption font-semibold tracking-wider text-text-muted uppercase">
                 <Star className="h-3.5 w-3.5 text-warning-icon" />
-                Favorites &amp; groups
+                {t("repoManager.favoritesAndGroups")}
               </h3>
               <div className="flex items-center gap-1.5">
                 <input
@@ -363,8 +369,8 @@ export function RepoManagerDialog({
                       createGroup();
                     }
                   }}
-                  placeholder="New group name"
-                  aria-label="New favorite group name"
+                  placeholder={t("repoManager.newGroupPlaceholder")}
+                  aria-label={t("repoManager.newGroupAria")}
                   className="w-40 rounded border border-input-border bg-input-bg px-2 py-1 text-caption text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
                 />
                 <button
@@ -374,15 +380,14 @@ export function RepoManagerDialog({
                   className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:border-accent-border hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Plus className="h-3 w-3" />
-                  Add Group
+                  {t("repoManager.addGroup")}
                 </button>
               </div>
             </div>
 
             {config.favorites.length === 0 && config.groups.length === 0 ? (
               <p className="rounded-md border border-dashed border-border px-3 py-3 text-caption text-text-faint">
-                No favorites yet. Star a recent repository or use a tab&apos;s
-                context menu to add one.
+                {t("repoManager.noFavorites")}
               </p>
             ) : (
               <div className="space-y-3">
@@ -416,7 +421,7 @@ export function RepoManagerDialog({
                             <button
                               type="button"
                               onClick={() => saveGroupRename(group.id)}
-                              aria-label="Save group name"
+                              aria-label={t("repoManager.saveGroupNameAria")}
                               className="rounded p-1 text-accent-text hover:bg-hover"
                             >
                               <Check className="h-3.5 w-3.5" />
@@ -424,7 +429,7 @@ export function RepoManagerDialog({
                             <button
                               type="button"
                               onClick={() => setEditingGroupId(null)}
-                              aria-label="Cancel group rename"
+                              aria-label={t("repoManager.cancelGroupRenameAria")}
                               className="rounded p-1 text-text-muted hover:bg-hover"
                             >
                               <X className="h-3.5 w-3.5" />
@@ -444,8 +449,10 @@ export function RepoManagerDialog({
                                 setEditingGroupId(group.id);
                                 setEditingGroupName(group.name);
                               }}
-                              title="Rename group"
-                              aria-label={`Rename group ${group.name}`}
+                              title={t("repoManager.renameGroup")}
+                              aria-label={t("repoManager.renameGroupAria", {
+                                name: group.name,
+                              })}
                               className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
                             >
                               <Pencil className="h-3 w-3" />
@@ -457,8 +464,10 @@ export function RepoManagerDialog({
                                   .getState()
                                   .deleteGroup(group.id)
                               }
-                              title="Delete group (favorites move to Ungrouped)"
-                              aria-label={`Delete group ${group.name}`}
+                              title={t("repoManager.deleteGroupTitle")}
+                              aria-label={t("repoManager.deleteGroupAria", {
+                                name: group.name,
+                              })}
                               className="rounded p-1 text-text-faint hover:bg-danger-soft hover:text-danger-icon"
                             >
                               <Trash2 className="h-3 w-3" />
@@ -468,7 +477,7 @@ export function RepoManagerDialog({
                       </div>
                       {favorites.length === 0 ? (
                         <p className="px-1 py-1 text-micro text-text-faint italic">
-                          No repositories in this group
+                          {t("repoManager.noReposInGroup")}
                         </p>
                       ) : (
                         <ul className="space-y-1">
@@ -501,14 +510,14 @@ export function RepoManagerDialog({
 
                 <div className="rounded-lg border border-border bg-surface-subtle p-2">
                   <div className="mb-1.5 flex items-center gap-2 px-1 text-caption font-semibold text-text-muted">
-                    Ungrouped
+                    {t("repoManager.ungrouped")}
                     <span className="text-micro font-normal text-text-faint">
                       {(favoritesByGroup.get("") ?? []).length}
                     </span>
                   </div>
                   {(favoritesByGroup.get("") ?? []).length === 0 ? (
                     <p className="px-1 py-1 text-micro text-text-faint italic">
-                      No ungrouped favorites
+                      {t("repoManager.noUngroupedFavorites")}
                     </p>
                   ) : (
                     <ul className="space-y-1">
@@ -544,10 +553,10 @@ export function RepoManagerDialog({
         <footer className="flex shrink-0 items-center justify-between border-t border-border bg-chrome px-4 py-2.5">
           <span className="flex items-center gap-1.5 text-caption text-text-faint">
             <FolderOpen className="h-3.5 w-3.5" />
-            Missing paths are kept until you remove them from Tine&apos;s lists.
+            {t("repoManager.footerHint")}
           </span>
           <button type="button" onClick={onClose} className={dialogSecondaryButton}>
-            Close
+            {t("common.close")}
           </button>
         </footer>
       </div>

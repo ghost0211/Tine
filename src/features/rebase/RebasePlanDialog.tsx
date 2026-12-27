@@ -10,13 +10,14 @@ import {
   X,
 } from "lucide-react";
 import { type DragEvent, type KeyboardEvent, useMemo, useState } from "react";
+import { useI18n } from "@/i18n";
 import { refreshRepo } from "@/lib/repoRefresh";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { AppError, RebasePlan, RebasePlanEntry, RebaseTodoAction } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
 import {
   REBASE_ACTIONS,
-  REBASE_ACTION_META,
+  getRebaseActionMeta,
   moveEntry,
   planCounts,
   setEntryAction,
@@ -29,6 +30,7 @@ interface RebasePlanDialogProps {
 }
 
 export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const setLastError = (error: AppError | null) =>
     useUiStore.getState().setRepoError(repoId, error);
@@ -43,7 +45,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
   const [cancelling, setCancelling] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const validation = useMemo(() => validateRebasePlan(entries), [entries]);
+  const validation = useMemo(() => validateRebasePlan(entries, t), [entries, t]);
   const counts = useMemo(() => planCounts(entries), [entries]);
   const firstKeptIndex = useMemo(
     () => entries.findIndex((entry) => entry.action !== "drop"),
@@ -163,21 +165,21 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-3">
           <div className="min-w-0">
             <h2 id="rebase-plan-title" className="text-sm font-semibold text-text-strong">
-              Interactive Rebase Plan
+              {t("rebase.plan.title")}
             </h2>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-muted">
               <span className="rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 font-medium text-accent-text">
-                Branch: {plan.headBranch}
+                {t("rebase.plan.branch", { branch: plan.headBranch })}
               </span>
               <span>
-                Base:{" "}
+                {t("rebase.plan.base")}{" "}
                 <span className="font-mono text-text-secondary">{plan.baseShortOid}</span>{" "}
-                <span className="text-text-secondary">{plan.baseSubject || "(no subject)"}</span>
+                <span className="text-text-secondary">{plan.baseSubject || t("common.noSubject")}</span>
               </span>
               <span>
-                Rewriting{" "}
-                <span className="font-medium text-text">{entries.length}</span>{" "}
-                commit{entries.length === 1 ? "" : "s"} after base
+                {entries.length === 1
+                  ? t("rebase.plan.rewritingOne")
+                  : t("rebase.plan.rewritingMany", { count: entries.length })}
               </span>
             </div>
           </div>
@@ -185,7 +187,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
             type="button"
             onClick={() => void handleCancel()}
             disabled={busy}
-            aria-label="Cancel rebase plan"
+            aria-label={t("rebase.plan.cancelAria")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -195,12 +197,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           <div className="mb-3 flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-caption text-warning-text">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
-            <p>
-              Rewriting history creates new commit IDs after{" "}
-              <span className="font-mono">{plan.baseShortOid}</span>. Commits already pushed
-              to a shared branch will require a force-push from your terminal; Tine will
-              never force-push. Do not rebase commits others have based work on.
-            </p>
+            <p>{t("rebase.plan.warningRewrite", { sha: plan.baseShortOid })}</p>
           </div>
 
           {localError && (
@@ -215,25 +212,27 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
           {!confirming ? (
             <>
               <div className="mb-2 flex items-center justify-between text-caption text-text-muted">
-                <span>
-                  Drag rows or use <kbd className="rounded bg-surface-subtle px-1">Alt+↑/↓</kbd>{" "}
-                  to reorder. Git executes the plan from top to bottom; the top commit is
-                  applied first.
-                </span>
+                <span>{t("rebase.plan.reorderHint")}</span>
                 <span className="font-mono">
-                  {counts.pick} pick · {counts.reword} reword · {counts.edit} edit ·{" "}
-                  {counts.squash} squash · {counts.fixup} fixup · {counts.drop} drop
+                  {t("rebase.plan.countsSummary", {
+                    pick: counts.pick,
+                    reword: counts.reword,
+                    edit: counts.edit,
+                    squash: counts.squash,
+                    fixup: counts.fixup,
+                    drop: counts.drop,
+                  })}
                 </span>
               </div>
 
               {entries.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong py-10 text-xs text-text-faint">
-                  <p>No commits are included in this rebase range.</p>
+                  <p>{t("rebase.plan.noCommits")}</p>
                 </div>
               ) : (
-                <ul className="space-y-1" aria-label="Rebase plan commits">
+                <ul className="space-y-1" aria-label={t("rebase.plan.listAria")}>
                   {entries.map((entry, index) => {
-                    const meta = REBASE_ACTION_META[entry.action];
+                    const meta = getRebaseActionMeta(entry.action, t);
                     const isFirstKept = index === firstKeptIndex;
                     const invalidLeading =
                       isFirstKept &&
@@ -261,7 +260,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                       >
                         <span
                           className="cursor-grab text-text-faint group-hover:text-text-secondary"
-                          title="Drag to reorder"
+                          title={t("rebase.plan.dragTooltip")}
                           aria-hidden="true"
                         >
                           <GripVertical className="h-4 w-4" />
@@ -272,7 +271,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
 
                         <select
                           value={entry.action}
-                          aria-label={`Action for ${entry.shortOid}`}
+                          aria-label={t("rebase.plan.actionAria", { sha: entry.shortOid })}
                           onChange={(event) =>
                             changeAction(
                               entry.oid,
@@ -286,7 +285,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                               key={action}
                               value={action}
                             >
-                              {REBASE_ACTION_META[action].shortLabel}
+                              {getRebaseActionMeta(action, t).shortLabel}
                             </option>
                           ))}
                         </select>
@@ -304,24 +303,24 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                             }`}
                             title={entry.subject}
                           >
-                            {entry.subject || "(no commit message)"}
+                            {entry.subject || t("common.noCommitMessage")}
                           </div>
                           <div className="mt-0.5 flex items-center gap-1.5 text-micro">
                             <span className="text-text-faint">{meta.description}</span>
                             {(entry.action === "reword" || entry.action === "squash") && (
                               <span className="text-info-text">
-                                Message editor opens when Git reaches this step
+                                {t("rebase.plan.messageEditorHint")}
                               </span>
                             )}
                             {entry.action === "drop" && (
                               <span className="inline-flex items-center gap-1 font-medium text-danger-text">
                                 <AlertTriangle className="h-3 w-3" />
-                                Commit will be removed
+                                {t("rebase.plan.dropWarningInline")}
                               </span>
                             )}
                             {invalidLeading && (
                               <span className="font-medium text-danger-text">
-                                First kept commit cannot be squash/fixup
+                                {t("rebase.plan.invalidLeadingSquash")}
                               </span>
                             )}
                           </div>
@@ -332,8 +331,8 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                             type="button"
                             disabled={index === 0 || busy}
                             onClick={() => move(index, index - 1)}
-                            title="Move up (Alt+↑)"
-                            aria-label={`Move ${entry.shortOid} up`}
+                            title={t("rebase.plan.moveUp")}
+                            aria-label={t("rebase.plan.moveUpAria", { sha: entry.shortOid })}
                             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-30"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
@@ -342,8 +341,8 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                             type="button"
                             disabled={index === entries.length - 1 || busy}
                             onClick={() => move(index, index + 1)}
-                            title="Move down (Alt+↓)"
-                            aria-label={`Move ${entry.shortOid} down`}
+                            title={t("rebase.plan.moveDown")}
+                            aria-label={t("rebase.plan.moveDownAria", { sha: entry.shortOid })}
                             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-30"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
@@ -358,17 +357,17 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
           ) : (
             <div className="space-y-3">
               <h3 className="text-xs font-semibold tracking-wide text-text uppercase">
-                Confirm History Rewrite
+                {t("rebase.plan.confirmTitle")}
               </h3>
               <div className="grid grid-cols-3 gap-2 text-xs">
                 <div className="rounded-md border border-border bg-surface p-2.5">
-                  <div className="text-micro text-text-faint uppercase">Branch</div>
+                  <div className="text-micro text-text-faint uppercase">{t("rebase.plan.branchLabel")}</div>
                   <div className="mt-0.5 truncate font-medium text-text">
                     {plan.headBranch}
                   </div>
                 </div>
                 <div className="rounded-md border border-border bg-surface p-2.5">
-                  <div className="text-micro text-text-faint uppercase">Base commit</div>
+                  <div className="text-micro text-text-faint uppercase">{t("rebase.plan.baseCommitLabel")}</div>
                   <div className="mt-0.5 truncate font-mono text-text">
                     {plan.baseShortOid}{" "}
                     <span className="font-sans text-text-muted">
@@ -377,30 +376,33 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                   </div>
                 </div>
                 <div className="rounded-md border border-border bg-surface p-2.5">
-                  <div className="text-micro text-text-faint uppercase">Resulting commits</div>
+                  <div className="text-micro text-text-faint uppercase">{t("rebase.plan.resultingCommitsLabel")}</div>
                   <div className="mt-0.5 font-medium text-text">
-                    {validation.keptCount} kept · {validation.droppedCount} dropped
+                    {t("rebase.plan.resultingCommitsValue", {
+                      kept: validation.keptCount,
+                      dropped: validation.droppedCount,
+                    })}
                   </div>
                 </div>
               </div>
 
               <div className="rounded-md border border-border bg-surface p-3 text-caption text-text-secondary">
-                <p className="mb-1 font-semibold text-text">Planned actions</p>
+                <p className="mb-1 font-semibold text-text">{t("rebase.plan.plannedActions")}</p>
                 <p className="font-mono text-text-muted">
                   {REBASE_ACTIONS.map(
-                    (action) => `${counts[action]} ${REBASE_ACTION_META[action].shortLabel}`,
+                    (action) => `${counts[action]} ${getRebaseActionMeta(action, t).shortLabel}`,
                   ).join(" · ")}
                 </p>
                 {counts.edit > 0 && (
                   <p className="mt-1.5 text-purple-text">
-                    {counts.edit} edit pause{counts.edit === 1 ? "" : "s"} will stop the
-                    rebase so you can amend before continuing.
+                    {counts.edit === 1
+                      ? t("rebase.plan.editPauseOne")
+                      : t("rebase.plan.editPauseMany", { count: counts.edit })}
                   </p>
                 )}
                 {(counts.reword > 0 || counts.squash > 0) && (
                   <p className="mt-1 text-info-text">
-                    The built-in commit message editor will open for reword and squash
-                    steps.
+                    {t("rebase.plan.rewordSquashNote")}
                   </p>
                 )}
               </div>
@@ -409,8 +411,9 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                 <div className="rounded-md border border-danger-border bg-danger-soft p-3 text-caption text-danger-text">
                   <p className="flex items-center gap-1.5 font-semibold text-danger-text">
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    {droppedEntries.length} commit
-                    {droppedEntries.length === 1 ? "" : "s"} will be dropped
+                    {droppedEntries.length === 1
+                      ? t("rebase.plan.willBeDroppedOne")
+                      : t("rebase.plan.willBeDroppedMany", { count: droppedEntries.length })}
                   </p>
                   <ul className="mt-1.5 space-y-0.5 font-mono text-caption text-danger-text/90">
                     {droppedEntries.map((entry) => (
@@ -448,10 +451,10 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                   className="mt-0.5 h-3.5 w-3.5 accent-accent"
                 />
                 <span>
-                  I understand this rewrites the history of{" "}
-                  <span className="font-semibold text-text-strong">{plan.headBranch}</span>{" "}
-                  after <span className="font-mono">{plan.baseShortOid}</span>. Tine
-                  will not force-push automatically.
+                  {t("rebase.plan.confirmCheckbox", {
+                    branch: plan.headBranch,
+                    sha: plan.baseShortOid,
+                  })}
                 </span>
               </label>
             </div>
@@ -465,12 +468,15 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
             ) : validation.droppedCount > 0 ? (
               <span className="inline-flex items-center gap-1 text-warning-text">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {validation.droppedCount} commit
-                {validation.droppedCount === 1 ? "" : "s"} will be dropped
+                {validation.droppedCount === 1
+                  ? t("rebase.plan.willBeDroppedOne")
+                  : t("rebase.plan.willBeDroppedMany", { count: validation.droppedCount })}
               </span>
             ) : (
               <span className="text-text-muted">
-                Plan ready · {entries.length} commit{entries.length === 1 ? "" : "s"}
+                {entries.length === 1
+                  ? t("rebase.plan.planReadyOne")
+                  : t("rebase.plan.planReadyMany", { count: entries.length })}
               </span>
             )}
           </div>
@@ -482,7 +488,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
               className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover disabled:opacity-50"
             >
               {cancelling && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Cancel
+              {t("common.cancel")}
             </button>
             {confirming ? (
               <>
@@ -495,7 +501,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                   }}
                   className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover disabled:opacity-50"
                 >
-                  Back to Plan
+                  {t("rebase.plan.backToPlan")}
                 </button>
                 <button
                   type="button"
@@ -508,7 +514,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                   ) : (
                     <Check className="h-3.5 w-3.5" />
                   )}
-                  Confirm & Start Rebase
+                  {t("rebase.plan.confirmAndStart")}
                 </button>
               </>
             ) : (
@@ -521,7 +527,7 @@ export function RebasePlanDialog({ repoId, plan }: RebasePlanDialogProps) {
                 }}
                 className="rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
               >
-                Review & Start...
+                {t("rebase.plan.reviewAndStart")}
               </button>
             )}
           </div>

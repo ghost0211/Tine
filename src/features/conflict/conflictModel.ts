@@ -1,3 +1,4 @@
+import { t, type TranslateFn } from "@/i18n";
 import type {
   ConflictBlock,
   ConflictFile,
@@ -270,16 +271,19 @@ export function formatMode(mode: number | null | undefined): string {
   return mode.toString(8).padStart(6, "0");
 }
 
-export function describeEol(style: ConflictFile["worktreeEol"]["style"]): string {
+export function describeEol(
+  style: ConflictFile["worktreeEol"]["style"],
+  translate: TranslateFn = t,
+): string {
   switch (style) {
     case "lf":
-      return "LF";
+      return translate("conflict.eol.lf");
     case "crLf":
-      return "CRLF";
+      return translate("conflict.eol.crlf");
     case "mixed":
-      return "Mixed EOL";
+      return translate("conflict.eol.mixed");
     case "none":
-      return "No newline";
+      return translate("conflict.eol.none");
   }
 }
 
@@ -324,13 +328,16 @@ export function unresolvedConfirmationMessage(
   mapping: MergeDocument["mapping"],
   blocksLength: number,
   progress: ConflictProgress,
+  translate: TranslateFn = t,
 ): string {
   if (mapping === "manual") {
-    return `Conflict block mapping is unavailable for this file, and ${blocksLength} conflict block${blocksLength === 1 ? "" : "s"} exist in the merge stages. Save the current result and mark it resolved anyway?`;
+    return blocksLength === 1
+      ? translate("conflict.modal.unresolvedManualOne")
+      : translate("conflict.modal.unresolvedManualMany", { count: blocksLength });
   }
   return progress.remaining === 1
-    ? "1 conflict block is still unresolved. Save the current result and mark this file resolved anyway?"
-    : `${progress.remaining} conflict blocks are still unresolved. Save the current result and mark this file resolved anyway?`;
+    ? translate("conflict.modal.unresolvedOne")
+    : translate("conflict.modal.unresolvedMany", { count: progress.remaining });
 }
 
 export function blockById(
@@ -341,17 +348,20 @@ export function blockById(
   return (blocks as readonly BlockMeta[]).find((block) => block.id === id) ?? null;
 }
 
-export function parseChoiceLabel(choice: BlockChoice): string {
+export function parseChoiceLabel(
+  choice: BlockChoice,
+  translate: TranslateFn = t,
+): string {
   switch (choice) {
     case "ours":
-      return "Ours";
+      return translate("conflict.oursShort");
     case "theirs":
-      return "Theirs";
+      return translate("conflict.theirsShort");
     case "bothOursTheirs":
-      return "Both (Ours → Theirs)";
+      return translate("conflict.choice.bothOursTheirs");
     case "bothTheirsOurs":
-      return "Both (Theirs → Ours)";
+      return translate("conflict.choice.bothTheirsOurs");
     case "base":
-      return "Base";
+      return translate("conflict.base");
   }
 }

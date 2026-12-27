@@ -17,6 +17,7 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
+import { useI18n } from "@/i18n";
 import type { LineRange } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { computeLineStarts, offsetForLine } from "./conflictModel";
@@ -118,6 +119,7 @@ export function ConflictPane({
   onAccept,
   onScrollerReady,
 }: ConflictPaneProps) {
+  const { t } = useI18n();
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
   const codeFontFamily = useSettingsStore((s) => s.appearance.codeFontFamily);
   const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
@@ -234,7 +236,7 @@ export function ConflictPane({
             </span>
             {!present && (
               <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-micro text-text-muted">
-                Not present / deleted
+                {t("conflict.notPresent")}
               </span>
             )}
           </div>
@@ -260,7 +262,7 @@ export function ConflictPane({
         <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-xs text-text-faint italic">
-          This side does not have a file version (deleted / not added).
+          {t("conflict.absentPlaceholder")}
         </div>
       )}
     </section>

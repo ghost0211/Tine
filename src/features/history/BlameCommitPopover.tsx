@@ -7,6 +7,7 @@ import {
   User,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useI18n } from "@/i18n";
 import {
   formatBlameDateTime,
   previousBlameAvailability,
@@ -46,6 +47,7 @@ function ActionButton({
   busy?: boolean;
   onClick: () => void;
 }) {
+  const { t } = useI18n();
   const disabled = Boolean(disabledReason) || Boolean(busy);
   return (
     <button
@@ -68,7 +70,7 @@ function ActionButton({
       </span>
       <span className="min-w-0 flex-1">
         <span className={`block text-caption font-medium ${disabled ? "text-text-disabled" : "text-text-strong"}`}>
-          {busy ? "Resolving previous revision..." : label}
+          {busy ? t("blame.resolvingPrevious") : label}
         </span>
         {(disabled ? disabledReason : description) && (
           <span
@@ -99,14 +101,15 @@ export function BlameCommitPopover({
   onBlameHeadVersion,
   blameHeadLabel,
 }: BlameCommitPopoverProps) {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const [position, setPosition] = useState({ left: x, top: y });
-  const previous = previousBlameAvailability(row);
+  const previous = previousBlameAvailability(row, t);
   const commit = row.commit;
   const uncommitted = row.uncommitted || !commit;
-  const uncommittedReason = "Uncommitted lines do not belong to a commit.";
+  const uncommittedReason = t("blame.uncommittedReason");
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -163,7 +166,7 @@ export function BlameCommitPopover({
     <div
       ref={panelRef}
       role="menu"
-      aria-label="Blame line actions"
+      aria-label={t("blame.popoverAria")}
       style={{ left: position.left, top: position.top }}
       className="fixed z-[80] w-80 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(event) => event.preventDefault()}
@@ -172,16 +175,17 @@ export function BlameCommitPopover({
         <div className="border-b border-border px-3 py-2">
           <div className="flex items-center gap-1.5 text-caption font-semibold text-warning-text">
             <User className="h-3.5 w-3.5" />
-            Uncommitted Changes
+            {t("blame.uncommittedChanges")}
           </div>
           <p className="mt-1 text-caption text-text-muted">
-            This line is not part of any commit. Author, SHA and commit time are
-            intentionally not shown.
+            {t("blame.uncommittedExplain")}
           </p>
           <div className="mt-1.5 space-y-0.5 font-mono text-micro text-text-muted">
-            <div className="break-all">Path: {row.origin?.path ?? ""}</div>
-            <div>Original line: {row.line.originalLineNo}</div>
-            <div>Current line: {row.line.finalLineNo}</div>
+            <div className="break-all">
+              {t("blame.pathLabel", { path: row.origin?.path ?? "" })}
+            </div>
+            <div>{t("blame.originalLine", { line: row.line.originalLineNo })}</div>
+            <div>{t("blame.currentLine", { line: row.line.finalLineNo })}</div>
           </div>
         </div>
       ) : (
@@ -190,7 +194,7 @@ export function BlameCommitPopover({
             {commit!.oid}
           </div>
           <div className="mt-0.5 text-xs font-medium text-text-strong">
-            {commit!.summary || "(no commit message)"}
+            {commit!.summary || t("common.noCommitMessage")}
           </div>
           <div className="mt-1 space-y-0.5 text-caption text-text-muted">
             <div className="break-all">
@@ -201,11 +205,11 @@ export function BlameCommitPopover({
               {formatBlameDateTime(commit!.authorTime)}
             </div>
             <div className="break-all font-mono text-micro text-text-faint">
-              Path at commit: {row.origin?.path ?? ""}
+              {t("blame.pathAtCommit", { path: row.origin?.path ?? "" })}
             </div>
             <div className="font-mono text-micro text-text-faint">
-              Original line: {row.line.originalLineNo} · Current line:{" "}
-              {row.line.finalLineNo}
+              {t("blame.originalLine", { line: row.line.originalLineNo })} ·{" "}
+              {t("blame.currentLine", { line: row.line.finalLineNo })}
             </div>
           </div>
         </div>
@@ -214,13 +218,13 @@ export function BlameCommitPopover({
       <div className="border-b border-border">
         <ActionButton
           icon={<Copy className="h-3.5 w-3.5" />}
-          label="Copy Line"
-          description={row.line.content || "(empty line)"}
+          label={t("blame.copyLine")}
+          description={row.line.content || t("common.emptyLine")}
           onClick={() => onCopyLine(row.line.content)}
         />
         <ActionButton
           icon={<Copy className="h-3.5 w-3.5" />}
-          label="Copy Commit SHA"
+          label={t("blame.copyCommitSha")}
           description={uncommitted ? undefined : commit!.oid}
           disabledReason={uncommitted ? uncommittedReason : null}
           onClick={() => onCopySha(commit!.oid)}
@@ -229,31 +233,34 @@ export function BlameCommitPopover({
       <div className="border-b border-border">
         <ActionButton
           icon={<ExternalLink className="h-3.5 w-3.5" />}
-          label="Show Commit"
-          description="Jump to this commit in Commit History"
+          label={t("blame.showCommit")}
+          description={t("blame.showCommitDesc")}
           disabledReason={uncommitted ? uncommittedReason : null}
           onClick={() => onShowCommit(commit!.oid)}
         />
         <ActionButton
           icon={<HistoryIcon className="h-3.5 w-3.5" />}
-          label="Show File History"
-          description="Select this origin commit in File History"
+          label={t("blame.showFileHistory")}
+          description={t("blame.showFileHistoryDesc")}
           disabledReason={uncommitted ? uncommittedReason : null}
           onClick={() => onShowFileHistory(row)}
         />
         <ActionButton
           icon={<FileDiff className="h-3.5 w-3.5" />}
-          label="Show Changes"
-          description="View this commit's diff for the file"
+          label={t("blame.showChanges")}
+          description={t("blame.showChangesDesc")}
           disabledReason={uncommitted ? uncommittedReason : null}
           onClick={() => onShowChanges(row)}
         />
         <ActionButton
           icon={<RotateCcw className="h-3.5 w-3.5" />}
-          label="Blame Previous Revision"
+          label={t("blame.previousRevision")}
           description={
             row.origin?.previous
-              ? `Open ${row.origin.previous.oid.slice(0, 7)} · ${row.origin.previous.path}`
+              ? t("blame.previousRevisionDesc", {
+                  sha: row.origin.previous.oid.slice(0, 7),
+                  path: row.origin.previous.path,
+                })
               : undefined
           }
           disabledReason={previous.reason}
@@ -263,15 +270,19 @@ export function BlameCommitPopover({
         {uncommitted && onBlameHeadVersion && (
           <ActionButton
             icon={<HistoryIcon className="h-3.5 w-3.5" />}
-            label={`View ${blameHeadLabel ?? "HEAD"} Version`}
-            description="Blame the committed file instead of uncommitted working tree lines"
+            label={t("blame.viewVersion", { ref: blameHeadLabel ?? "HEAD" })}
+            description={t("blame.viewVersionDesc")}
             onClick={onBlameHeadVersion}
           />
         )}
       </div>
       <div className="px-3 py-1.5 font-mono text-micro text-text-faint">
-        Line {row.line.finalLineNo}
-        {row.line.eol === "\r\n" ? " · CRLF" : row.line.eol === "" ? " · no trailing newline" : ""}
+        {t("blame.lineStatus", { line: row.line.finalLineNo })}
+        {row.line.eol === "\r\n"
+          ? " · CRLF"
+          : row.line.eol === ""
+            ? ` · ${t("blame.noTrailingNewline")}`
+            : ""}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useI18n } from "@/i18n";
 import type { ConflictFile } from "@/lib/types";
 import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import type { BlockStatus, ConflictModel } from "./conflictModel";
@@ -18,6 +19,7 @@ export function ConflictNavigator({
   activeBlockId,
   onSelect,
 }: ConflictNavigatorProps) {
+  const { t } = useI18n();
   const activeButton = useRef<HTMLButtonElement>(null);
   const nextShortcut = useCommandShortcutLabel("conflict.next");
   const prevShortcut = useCommandShortcutLabel("conflict.previous");
@@ -29,7 +31,7 @@ export function ConflictNavigator({
   return (
     <div className="flex shrink-0 overflow-x-auto whitespace-nowrap items-center gap-1.5 border-b border-border bg-chrome px-3 py-1.5">
       <span className="mr-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
-        Conflict blocks
+        {t("conflict.blocksLabel")}
       </span>
       {model.blocks.map((block) => {
         const mapped = block.initialFrom !== null && block.initialTo !== null;
@@ -40,8 +42,11 @@ export function ConflictNavigator({
         const active = block.id === activeBlockId;
         const unmapped = !mapped && !block.assumedResolved;
         const label = unmapped
-          ? `Block ${block.index + 1}: unmapped (edit directly or Reset to Merge)`
-          : `Block ${block.index + 1}: ${resolved ? "resolved" : "unresolved"}`;
+          ? t("conflict.blockUnmappedLabel", { index: block.index + 1 })
+          : t("conflict.blockStatusLabel", {
+              index: block.index + 1,
+              status: resolved ? t("conflict.resolved") : t("conflict.unresolved"),
+            });
         return (
           <button
             key={block.id}
@@ -67,9 +72,12 @@ export function ConflictNavigator({
       })}
       <span className="ml-auto hidden text-micro text-text-faint sm:inline">
         {model.manualMapping
-          ? "Mapping unavailable — raw result editing"
+          ? t("conflict.mappingUnavailable")
           : navHint
-            ? `${file.sources.operationLabel} · ${navHint} navigates unresolved blocks`
+            ? t("conflict.navHint", {
+                operation: file.sources.operationLabel,
+                shortcuts: navHint,
+              })
             : file.sources.operationLabel}
       </span>
     </div>

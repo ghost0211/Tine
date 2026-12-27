@@ -1,23 +1,32 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type { AppError, OpenedRepo, RefAction } from "@/lib/types";
 import { useUiStore } from "@/stores/uiStore";
-import { actionFromForm, titles } from "./actions";
+import { actionFromForm, refActionTitle } from "./actions";
 
-const description: Partial<Record<RefAction["kind"], string>> = {
-  switchBranch: "Git will stop if switching would overwrite local changes.",
-  trackBranch: "Create a local tracking branch and switch to it.",
-  deleteBranch: "Remove this local branch. Git will check that its work is merged.",
-  deleteTag: "Remove this local tag. This leaves tags on the server unchanged.",
-  renameTag:
-    "Only the local reference changes. Annotated tags keep their original name and signature inside the tag object.",
-  removeRemote:
-    "Remove this remote and its local tracking references. The server repository and local branches will remain.",
-  setRemoteUrl: "Replace the primary URL. Separately configured push URLs stay unchanged.",
-};
+const DESCRIPTION_KEYS = {
+  switchBranch: "refs.desc.switchBranch",
+  trackBranch: "refs.desc.trackBranch",
+  deleteBranch: "refs.desc.deleteBranch",
+  deleteTag: "refs.desc.deleteTag",
+  renameTag: "refs.desc.renameTag",
+  removeRemote: "refs.desc.removeRemote",
+  setRemoteUrl: "refs.desc.setRemoteUrl",
+} as const;
+
+function refActionDescription(
+  kind: RefAction["kind"],
+  translate: TranslateFn,
+): string | null {
+  if (kind in DESCRIPTION_KEYS) {
+    return translate(DESCRIPTION_KEYS[kind as keyof typeof DESCRIPTION_KEYS]);
+  }
+  return null;
+}
 const fieldStyle =
   "mt-1.5 block w-full rounded-md border border-input-border bg-input-bg px-3 py-2 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring";
 
@@ -32,10 +41,13 @@ export function RefDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const client = useQueryClient();
+  const { t } = useI18n();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const { repoId, info } = repo;
   const { kind } = action;
+  const title = refActionTitle(kind, t);
+  const desc = refActionDescription(kind, t);
   const rename = "newName" in action;
   const destructive = kind === "deleteBranch" || kind === "deleteTag" || kind === "removeRemote";
   const showName = rename || "target" in action || kind === "addRemote" || kind === "trackBranch";
@@ -96,11 +108,11 @@ export function RefDialog({
       <form onSubmit={submit} className="text-xs">
         <header className="flex items-center justify-between border-b border-border bg-chrome px-5 py-4">
           <h2 id="ref-title" className="text-sm font-semibold text-text-strong">
-            {titles[kind]}
+            {title}
           </h2>
           <button
             type="button"
-            aria-label="Close dialog"
+            aria-label={t("common.closeDialog")}
             disabled={pending}
             onClick={onClose}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
@@ -112,10 +124,14 @@ export function RefDialog({
           {subject && (
             <div className="break-all rounded-md border border-border bg-surface-subtle px-3 py-2 font-mono text-text-strong">{subject}</div>
           )}
-          {description[kind] && <p className="leading-5 text-text-muted">{description[kind]}</p>}
+          {desc && <p className="leading-5 text-text-muted">{desc}</p>}
           {showName && (
             <label className="block">
-              {rename ? "New name" : kind === "trackBranch" ? "Local branch name" : "Name"}
+              {rename
+                ? t("refs.field.newName")
+                : kind === "trackBranch"
+                  ? t("refs.field.localBranchName")
+                  : t("refs.field.name")}
               <input
                 className={fieldStyle}
                 name="name"
@@ -129,13 +145,17 @@ export function RefDialog({
           )}
           {target && (
             <label className="block">
-              Target
+              {t("refs.field.target")}
               <select name="target" defaultValue={target} className={fieldStyle}>
                 {info.headOid && (
-                  <option value="HEAD">HEAD · {info.headBranch ?? info.headOid.slice(0, 8)}</option>
+                  <option value="HEAD">
+                    {t("refs.field.targetHead", { ref: info.headBranch ?? info.headOid.slice(0, 8) })}
+                  </option>
                 )}
                 {target !== "HEAD" && (
-                  <option value={target}>Selected commit · {target.slice(0, 12)}</option>
+                  <option value={target}>
+                    {t("refs.field.targetSelectedCommit", { sha: target.slice(0, 12) })}
+                  </option>
                 )}
               </select>
             </label>
@@ -148,34 +168,34 @@ export function RefDialog({
                 name="switch"
                 defaultChecked={action.switch}
               />
-              Switch to the new branch
+              {t("refs.field.switchToNewBranch")}
             </label>
           )}
           {kind === "createTag" && (
             <label className="block">
-              Annotation (optional)
+              {t("refs.field.annotationOptional")}
               <textarea
                 name="message"
                 rows={3}
                 className={fieldStyle}
-                placeholder="Leave blank for a lightweight tag"
+                placeholder={t("refs.field.annotationPlaceholder")}
               />
             </label>
           )}
           {"url" in action && (
             <label className="block">
-              Remote URL
+              {t("refs.field.remoteUrl")}
               <input
                 className={fieldStyle}
                 name="url"
                 required
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="git@example.com:owner/repo.git"
+                placeholder={t("refs.field.remoteUrlPlaceholder")}
                 defaultValue={action.url}
               />
               <span className="mt-1.5 block text-caption text-text-muted">
-                Use SSH or a credential helper. Omit passwords and tokens.
+                {t("refs.field.remoteUrlHint")}
               </span>
             </label>
           )}
@@ -198,7 +218,7 @@ export function RefDialog({
             disabled={pending}
             className="rounded-md px-3 py-2 text-text-secondary hover:bg-hover hover:text-text-strong"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="submit"
@@ -210,7 +230,7 @@ export function RefDialog({
             }`}
           >
             {pending && <Loader2 size={14} className="animate-spin" />}
-            {titles[kind]}
+            {title}
           </button>
         </footer>
       </form>

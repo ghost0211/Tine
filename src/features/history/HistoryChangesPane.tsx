@@ -2,8 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { GitMerge, RotateCcw } from "lucide-react";
 import { useMemo } from "react";
 import { DiffViewer } from "@/features/diff/DiffViewer";
+import { useI18n } from "@/i18n";
 import { ipc } from "@/lib/ipc";
 import type { FileHistoryEntry, HistoricalFileDiffRequest } from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useHistoryStore } from "./historyStore";
 import {
   describeDiffComparison,
@@ -31,6 +33,9 @@ export function HistoryChangesPane({
   workspace,
   selectedEntry,
 }: HistoryChangesPaneProps) {
+  const { t } = useI18n();
+  const contextLines = useSettingsStore((s) => s.diff.contextLines);
+  const ignoreWhitespace = useSettingsStore((s) => s.diff.ignoreWhitespace);
   const patch = (updater: Partial<HistoryWorkspace>) => {
     useHistoryStore.getState().patch(repoId, workspace.id, updater);
   };
@@ -64,13 +69,19 @@ export function HistoryChangesPane({
             oldPath: target.oldPath ?? null,
             parentIndex: target.parentIndex ?? null,
             forceLarge,
+            contextLines,
+            ignoreWhitespace,
           }
         : null,
-    [target, forceLarge],
+    [target, forceLarge, contextLines, ignoreWhitespace],
   );
 
   const query = useQuery({
-    queryKey: historicalDiffQueryKey(repoId, request ?? EMPTY_REQUEST),
+    queryKey: [
+      ...historicalDiffQueryKey(repoId, request ?? EMPTY_REQUEST),
+      contextLines,
+      ignoreWhitespace,
+    ],
     queryFn: ({ signal }) =>
       ipc.getHistoricalFileDiff(repoId, request!, signal),
     enabled: Boolean(request) && ipc.isDesktop(),
@@ -81,7 +92,7 @@ export function HistoryChangesPane({
   if (!target) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-xs text-text-faint">
-        Select a commit in File History to view its changes.
+        {t("history.changes.selectCommit")}
       </div>
     );
   }
@@ -113,7 +124,10 @@ export function HistoryChangesPane({
       {override && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-info-border bg-info-soft px-3 py-1 text-caption text-info-text">
           <span className="min-w-0 truncate">
-            Showing changes for commit {override.oid.slice(0, 7)} · {pathLabel}
+            {t("history.changes.showingOverride", {
+              sha: override.oid.slice(0, 7),
+              path: pathLabel,
+            })}
           </span>
           <button
             type="button"
@@ -121,28 +135,31 @@ export function HistoryChangesPane({
             className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
           >
             <RotateCcw className="h-3 w-3" />
-            Back to selected entry
+            {t("history.changes.backToSelected")}
           </button>
         </div>
       )}
       {data?.isMerge && parentCount > 1 && (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-subtle px-3 py-1 text-caption text-text-muted">
           <GitMerge className="h-3.5 w-3.5 shrink-0 text-info-icon" />
-          <span>Compare against</span>
+          <span>{t("history.changes.compareAgainst")}</span>
           <select
             value={activeParent}
             onChange={(event) => setParent(Number(event.target.value))}
             className="rounded border border-input-border bg-input-bg px-1.5 py-0.5 text-caption text-text outline-none focus:border-focus-ring"
-            aria-label="Comparison parent"
+            aria-label={t("history.changes.compareParentAria")}
           >
             {data.parents.map((parent, index) => (
               <option key={parent} value={index + 1}>
-                Parent {index + 1} · {parent.slice(0, 7)}
+                {t("history.changes.parentOption", {
+                  index: index + 1,
+                  sha: parent.slice(0, 7),
+                })}
               </option>
             ))}
           </select>
-          <span className="min-w-0 flex-1 truncate" title={describeDiffComparison(data)}>
-            {describeDiffComparison(data)}
+          <span className="min-w-0 flex-1 truncate" title={describeDiffComparison(data, t)}>
+            {describeDiffComparison(data, t)}
           </span>
         </div>
       )}
@@ -157,9 +174,9 @@ export function HistoryChangesPane({
             error: query.error,
             forceLarge,
             onForceLarge: () => patch({ changesForceLarge: true }),
-            comparisonLabel: data ? describeDiffComparison(data) : null,
+            comparisonLabel: data ? describeDiffComparison(data, t) : null,
           }}
-          emptyMessage="No diff available for this commit."
+          emptyMessage={t("history.changes.noDiff")}
         />
       </div>
     </div>

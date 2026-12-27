@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertCircle,
+  AlertTriangle,
   Command,
   Copy,
   FolderKanban,
@@ -67,6 +68,11 @@ import {
 } from "@/commands/commandRegistry";
 import type { CommandExecutionSnapshot, CommandId } from "@/commands/commandTypes";
 import { repoStateLabel } from "@/lib/format";
+import {
+  attachSystemLanguageListener,
+  t as translateStatic,
+  useI18n,
+} from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { redactSensitiveText } from "@/lib/proxyModel";
 import type {
@@ -150,14 +156,21 @@ function removeLegacyRecentPaths(): void {
   }
 }
 
-const REBASE_OUTCOME_LABELS: Record<RebaseOutcome, string> = {
-  completed: "Rebase completed",
-  cancelled: "Rebase cancelled",
-  aborted: "Rebase aborted",
-  failed: "Rebase failed",
-};
+function rebaseOutcomeMessage(outcome: RebaseOutcome): string {
+  switch (outcome) {
+    case "completed":
+      return translateStatic("app.rebaseOutcome.completed");
+    case "cancelled":
+      return translateStatic("app.rebaseOutcome.cancelled");
+    case "aborted":
+      return translateStatic("app.rebaseOutcome.aborted");
+    case "failed":
+      return translateStatic("app.rebaseOutcome.failed");
+  }
+}
 
 export function App() {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const isDesktop = ipc.isDesktop();
 
@@ -176,8 +189,9 @@ export function App() {
   const settingsOpen = useSettingsStore((s) => s.settingsOpen);
   const settingsSaveError = useSettingsStore((s) => s.saveError);
   const settingsLoadNotice = useSettingsStore((s) => s.loadNotice);
+  const customGitPath = useSettingsStore((s) => s.persistedGit.customGitPath);
   const settingsNotice = settingsSaveError
-    ? `Settings could not be saved: ${settingsSaveError}`
+    ? t("app.settingsSaveFailed", { error: settingsSaveError })
     : settingsLoadNotice;
 
   const config = useRepoConfigStore((s) => s.config);
@@ -211,8 +225,9 @@ export function App() {
 
   useRepoWatch(activeRepoId);
 
-  // Subscribe once to OS theme changes (StrictMode-safe ref-counted listener).
+  // Subscribe once to OS theme & language changes (StrictMode-safe ref-counted listeners).
   useEffect(() => attachSystemThemeListener(), []);
+  useEffect(() => attachSystemLanguageListener(), []);
 
   useLayoutEffect(() => {
     useHistoryStore.getState().setActiveRepo(activeRepoId);
@@ -303,8 +318,12 @@ export function App() {
             setNotice({
               message:
                 failures.length === 1
-                  ? `Could not reopen saved repository: ${failures[0]}`
-                  : `Could not reopen ${failures.length} saved repositories. They remain in Recent repositories.`,
+                  ? translateStatic("app.reopenSingleFailed", {
+                      path: failures[0],
+                    })
+                  : translateStatic("app.reopenMultipleFailed", {
+                      count: failures.length,
+                    }),
               tone: "warning",
             });
           }
@@ -320,7 +339,7 @@ export function App() {
         useRepoConfigStore.getState().hydrate(
           { config: merged.config, notice: null, missingPaths: [] },
           [],
-          `Failed to load repository configuration: ${error.message}`,
+          translateStatic("app.configLoadFailed", { error: error.message }),
         );
         // Keep persistence off when the file could not be safely loaded.
         // The legacy browser record must also survive this startup.
@@ -366,7 +385,11 @@ export function App() {
       const guard = useConflictGuardStore.getState();
       const dirtyRepos = Object.keys(guard.dirty);
       if (dirtyRepos.length > 0) {
-        guard.requestLeaveMany(dirtyRepos, "Quit Tine", finish);
+        guard.requestLeaveMany(
+          dirtyRepos,
+          translateStatic("app.quitTine"),
+          finish,
+        );
       } else {
         finish();
       }
@@ -379,9 +402,14 @@ export function App() {
     };
   }, [isDesktop]);
 
-  const { data: gitEnv } = useQuery({
-    queryKey: ["gitEnv"],
-    queryFn: () => ipc.detectGitEnv(),
+  const {
+    data: gitEnv,
+    error: gitEnvError,
+    isFetching: gitEnvFetching,
+    refetch: refetchGitEnv,
+  } = useQuery({
+    queryKey: ["gitEnv", customGitPath ?? ""],
+    queryFn: () => ipc.detectGitEnv(customGitPath ?? undefined),
     enabled: isDesktop,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
@@ -489,7 +517,7 @@ export function App() {
           useUiStore.getState().setRepoError(repoId, update.error);
         }
         if (update.outcome) {
-          const message = REBASE_OUTCOME_LABELS[update.outcome];
+          const message = rebaseOutcomeMessage(update.outcome);
           if (isActive) {
             setNotice({
               message,
@@ -561,7 +589,9 @@ export function App() {
         }
       }).catch((err) => {
         useRepoConfigStore.getState().setNotice(
-          `Failed to save repository configuration: ${normalizeAppError(err).message}`,
+          translateStatic("app.configSaveFailed", {
+            error: normalizeAppError(err).message,
+          }),
         );
       }).finally(() => {
         savingConfigRef.current = null;
@@ -642,7 +672,7 @@ export function App() {
         };
         guardConflictLeave(
           useUiStore.getState().activeRepoId,
-          "Open another repository",
+          translateStatic("app.openAnotherRepo"),
           run,
           () => done(false),
         );
@@ -697,7 +727,7 @@ export function App() {
 
   const handleCloseTab = useCallback(
     (repoId: string) => {
-      guardConflictLeave(repoId, "Close repository tab", () => {
+      guardConflictLeave(repoId, translateStatic("app.closeRepoTab"), () => {
         void closeTabs([repoId]);
       });
     },
@@ -719,7 +749,7 @@ export function App() {
     const ui = useUiStore.getState();
     if (ui.activeRepoId === repoId) return;
     if (!ui.openRepos.some((repo) => repo.repoId === repoId)) return;
-    guardConflictLeave(ui.activeRepoId, "Switch repository", () => {
+    guardConflictLeave(ui.activeRepoId, translateStatic("app.switchRepo"), () => {
       const current = useUiStore.getState();
       if (current.openRepos.some((repo) => repo.repoId === repoId)) {
         current.setActiveRepoId(repoId);
@@ -777,7 +807,7 @@ export function App() {
   const switchActiveView = useCallback((view: "graph" | "changes") => {
     const repoId = useUiStore.getState().activeRepoId;
     if (!repoId) return;
-    guardConflictLeave(repoId, "Switch views", () => {
+    guardConflictLeave(repoId, translateStatic("app.switchViews"), () => {
       closeAllHistoryForRepo(repoId);
       useUiStore.getState().updateWorkspace(repoId, { activeView: view });
     });
@@ -811,7 +841,9 @@ export function App() {
           ? { enabled: true, reason: null }
           : {
               enabled: false,
-              reason: `Repository tab #${index + 1} is not open.`,
+              reason: translateStatic("command.reason.tabNotOpen", {
+                num: index + 1,
+              }),
             };
       },
       execute: () => {
@@ -838,7 +870,7 @@ export function App() {
       getAvailability: () =>
         isDesktop
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Available in the Tauri desktop app." },
+          : { enabled: false, reason: translateStatic("command.reason.desktopOnly") },
       execute: () => void handleBrowseAndOpen(),
     },
     "app.manageRepositories": {
@@ -859,7 +891,9 @@ export function App() {
         if (!settings.canSave) {
           return {
             enabled: false,
-            reason: settings.saveDisabledReason ?? "Settings are read-only.",
+            reason:
+              settings.saveDisabledReason ??
+              translateStatic("command.reason.settingsReadOnly"),
           };
         }
         return { enabled: true, reason: null };
@@ -872,7 +906,9 @@ export function App() {
         if (!settings.canSave) {
           return {
             enabled: false,
-            reason: settings.saveDisabledReason ?? "Settings are read-only.",
+            reason:
+              settings.saveDisabledReason ??
+              translateStatic("command.reason.settingsReadOnly"),
           };
         }
         return { enabled: true, reason: null };
@@ -885,25 +921,94 @@ export function App() {
         if (!settings.canSave) {
           return {
             enabled: false,
-            reason: settings.saveDisabledReason ?? "Settings are read-only.",
+            reason:
+              settings.saveDisabledReason ??
+              translateStatic("command.reason.settingsReadOnly"),
           };
         }
         return { enabled: true, reason: null };
       },
       execute: () => useSettingsStore.getState().setTheme("system"),
     },
+    "app.openLanguageSettings": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useSettingsStore.getState().openSettings("language"),
+    },
+    "app.languageSystem": {
+      getAvailability: () => {
+        const settings = useSettingsStore.getState();
+        if (!settings.canSave) {
+          return {
+            enabled: false,
+            reason:
+              settings.saveDisabledReason ??
+              translateStatic("command.reason.settingsReadOnly"),
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => useSettingsStore.getState().setLocale("system"),
+    },
+    "app.languageEnglish": {
+      getAvailability: () => {
+        const settings = useSettingsStore.getState();
+        if (!settings.canSave) {
+          return {
+            enabled: false,
+            reason:
+              settings.saveDisabledReason ??
+              translateStatic("command.reason.settingsReadOnly"),
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => useSettingsStore.getState().setLocale("en"),
+    },
+    "app.languageZhCn": {
+      getAvailability: () => {
+        const settings = useSettingsStore.getState();
+        if (!settings.canSave) {
+          return {
+            enabled: false,
+            reason:
+              settings.saveDisabledReason ??
+              translateStatic("command.reason.settingsReadOnly"),
+          };
+        }
+        return { enabled: true, reason: null };
+      },
+      execute: () => useSettingsStore.getState().setLocale("zh-CN"),
+    },
+    "app.openGitSettings": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useSettingsStore.getState().openSettings("git"),
+    },
+    "app.openDiagnostics": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useSettingsStore.getState().openSettings("diagnostics"),
+    },
+    "app.checkForUpdates": {
+      getAvailability: () => ({ enabled: true, reason: null }),
+      execute: () => useSettingsStore.getState().openSettings("updates"),
+    },
     "repository.refresh": {
       getAvailability: () =>
         useUiStore.getState().activeRepoId
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Open a repository first." },
+          : {
+              enabled: false,
+              reason: translateStatic("command.reason.openRepoFirst"),
+            },
       execute: handleRefresh,
     },
     "repository.close": {
       getAvailability: () =>
         useUiStore.getState().activeRepoId
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "No open repository tab to close." },
+          : {
+              enabled: false,
+              reason: translateStatic("command.reason.noRepoToClose"),
+            },
       execute: () => {
         const id = useUiStore.getState().activeRepoId;
         if (id) handleCloseTab(id);
@@ -915,7 +1020,7 @@ export function App() {
           ? { enabled: true, reason: null }
           : {
               enabled: false,
-              reason: "Open at least two repositories to switch tabs.",
+              reason: translateStatic("command.reason.needTwoRepos"),
             },
       execute: () => cycleRepoTab(1),
     },
@@ -925,7 +1030,7 @@ export function App() {
           ? { enabled: true, reason: null }
           : {
               enabled: false,
-              reason: "Open at least two repositories to switch tabs.",
+              reason: translateStatic("command.reason.needTwoRepos"),
             },
       execute: () => cycleRepoTab(-1),
     },
@@ -934,21 +1039,30 @@ export function App() {
       getAvailability: () =>
         useUiStore.getState().activeRepoId
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Open a repository first." },
+          : {
+              enabled: false,
+              reason: translateStatic("command.reason.openRepoFirst"),
+            },
       execute: () => switchActiveView("changes"),
     },
     "view.commitHistory": {
       getAvailability: () =>
         useUiStore.getState().activeRepoId
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Open a repository first." },
+          : {
+              enabled: false,
+              reason: translateStatic("command.reason.openRepoFirst"),
+            },
       execute: () => switchActiveView("graph"),
     },
     "repository.openNetworkSettings": {
       getAvailability: () =>
         useUiStore.getState().activeRepoId
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Open a repository first." },
+          : {
+              enabled: false,
+              reason: translateStatic("command.reason.openRepoFirst"),
+            },
       execute: () => {
         const id = useUiStore.getState().activeRepoId;
         if (id) setNetworkDialogRepoId(id);
@@ -1029,8 +1143,11 @@ export function App() {
           <button
             type="button"
             onClick={openCommandPalette}
-            title={formatWithShortcut("Command Palette", paletteShortcut)}
-            aria-label={formatWithShortcut("Open Command Palette", paletteShortcut)}
+            title={formatWithShortcut(t("app.commandPalette"), paletteShortcut)}
+            aria-label={formatWithShortcut(
+              t("app.openCommandPalette"),
+              paletteShortcut,
+            )}
             data-testid="open-command-palette-button"
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
               commandPaletteOpen
@@ -1039,13 +1156,13 @@ export function App() {
             }`}
           >
             <Command className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">Commands</span>
+            <span className="hidden 2xl:inline">{t("app.commands")}</span>
           </button>
           <button
             type="button"
             onClick={() => useUiStore.getState().setRepoManagerOpen(true)}
-            title="Repositories, favorites and groups"
-            aria-label="Open repository manager"
+            title={t("app.repositoriesTooltip")}
+            aria-label={t("app.openRepoManagerAria")}
             className="inline-flex items-center rounded-md border border-border bg-control-bg p-1.5 text-text-muted transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
           >
             <FolderKanban className="h-3.5 w-3.5" />
@@ -1053,8 +1170,11 @@ export function App() {
           <button
             type="button"
             onClick={() => useSettingsStore.getState().openSettings()}
-            title={formatWithShortcut("Settings", settingsShortcut)}
-            aria-label={formatWithShortcut("Open Settings", settingsShortcut)}
+            title={formatWithShortcut(t("app.settings"), settingsShortcut)}
+            aria-label={formatWithShortcut(
+              t("app.openSettings"),
+              settingsShortcut,
+            )}
             data-testid="open-settings-button"
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
               settingsOpen
@@ -1063,7 +1183,7 @@ export function App() {
             }`}
           >
             <Settings className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Settings</span>
+            <span className="hidden xl:inline">{t("app.settings")}</span>
           </button>
           {currentRepo && (
             <>
@@ -1072,8 +1192,12 @@ export function App() {
                 <span className="max-w-[130px] truncate font-medium xl:max-w-[180px]">
                   {currentRepo.info.headBranch ??
                     (currentRepo.info.isDetached
-                      ? `HEAD @ ${currentRepo.info.headOid?.slice(0, 7) ?? "detached"}`
-                      : "unborn")}
+                      ? t("app.headDetached", {
+                          sha:
+                            currentRepo.info.headOid?.slice(0, 7) ??
+                            t("common.detached"),
+                        })
+                      : t("common.unborn"))}
                 </span>
               </div>
 
@@ -1087,14 +1211,17 @@ export function App() {
                 type="button"
                 onClick={handleRefresh}
                 className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-                title={formatWithShortcut("Refresh", refreshShortcut)}
-                aria-label={formatWithShortcut("Refresh repository", refreshShortcut)}
+                title={formatWithShortcut(t("app.refresh"), refreshShortcut)}
+                aria-label={formatWithShortcut(
+                  t("app.refreshRepo"),
+                  refreshShortcut,
+                )}
                 data-testid="refresh-repo-button"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-accent-icon" : ""}`}
                 />
-                <span className="hidden xl:inline">Refresh</span>
+                <span className="hidden xl:inline">{t("app.refresh")}</span>
               </button>
             </>
           )}
@@ -1126,6 +1253,71 @@ export function App() {
         />
       )}
 
+      {(isDesktop &&
+        Boolean(currentRepo) &&
+        (gitEnvError ||
+          (gitEnv && (!gitEnv.supported || Boolean(gitEnv.customPathError))))) && (
+        <div
+          role="alert"
+          className={`flex flex-wrap items-start justify-between gap-3 border-b px-4 py-2 text-xs ${
+            gitEnvError || (gitEnv && !gitEnv.supported)
+              ? "border-danger-border bg-danger-soft text-danger-text"
+              : "border-warning-border bg-warning-soft text-warning-text"
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            {gitEnvError || (gitEnv && !gitEnv.supported) ? (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-icon" />
+            ) : (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
+            )}
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-semibold">
+                {gitEnvError && !gitEnv
+                  ? t("welcome.gitMissingTitle")
+                  : gitEnv && !gitEnv.supported
+                    ? t("welcome.gitOutdatedTitle", {
+                        version: `${gitEnv.major}.${gitEnv.minor}.${gitEnv.patch}`,
+                      })
+                    : t("welcome.gitCustomPathInvalidTitle")}
+              </p>
+              <p className="break-words text-caption opacity-90">
+                {gitEnvError && !gitEnv
+                  ? t("welcome.gitMissingDescription", { minVersion: "2.30.0" })
+                  : gitEnv && !gitEnv.supported
+                    ? t("welcome.gitOutdatedDescription", {
+                        minVersion: gitEnv.minSupported,
+                      })
+                    : t("welcome.gitCustomPathInvalidDescription", {
+                        path: gitEnv?.customPath ?? customGitPath ?? "",
+                        error: gitEnv?.customPathError ?? "",
+                      })}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => useSettingsStore.getState().openSettings("git")}
+              className="rounded border border-border-strong bg-surface px-2.5 py-1 text-caption font-medium text-text hover:bg-control-hover"
+            >
+              {t("welcome.gitConfigurePathButton")}
+            </button>
+            <button
+              type="button"
+              disabled={gitEnvFetching}
+              onClick={() => void refetchGitEnv()}
+              className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-2 py-1 text-caption font-medium text-text hover:bg-control-hover disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${gitEnvFetching ? "animate-spin text-accent-icon" : ""}`}
+              />
+              {t("welcome.gitRedetectButton")}
+            </button>
+          </div>
+        </div>
+      )}
+
       {(settingsNotice || configNotice || lastError) && (
         <div className="flex flex-col">
           {settingsNotice && (
@@ -1140,7 +1332,7 @@ export function App() {
                   onClick={() => useSettingsStore.getState().openSettings()}
                   className="rounded border border-warning-border bg-surface px-2 py-0.5 text-caption font-medium text-text hover:bg-control-hover"
                 >
-                  Settings
+                  {t("app.settings")}
                 </button>
                 <button
                   type="button"
@@ -1148,7 +1340,7 @@ export function App() {
                   onClick={() => useSettingsStore.getState().clearLoadNotice()}
                   className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
                 >
-                  Dismiss
+                  {t("common.dismiss")}
                 </button>
               </div>
             </div>
@@ -1164,7 +1356,7 @@ export function App() {
                 onClick={() => useRepoConfigStore.getState().setNotice(null)}
                 className="shrink-0 rounded px-1.5 py-0.5 text-warning-text hover:bg-hover"
               >
-                Dismiss
+                {t("common.dismiss")}
               </button>
             </div>
           )}
@@ -1206,13 +1398,13 @@ export function App() {
                   className="inline-flex items-center gap-1 rounded border border-danger-border bg-surface px-2 py-0.5 text-caption text-text hover:bg-control-hover"
                 >
                   <Copy className="h-3 w-3" />
-                  Copy Error
+                  {t("common.copyError")}
                 </button>
                 <button
                   type="button"
                   onClick={() => useUiStore.getState().setLastError(null)}
                   className="rounded p-0.5 text-danger-text hover:bg-hover"
-                  aria-label="Dismiss error"
+                  aria-label={t("app.dismissErrorAria")}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1268,7 +1460,7 @@ export function App() {
                       fallback={
                         <div className="flex h-full items-center justify-center gap-2 bg-bg text-xs text-text-muted">
                           <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-                          Loading file history…
+                          {t("app.loadingFileHistory")}
                         </div>
                       }
                     >
@@ -1294,6 +1486,13 @@ export function App() {
             onOpenManager={() => useUiStore.getState().setRepoManagerOpen(true)}
             onOpenSettings={() => useSettingsStore.getState().openSettings()}
             onOpenCommandPalette={openCommandPalette}
+            gitEnv={gitEnv}
+            gitEnvError={gitEnvError}
+            gitEnvFetching={gitEnvFetching}
+            onOpenGitSettings={() =>
+              useSettingsStore.getState().openSettings("git")
+            }
+            onRetryGitDetect={() => void refetchGitEnv()}
           />
         )}
       </div>
@@ -1318,7 +1517,7 @@ export function App() {
 
       {pendingLeave && (
         <ConflictDialog
-          title="Unsaved conflict edits"
+          title={t("app.unsavedConflictTitle")}
           tone="warning"
           onCancel={cancelLeave}
           footer={
@@ -1328,14 +1527,14 @@ export function App() {
                 onClick={cancelLeave}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
                 onClick={confirmLeave}
                 className={dialogDangerButton}
               >
-                Discard &amp; Continue
+                {t("app.discardAndContinue")}
               </button>
             </>
           }
@@ -1343,9 +1542,10 @@ export function App() {
           {pendingLeave.entries.length > 1 ? (
             <>
               <p>
-                {pendingLeave.purpose} will close unsaved conflict editors for{" "}
-                {pendingLeave.entries.length} repositories. None of them will be
-                closed unless you confirm:
+                {t("app.unsavedConflictMultiBody", {
+                  purpose: pendingLeave.purpose,
+                  count: pendingLeave.entries.length,
+                })}
               </p>
               <ul className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-warning-border bg-warning-soft p-2 font-mono text-caption text-warning-text">
                 {pendingLeave.entries.map((entry) => (
@@ -1356,17 +1556,15 @@ export function App() {
               </ul>
             </>
           ) : (
-            <p>
-              {pendingLeave.purpose} will close the conflict editor for{" "}
-              <span className="break-all font-mono text-text-strong">
-                {pendingLeave.path}
-              </span>
-              , and it has unsaved changes.
+            <p className="break-words">
+              {t("app.unsavedConflictSingleBody", {
+                purpose: pendingLeave.purpose,
+                path: pendingLeave.path,
+              })}
             </p>
           )}
           <p className="text-caption text-text-muted">
-            Save or copy your conflict resolution result before leaving this
-            repository.
+            {t("app.unsavedConflictHint")}
           </p>
         </ConflictDialog>
       )}
@@ -1385,7 +1583,7 @@ export function App() {
             type="button"
             onClick={() => setNotice(null)}
             className="rounded p-0.5 text-text-muted hover:bg-hover hover:text-text-strong"
-            aria-label="Dismiss notification"
+            aria-label={t("app.dismissNoticeAria")}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1467,22 +1665,39 @@ export function App() {
               {currentRepo.info.rootPath}
             </span>
           ) : (
-            <span className="text-text-faint">No repository open</span>
+            <span className="text-text-faint">{t("app.noRepoOpen")}</span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
-          {gitEnv && (
-            <span
-              className={
-                gitEnv.supported ? "text-text-muted" : "font-medium text-danger-text"
-              }
-              title={gitEnv.versionRaw}
+          {gitEnv ? (
+            <button
+              type="button"
+              onClick={() => useSettingsStore.getState().openSettings("git")}
+              className={`rounded px-1 py-0.5 transition hover:bg-hover ${
+                gitEnv.supported
+                  ? "text-text-muted hover:text-text-strong"
+                  : "font-medium text-danger-text"
+              }`}
+              title={`${gitEnv.versionRaw} (${gitEnv.executable})`}
             >
-              git {gitEnv.major}.{gitEnv.minor}.{gitEnv.patch}
-              {!gitEnv.supported && ` (requires >= ${gitEnv.minSupported})`}
-            </span>
-          )}
+              {t("app.gitVersion", {
+                version: `${gitEnv.major}.${gitEnv.minor}.${gitEnv.patch}`,
+              })}
+              {!gitEnv.supported &&
+                ` (${t("app.gitVersionUnsupported", {
+                  version: gitEnv.minSupported,
+                })})`}
+            </button>
+          ) : isDesktop && gitEnvError ? (
+            <button
+              type="button"
+              onClick={() => useSettingsStore.getState().openSettings("git")}
+              className="rounded px-1 py-0.5 font-medium text-danger-text transition hover:bg-hover"
+            >
+              {t("app.gitMissingBadge")}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => useUiStore.getState().toggleCommandLog()}
@@ -1493,7 +1708,7 @@ export function App() {
             }`}
           >
             <Terminal className="h-3 w-3" />
-            <span>Command Log</span>
+            <span>{t("app.commandLog")}</span>
           </button>
         </div>
       </footer>

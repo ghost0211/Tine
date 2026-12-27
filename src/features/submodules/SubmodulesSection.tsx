@@ -14,6 +14,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { redactSensitiveText } from "@/lib/proxyModel";
 import { refreshRepo } from "@/lib/repoRefresh";
@@ -61,16 +62,22 @@ const BatchResultDialog = lazy(() =>
 );
 
 function StatusDot({ entry }: { entry: SubmoduleEntry }) {
+  const { t } = useI18n();
   const f = entry.flags;
   if (f.conflicted) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-danger-solid" title="Conflicted" />;
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-danger-solid"
+        title={t("submodules.status.conflicted")}
+      />
+    );
   }
   if (f.unavailable || f.invalidConfiguration || f.missing) {
     return (
       <AlertTriangle
         size={12}
         className="shrink-0 text-danger-icon"
-        aria-label="Issue detected"
+        aria-label={t("submodules.issueDetectedAria")}
       />
     );
   }
@@ -78,7 +85,7 @@ function StatusDot({ entry }: { entry: SubmoduleEntry }) {
     return (
       <span
         className="h-2 w-2 shrink-0 rounded-full border border-text-muted"
-        title="Uninitialized"
+        title={t("submodules.status.uninitialized")}
       />
     );
   }
@@ -87,16 +94,21 @@ function StatusDot({ entry }: { entry: SubmoduleEntry }) {
       <span
         className="h-2 w-2 shrink-0 rounded-full bg-warning-solid"
         title={[
-          f.commitChanged ? "Commit changed" : null,
-          f.modified ? "Modified" : null,
-          f.untracked ? "Untracked" : null,
+          f.commitChanged ? t("submodules.status.commitChanged") : null,
+          f.modified ? t("submodules.status.modified") : null,
+          f.untracked ? t("submodules.status.untracked") : null,
         ]
           .filter(Boolean)
           .join(", ")}
       />
     );
   }
-  return <span className="h-2 w-2 shrink-0 rounded-full bg-success-solid" title="Clean" />;
+  return (
+    <span
+      className="h-2 w-2 shrink-0 rounded-full bg-success-solid"
+      title={t("submodules.status.clean")}
+    />
+  );
 }
 
 function NestedSubmoduleRows({
@@ -114,6 +126,7 @@ function NestedSubmoduleRows({
   onOpenInTab: (entry: SubmoduleEntry) => void;
   onContextMenu: (entry: SubmoduleEntry, x: number, y: number) => void;
 }) {
+  const { t } = useI18n();
   const { data: children = [], isLoading, error } = useQuery({
     queryKey: submodulesQueryKey(repoId, parentChain),
     queryFn: () => ipc.listSubmodules(repoId, parentChain),
@@ -127,7 +140,7 @@ function NestedSubmoduleRows({
         style={{ paddingLeft: `${18 + depth * 12}px` }}
       >
         <Loader2 className="h-3 w-3 animate-spin" />
-        Loading nested…
+        {t("submodules.loadingNested")}
       </li>
     );
   }
@@ -137,7 +150,7 @@ function NestedSubmoduleRows({
         className="py-1 text-micro text-danger-text"
         style={{ paddingLeft: `${18 + depth * 12}px` }}
       >
-        Failed to load nested submodules.
+        {t("submodules.nestedLoadFailed")}
       </li>
     );
   }
@@ -147,7 +160,7 @@ function NestedSubmoduleRows({
         className="py-1 text-micro text-text-faint italic"
         style={{ paddingLeft: `${18 + depth * 12}px` }}
       >
-        No nested submodules
+        {t("submodules.noNested")}
       </li>
     );
   }
@@ -183,6 +196,7 @@ function SubmoduleTreeItem({
   onOpenInTab: (entry: SubmoduleEntry) => void;
   onContextMenu: (entry: SubmoduleEntry, x: number, y: number) => void;
 }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const sha = submoduleDisplaySha(entry);
   const canExpand = entry.hasNestedSubmodules && entry.isCheckedOut && depth < 6;
@@ -196,12 +210,12 @@ function SubmoduleTreeItem({
         style={{ paddingLeft: `${6 + depth * 12}px` }}
         title={[
           `${entry.name} (${entry.path})`,
-          entry.flags.uninitialized ? "Uninitialized" : null,
-          entry.flags.commitChanged ? "Commit changed" : null,
-          entry.flags.modified ? "Modified" : null,
-          entry.flags.untracked ? "Untracked" : null,
-          entry.flags.conflicted ? "Conflicted" : null,
-          entry.flags.missing ? "Missing directory" : null,
+          entry.flags.uninitialized ? t("submodules.status.uninitialized") : null,
+          entry.flags.commitChanged ? t("submodules.status.commitChanged") : null,
+          entry.flags.modified ? t("submodules.status.modified") : null,
+          entry.flags.untracked ? t("submodules.status.untracked") : null,
+          entry.flags.conflicted ? t("submodules.status.conflicted") : null,
+          entry.flags.missing ? t("submodules.status.missing") : null,
           entry.unavailableReason ?? null,
         ]
           .filter(Boolean)
@@ -216,7 +230,9 @@ function SubmoduleTreeItem({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            aria-label={expanded ? "Collapse nested submodules" : "Expand nested submodules"}
+            aria-label={
+              expanded ? t("submodules.collapseNested") : t("submodules.expandNested")
+            }
             aria-expanded={expanded}
             className="shrink-0 rounded p-0.5 text-text-faint hover:text-text-strong"
           >
@@ -245,8 +261,8 @@ function SubmoduleTreeItem({
           {canOpenSubmoduleInTab(entry) && (
             <button
               type="button"
-              title="Open in new tab"
-              aria-label={`Open ${entry.path} in new tab`}
+              title={t("common.openInNewTab")}
+              aria-label={t("submodules.openInNewTabAria", { path: entry.path })}
               onClick={() => onOpenInTab(entry)}
               className="rounded p-0.5 text-text-muted hover:bg-active hover:text-text-strong"
             >
@@ -255,8 +271,8 @@ function SubmoduleTreeItem({
           )}
           <button
             type="button"
-            title="Inspect submodule"
-            aria-label={`Inspect ${entry.path}`}
+            title={t("submodules.inspect")}
+            aria-label={t("submodules.inspectAria", { path: entry.path })}
             onClick={() => onSelectDetail(entry)}
             className="rounded p-0.5 text-text-muted hover:bg-active hover:text-text-strong"
           >
@@ -293,6 +309,7 @@ export function SubmodulesSection({
   onOpenNetworkSettings?: () => void;
   onNotice?: (message: string, tone?: "success" | "warning") => void;
 }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const isDesktop = ipc.isDesktop();
 
@@ -435,7 +452,7 @@ export function SubmodulesSection({
         repoId,
         path: detail.entry.path,
         stage: mode === "remote" ? "fetch" : "update",
-        message: `Updating ${detail.entry.path}…`,
+        message: t("submodules.updating", { path: detail.entry.path }),
         percent: null,
         completed: 0,
         total: 1,
@@ -463,7 +480,7 @@ export function SubmodulesSection({
     } catch (err) {
       const appErr = normalizeAppError(err);
       if (appErr.code === "cancelled") {
-        notify("Submodule update cancelled.", "warning");
+        notify(t("submodules.updateCancelled"), "warning");
       } else {
         useUiStore.getState().setRepoError(repoId, appErr);
       }
@@ -490,7 +507,7 @@ export function SubmodulesSection({
         repoId,
         path: null,
         stage: "batch",
-        message: "Running batch submodule update…",
+        message: t("submodules.batchRunning"),
         percent: null,
         completed: 0,
         total: submodules.length,
@@ -593,15 +610,15 @@ export function SubmodulesSection({
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="truncate">Submodules</span>
+          <span className="truncate">{t("submodules.title")}</span>
           <span className="ml-auto mr-1 text-micro font-normal text-text-faint">
             {submodules.length}
           </span>
         </button>
         <button
           type="button"
-          title="Refresh submodules"
-          aria-label="Refresh submodules"
+          title={t("submodules.refresh")}
+          aria-label={t("submodules.refresh")}
           disabled={isFetching}
           onClick={() => void refetch()}
           className="rounded p-1 hover:bg-hover hover:text-text-strong disabled:opacity-40"
@@ -611,8 +628,8 @@ export function SubmodulesSection({
         {submodules.length > 0 && (
           <button
             type="button"
-            title="Batch init & update submodules"
-            aria-label="Batch init and update submodules"
+            title={t("submodules.batchUpdate")}
+            aria-label={t("submodules.batchUpdate")}
             disabled={busy}
             onClick={() => {
               onToggle(true);
@@ -625,8 +642,8 @@ export function SubmodulesSection({
         )}
         <button
           type="button"
-          title="Add submodule"
-          aria-label="Add submodule"
+          title={t("submodules.add")}
+          aria-label={t("submodules.add")}
           disabled={busy}
           onClick={() => {
             onToggle(true);
@@ -644,7 +661,7 @@ export function SubmodulesSection({
             <Loader2 size={11} className="shrink-0 animate-spin text-accent-icon" />
             <span className="min-w-0 flex-1 truncate">
               {activeTask.stopping
-                ? "Cancelling…"
+                ? t("common.cancelling")
                 : redactSensitiveText(activeTask.progress.message)}
             </span>
             <button
@@ -653,7 +670,7 @@ export function SubmodulesSection({
               onClick={() => void cancelActive()}
               className="shrink-0 rounded px-1 text-danger-text hover:bg-danger-soft"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
           {activeTask.progress.percent !== null && (
@@ -672,14 +689,14 @@ export function SubmodulesSection({
           {isLoading ? (
             <li className="flex items-center gap-1.5 px-3 py-1 text-caption text-text-faint">
               <Loader2 size={12} className="animate-spin" />
-              Loading…
+              {t("common.loading")}
             </li>
           ) : error ? (
             <li className="px-3 py-1 text-caption text-danger-text">
-              Failed to load submodules.
+              {t("submodules.loadFailed")}
             </li>
           ) : submodules.length === 0 ? (
-            <li className="px-3 py-1 text-caption text-text-faint italic">None</li>
+            <li className="px-3 py-1 text-caption text-text-faint italic">{t("common.none")}</li>
           ) : (
             submodules.map((entry) => (
               <SubmoduleTreeItem
@@ -709,7 +726,7 @@ export function SubmodulesSection({
                 className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-micro text-text-faint hover:bg-hover hover:text-text disabled:opacity-40"
               >
                 <FolderGit2 size={11} />
-                Sync all URLs…
+                {t("submodules.syncAllUrls")}
               </button>
             </li>
           )}
@@ -739,7 +756,7 @@ export function SubmodulesSection({
             }}
           >
             <Info size={13} className="text-text-muted" />
-            View Details
+            {t("submodules.viewDetails")}
           </button>
           <button
             type="button"
@@ -750,7 +767,7 @@ export function SubmodulesSection({
             onClick={() => void handleOpenInTab(menu.entry)}
           >
             <ExternalLink size={13} className="text-info-icon" />
-            Open in New Tab
+            {t("common.openInNewTab")}
           </button>
           <div className="my-1 border-t border-border" />
           <button
@@ -763,7 +780,7 @@ export function SubmodulesSection({
               void loadDetailAndThen(menu.entry, (detail) => void runInit(detail))
             }
           >
-            Init (Config Only)
+            {t("submodules.initConfigOnly")}
           </button>
           <button
             type="button"
@@ -782,7 +799,9 @@ export function SubmodulesSection({
             }
           >
             <Download size={13} className="text-accent-icon" />
-            {menu.entry.isInitialized ? "Update to Recorded…" : "Init & Update…"}
+            {menu.entry.isInitialized
+              ? t("submodules.updateToRecorded")
+              : t("submodules.initAndUpdate")}
           </button>
           <button
             type="button"
@@ -800,7 +819,7 @@ export function SubmodulesSection({
               )
             }
           >
-            Update to Remote…
+            {t("submodules.updateToRemote")}
           </button>
           <button
             type="button"
@@ -813,7 +832,7 @@ export function SubmodulesSection({
               setMenu(null);
             }}
           >
-            Sync URL…
+            {t("submodules.syncUrl")}
           </button>
           <div className="my-1 border-t border-border" />
           <button
@@ -829,7 +848,7 @@ export function SubmodulesSection({
             }
           >
             <Unplug size={13} />
-            Deinit…
+            {t("submodules.deinit")}
           </button>
           <button
             type="button"
@@ -844,7 +863,7 @@ export function SubmodulesSection({
             }
           >
             <Trash2 size={13} />
-            Remove…
+            {t("submodules.remove")}
           </button>
         </div>
       )}

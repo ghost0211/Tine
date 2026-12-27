@@ -6,6 +6,7 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { formatLocalizedNumber, useI18n } from "@/i18n";
 import { normalizeAppError } from "@/lib/ipc";
 import { ipc } from "@/lib/ipc";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
@@ -39,6 +40,7 @@ interface FileHistoryViewProps {
 }
 
 export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
+  const { t, locale } = useI18n();
   const repoWorkspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
   );
@@ -314,17 +316,22 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
         <button
           type="button"
           onClick={closeHistoryWorkspace}
-          title={`Back to ${workspace.source.view === "graph" ? "Commit History" : "Local Changes"}`}
+          title={t("history.backTo", {
+            view:
+              workspace.source.view === "graph"
+                ? t("sidebar.commitHistory")
+                : t("sidebar.localChanges"),
+          })}
           className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-text hover:bg-control-hover hover:text-text-strong"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Back
+          {t("common.back")}
         </button>
         <button
           type="button"
           onClick={() => setCollapsed((value) => !value)}
-          title={collapsed ? "Show File History panel" : "Collapse File History panel"}
-          aria-label={collapsed ? "Show File History panel" : "Collapse File History panel"}
+          title={collapsed ? t("history.showPanel") : t("history.collapsePanel")}
+          aria-label={collapsed ? t("history.showPanel") : t("history.collapsePanel")}
           className="shrink-0 rounded border border-border bg-control-bg p-1 text-text-muted hover:border-border-strong hover:text-text-strong"
         >
           {collapsed ? (
@@ -353,7 +360,9 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-micro text-text-faint">
             <span>
-              {workspace.fromHead && headOid === workspace.start.oid ? "History from HEAD" : "History at commit"}{" "}
+              {workspace.fromHead && headOid === workspace.start.oid
+                ? t("history.fromHead")
+                : t("history.atCommit")}{" "}
               <span className="font-mono text-text-muted">
                 {workspace.start.oid.slice(0, 7)}
               </span>
@@ -361,14 +370,16 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
             {workspace.historyPath !== workspace.displayPath && (
               <span
                 className="truncate font-mono"
-                title={`Tracking path at start revision: ${workspace.historyPath}`}
+                title={t("history.trackingPathTooltip", {
+                  path: workspace.historyPath,
+                })}
               >
-                tracking {workspace.historyPath}
+                {t("history.trackingPath", { path: workspace.historyPath })}
               </span>
             )}
             {workspace.worktreeDirty && (
               <span className="text-warning-text">
-                Working tree has uncommitted changes (not part of committed history)
+                {t("history.worktreeDirtyNotice")}
               </span>
             )}
           </div>
@@ -377,10 +388,10 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
           <button
             type="button"
             onClick={() => switchHistoryToHead(repoId)}
-            title="Start file history from current HEAD (same path)"
+            title={t("history.switchToHeadTooltip")}
             className="shrink-0 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:border-accent-border hover:text-text-strong"
           >
-            History from HEAD
+            {t("history.fromHead")}
           </button>
         )}
       </div>
@@ -394,9 +405,9 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
               className="flex min-h-0 shrink-0 flex-col border-r border-border"
             >
               <div className="flex shrink-0 items-center justify-between border-b border-border bg-surface-subtle px-2.5 py-1 text-caption font-semibold tracking-wide text-text-muted uppercase">
-                <span>File History</span>
+                <span>{t("history.title")}</span>
                 <span className="font-mono text-micro font-normal normal-case text-text-faint">
-                  {entries.length.toLocaleString()}
+                  {formatLocalizedNumber(entries.length, locale)}
                   {hasNextPage ? "+" : ""}
                 </span>
               </div>
@@ -420,8 +431,11 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
                   }}
                   emptyMessage={
                     workspace.fromHead
-                      ? `No history found for ${workspace.historyPath} at HEAD. The file may have been renamed or deleted, or has not been committed yet.`
-                      : `No history found for ${workspace.historyPath} at commit ${workspace.start.oid.slice(0, 7)}.`
+                      ? t("history.emptyAtHead", { path: workspace.historyPath })
+                      : t("history.emptyAtCommit", {
+                          path: workspace.historyPath,
+                          sha: workspace.start.oid.slice(0, 7),
+                        })
                   }
                 />
               </div>
@@ -429,9 +443,9 @@ export function FileHistoryView({ repoId, workspace }: FileHistoryViewProps) {
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize File History panel"
+              aria-label={t("history.resizePanelAria")}
               onPointerDown={startResize}
-              title="Drag to resize File History panel"
+              title={t("history.resizePanelTooltip")}
               className="w-1 shrink-0 cursor-col-resize bg-border-subtle transition-colors hover:bg-accent"
             />
           </>

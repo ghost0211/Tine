@@ -1,3 +1,4 @@
+import { t, type TranslateFn } from "@/i18n";
 import type {
   OperationPauseReason,
   RebasePlanEntry,
@@ -75,6 +76,51 @@ export const REBASE_ACTION_META: Record<RebaseTodoAction, ActionMeta> = {
   },
 };
 
+export function getRebaseActionMeta(
+  action: RebaseTodoAction,
+  translate: TranslateFn = t,
+): ActionMeta {
+  const base = REBASE_ACTION_META[action];
+  switch (action) {
+    case "pick":
+      return {
+        ...base,
+        label: translate("rebase.action.pick"),
+        description: translate("rebase.action.pickDesc"),
+      };
+    case "reword":
+      return {
+        ...base,
+        label: translate("rebase.action.reword"),
+        description: translate("rebase.action.rewordDesc"),
+      };
+    case "edit":
+      return {
+        ...base,
+        label: translate("rebase.action.edit"),
+        description: translate("rebase.action.editDesc"),
+      };
+    case "squash":
+      return {
+        ...base,
+        label: translate("rebase.action.squash"),
+        description: translate("rebase.action.squashDesc"),
+      };
+    case "fixup":
+      return {
+        ...base,
+        label: translate("rebase.action.fixup"),
+        description: translate("rebase.action.fixupDesc"),
+      };
+    case "drop":
+      return {
+        ...base,
+        label: translate("rebase.action.drop"),
+        description: translate("rebase.action.dropDesc"),
+      };
+  }
+}
+
 export function moveEntry<T>(entries: readonly T[], from: number, to: number): T[] {
   if (
     from === to ||
@@ -130,11 +176,12 @@ export interface PlanValidationResult {
 
 export function validateRebasePlan(
   entries: readonly { oid: string; action: RebaseTodoAction; subject?: string }[],
+  translate: TranslateFn = t,
 ): PlanValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   if (entries.length === 0) {
-    errors.push("This rebase plan has no commits to rewrite.");
+    errors.push(translate("rebase.validation.empty"));
   }
   const seen = new Set<string>();
   let hasKeptPredecessor = false;
@@ -143,7 +190,7 @@ export function validateRebasePlan(
   let leadingSquash = false;
   for (const entry of entries) {
     if (seen.has(entry.oid)) {
-      errors.push("The plan contains a duplicate commit.");
+      errors.push(translate("rebase.validation.duplicate"));
       continue;
     }
     seen.add(entry.oid);
@@ -158,14 +205,16 @@ export function validateRebasePlan(
     keptCount += 1;
   }
   if (entries.length > 0 && keptCount === 0) {
-    errors.push("At least one commit must be kept. Dropping every commit is not allowed.");
+    errors.push(translate("rebase.validation.allDropped"));
   }
   if (leadingSquash) {
-    errors.push("The first kept commit cannot be Squash or Fixup.");
+    errors.push(translate("rebase.validation.leadingSquash"));
   }
   if (droppedCount > 0) {
     warnings.push(
-      `${droppedCount} commit${droppedCount === 1 ? "" : "s"} will be permanently removed from this branch's rewritten history.`,
+      droppedCount === 1
+        ? translate("rebase.validation.dropWarningOne")
+        : translate("rebase.validation.dropWarningMany", { count: droppedCount }),
     );
   }
   return {
@@ -177,54 +226,72 @@ export function validateRebasePlan(
   };
 }
 
-export function operationTitle(kind: RepoOperationKind, interactive = false): string {
+export function operationTitle(
+  kind: RepoOperationKind,
+  interactive = false,
+  translate: TranslateFn = t,
+): string {
   switch (kind) {
     case "rebase":
-      return interactive ? "Interactive Rebase" : "Rebase";
+      return interactive
+        ? translate("rebase.op.interactiveRebase")
+        : translate("rebase.op.rebase");
     case "merge":
-      return "Merge";
+      return translate("rebase.op.merge");
     case "cherryPick":
-      return "Cherry-pick";
+      return translate("rebase.op.cherryPick");
     case "revert":
-      return "Revert";
+      return translate("rebase.op.revert");
   }
 }
 
-export function formatOperationProgress(state: RepoOperationState): string {
+export function formatOperationProgress(
+  state: RepoOperationState,
+  translate: TranslateFn = t,
+): string {
   if (state.kind === "rebase") {
-    const label = state.interactive ? "Interactive Rebasing" : "Rebasing";
+    const label = state.interactive
+      ? translate("rebase.banner.interactiveRebasing")
+      : translate("rebase.banner.rebasing");
     if (
       state.progressCurrent !== null &&
       state.progressTotal !== null &&
       state.progressTotal > 0
     ) {
-      return `${label} ${state.progressCurrent}/${state.progressTotal}`;
+      return translate("rebase.banner.progress", {
+        label,
+        current: state.progressCurrent,
+        total: state.progressTotal,
+      });
     }
     return label;
   }
-  return operationTitle(state.kind);
+  return operationTitle(state.kind, false, translate);
 }
 
 export function pauseReasonText(
   state: RepoOperationState,
   conflictCount: number,
+  translate: TranslateFn = t,
 ): string {
   if (conflictCount > 0) {
-    return `${conflictCount} conflicted file${conflictCount === 1 ? "" : "s"}. Resolve them in Local Changes or an external editor, stage the resolved files, then Continue.`;
+    return conflictCount === 1
+      ? translate("rebase.banner.pauseConflictOne")
+      : translate("rebase.banner.pauseConflictMany", { count: conflictCount });
   }
   if (state.kind === "rebase" && state.pauseReason === "edit") {
-    return "Paused for editing. Amend the commit if needed, then Continue.";
+    return translate("rebase.banner.pauseEdit");
   }
   if (state.kind === "rebase" && state.pauseReason === "conflict") {
-    return "All conflicts are resolved and staged. Click Continue to proceed.";
+    return translate("rebase.banner.pauseResolved");
   }
   if (state.pauseReason === "empty") {
-    return "No changes were produced. Use Skip to discard this step or Abort to cancel the operation.";
+    return translate("rebase.banner.pauseEmpty");
   }
   if (state.pauseReason === "stopped") {
-    return "Operation is paused. Choose Continue, Skip, or Abort.";
+    return translate("rebase.banner.pauseStopped");
   }
-  return "Operation in progress.";
+  return translate("rebase.banner.pauseDefault");
 }
 
 export function availableOperationActions(state: RepoOperationState | null): {
@@ -249,16 +316,19 @@ export function canContinueOperation(
   return conflictCount === 0;
 }
 
-export function pauseReasonLabel(reason: OperationPauseReason | null): string | null {
+export function pauseReasonLabel(
+  reason: OperationPauseReason | null,
+  translate: TranslateFn = t,
+): string | null {
   switch (reason) {
     case "conflict":
-      return "Conflicts";
+      return translate("rebase.banner.reasonConflict");
     case "edit":
-      return "Edit pause";
+      return translate("rebase.banner.reasonEdit");
     case "stopped":
-      return "Paused";
+      return translate("rebase.banner.reasonStopped");
     case "empty":
-      return "No changes";
+      return translate("rebase.banner.reasonEmpty");
     default:
       return null;
   }

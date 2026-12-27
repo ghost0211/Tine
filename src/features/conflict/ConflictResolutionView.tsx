@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useI18n } from "@/i18n";
 import { conflictLabel } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { formatLfsBytes, formatShortLfsOid } from "@/lib/lfsModel";
@@ -46,6 +47,7 @@ export function ConflictResolutionView({
   onResolved,
   onReload,
 }: ConflictResolutionViewProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const setLastError = (error: AppError | null) =>
     useUiStore.getState().setRepoError(repoId, error);
@@ -78,7 +80,7 @@ export function ConflictResolutionView({
       setLastError(result.stageError);
       setNotice(
         result.notice ??
-          `Working tree updated, but staging failed: ${result.stageError.message}`,
+          t("conflict.stageFailedUpdated", { message: result.stageError.message }),
       );
       await refreshRepo(queryClient, repoId, false);
       onReload();
@@ -180,10 +182,10 @@ export function ConflictResolutionView({
             type="button"
             onClick={onClose}
             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
-            title="Back to Local Changes"
+            title={t("conflict.backPlainTooltip")}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Conflicts
+            {t("conflict.backButton")}
           </button>
           <span
             className="truncate font-mono text-xs text-text-strong"
@@ -202,7 +204,7 @@ export function ConflictResolutionView({
           {busyAction && (
             <span className="inline-flex items-center gap-1 text-accent-text">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Working…
+              {t("conflict.working")}
             </span>
           )}
         </div>
@@ -217,7 +219,7 @@ export function ConflictResolutionView({
             onClick={() => setNotice(null)}
             className="shrink-0 rounded px-1 text-warning-text hover:bg-hover"
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -225,7 +227,7 @@ export function ConflictResolutionView({
       {file.lfsMeta && (
         <div className="shrink-0 border-b border-info-border bg-info-soft px-3 py-2 text-caption">
           <p className="mb-1 text-micro font-semibold uppercase tracking-wide text-info-text">
-            Git LFS Conflict Metadata (Whole-File Actions Only)
+            {t("conflict.lfs.heading")}
           </p>
           <dl className="grid grid-cols-1 gap-1 font-mono text-micro sm:grid-cols-3">
             {[file.lfsMeta.base, file.lfsMeta.ours, file.lfsMeta.theirs].map(
@@ -239,9 +241,9 @@ export function ConflictResolutionView({
                     <dd className="text-text">
                       {formatShortLfsOid(stage.oid, 12)} · {formatLfsBytes(stage.size)}
                       {stage.cached === true
-                        ? " (cached)"
+                        ? t("conflict.lfs.cached")
                         : stage.cached === false
-                          ? " (missing)"
+                          ? t("conflict.lfs.missing")
                           : ""}
                     </dd>
                   </div>
@@ -273,7 +275,7 @@ export function ConflictResolutionView({
 
       {deleteConfirm && (
         <ConflictDialog
-          title="Delete file and mark resolved?"
+          title={t("conflict.modal.deleteTitle")}
           tone="danger"
           busy={busyAction !== null}
           onCancel={() => setDeleteConfirm(false)}
@@ -285,7 +287,7 @@ export function ConflictResolutionView({
                 onClick={() => setDeleteConfirm(false)}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -293,28 +295,26 @@ export function ConflictResolutionView({
                 onClick={() => void runDelete()}
                 className={dialogDangerButton}
               >
-                {busyAction === "delete" ? "Deleting…" : "Delete & Resolve"}
+                {busyAction === "delete"
+                  ? t("conflict.modal.deleting")
+                  : t("conflict.modal.deleteConfirm")}
               </button>
             </>
           }
         >
-          <p>
-            This removes the working tree file (if present) and resolves the
-            conflict as a deletion in the Git index:
-          </p>
+          <p>{t("conflict.modal.deleteBody")}</p>
           <p className="break-all rounded border border-border bg-surface p-2 font-mono text-text-strong">
             {file.path}
           </p>
           <p className="text-caption text-danger-text">
-            This affects only this conflict file. Other conflicted files keep
-            their current state.
+            {t("conflict.modal.deleteWarning")}
           </p>
         </ConflictDialog>
       )}
 
       {unresolvedDialog && (
         <ConflictDialog
-          title="Confirm conflict resolution"
+          title={t("conflict.modal.confirmResolutionTitle")}
           tone="warning"
           onCancel={() => setUnresolvedDialog(null)}
           footer={
@@ -324,21 +324,21 @@ export function ConflictResolutionView({
                 onClick={() => setUnresolvedDialog(null)}
                 className={dialogSecondaryButton}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
                 onClick={unresolvedDialog.retry}
                 className={dialogPrimaryButton}
               >
-                Mark Resolved Anyway
+                {t("conflict.modal.markResolvedAnyway")}
               </button>
             </>
           }
         >
           <p>{unresolvedDialog.message}</p>
           <p className="text-caption text-warning-text">
-            Only continue if you have reviewed the full working tree file.
+            {t("conflict.modal.confirmResolutionHint")}
           </p>
         </ConflictDialog>
       )}

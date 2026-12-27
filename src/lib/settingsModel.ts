@@ -5,10 +5,17 @@ import { validateShortcutForCommand } from "@/commands/commandContext";
 import type { CommandId } from "@/commands/commandTypes";
 import { normalizeShortcutString } from "@/lib/shortcutParser";
 import type {
+  AppLocale,
   AppSettings,
   AppearanceSettings,
+  DiffSettings,
+  GeneralSettings,
+  GitSettings,
+  LanguageSettings,
   ShortcutSettings,
   ThemeMode,
+  UpdateChannel,
+  UpdateSettings,
 } from "@/lib/types";
 
 export const APP_SETTINGS_VERSION = 1;
@@ -24,6 +31,13 @@ export const MIN_CODE_FONT_SIZE = 10;
 export const MAX_CODE_FONT_SIZE = 24;
 
 export const MAX_FONT_FAMILY_CHARS = 120;
+
+export const DEFAULT_DIFF_CONTEXT_LINES = 3;
+export const MIN_DIFF_CONTEXT_LINES = 1;
+export const MAX_DIFF_CONTEXT_LINES = 20;
+
+export const MAX_CUSTOM_GIT_PATH_CHARS = 1024;
+export const MAX_SKIPPED_VERSION_CHARS = 64;
 
 export interface FontPreset {
   id: string;
@@ -120,15 +134,62 @@ export function defaultAppearanceSettings(): AppearanceSettings {
   };
 }
 
+export function defaultLanguageSettings(): LanguageSettings {
+  return {
+    locale: "system",
+  };
+}
+
+export function defaultGeneralSettings(): GeneralSettings {
+  return {
+    confirmBeforeDiscard: true,
+  };
+}
+
+export function defaultGitSettings(): GitSettings {
+  return {
+    customGitPath: null,
+  };
+}
+
+export function defaultDiffSettings(): DiffSettings {
+  return {
+    contextLines: DEFAULT_DIFF_CONTEXT_LINES,
+    ignoreWhitespace: false,
+    wordWrap: false,
+  };
+}
+
+export function defaultUpdateSettings(): UpdateSettings {
+  return {
+    autoCheck: true,
+    channel: "stable",
+    skippedVersion: null,
+  };
+}
+
 export function defaultAppSettings(): AppSettings {
   return {
     version: APP_SETTINGS_VERSION,
     appearance: defaultAppearanceSettings(),
+    language: defaultLanguageSettings(),
+    general: defaultGeneralSettings(),
+    git: defaultGitSettings(),
+    diff: defaultDiffSettings(),
+    updates: defaultUpdateSettings(),
   };
 }
 
 export function isThemeMode(value: unknown): value is ThemeMode {
   return value === "system" || value === "light" || value === "dark";
+}
+
+export function isAppLocale(value: unknown): value is AppLocale {
+  return value === "system" || value === "en" || value === "zh-CN";
+}
+
+export function isUpdateChannel(value: unknown): value is UpdateChannel {
+  return value === "stable" || value === "prerelease";
 }
 
 const UNSAFE_FONT_CHAR_RE = /[;{}()"'\\/<>`\u0000-\u001f\u007f]/;
@@ -239,6 +300,11 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     ...obj,
     version,
     appearance: normalizeAppearanceSettings(obj.appearance),
+    language: normalizeLanguageSettings(obj.language),
+    general: normalizeGeneralSettings(obj.general),
+    git: normalizeGitSettings(obj.git),
+    diff: normalizeDiffSettings(obj.diff),
+    updates: normalizeUpdateSettings(obj.updates),
   };
 }
 
@@ -391,4 +457,283 @@ export function hasCustomShortcutOverrides(
 
 export function isCodeFontPreset(id: string): boolean {
   return CODE_FONT_PRESETS.some((item) => item.id === id);
+}
+
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+export function normalizeLanguageSettings(raw: unknown): LanguageSettings {
+  const defaults = defaultLanguageSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const locale = isAppLocale(obj.locale) ? obj.locale : defaults.locale;
+  return { locale };
+}
+
+export function validateLanguageSettings(
+  input: Pick<LanguageSettings, "locale">,
+): string | null {
+  if (!isAppLocale(input.locale)) {
+    return "Language must be 'system', 'en', or 'zh-CN'.";
+  }
+  return null;
+}
+
+export function languageEqual(
+  a: Pick<LanguageSettings, "locale">,
+  b: Pick<LanguageSettings, "locale">,
+): boolean {
+  return a.locale === b.locale;
+}
+
+export function normalizeGeneralSettings(raw: unknown): GeneralSettings {
+  const defaults = defaultGeneralSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const confirmBeforeDiscard =
+    typeof obj.confirmBeforeDiscard === "boolean"
+      ? obj.confirmBeforeDiscard
+      : defaults.confirmBeforeDiscard;
+  return { confirmBeforeDiscard };
+}
+
+export function validateGeneralSettings(
+  input: Pick<GeneralSettings, "confirmBeforeDiscard">,
+): string | null {
+  if (typeof input.confirmBeforeDiscard !== "boolean") {
+    return "confirmBeforeDiscard must be a boolean.";
+  }
+  return null;
+}
+
+export function generalEqual(
+  a: Pick<GeneralSettings, "confirmBeforeDiscard">,
+  b: Pick<GeneralSettings, "confirmBeforeDiscard">,
+): boolean {
+  return a.confirmBeforeDiscard === b.confirmBeforeDiscard;
+}
+
+export function validateCustomGitPath(
+  raw: string | null | undefined,
+): { valid: boolean; value: string | null; error: string | null } {
+  if (raw === null || raw === undefined) {
+    return { valid: true, value: null, error: null };
+  }
+  if (typeof raw !== "string") {
+    return {
+      valid: false,
+      value: null,
+      error: "Custom Git path must be a string or null.",
+    };
+  }
+  if (CONTROL_CHAR_RE.test(raw)) {
+    return {
+      valid: false,
+      value: null,
+      error: "Custom Git path cannot contain control or NUL characters.",
+    };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      value: null,
+      error: "Git executable path cannot be empty.",
+    };
+  }
+  if ([...trimmed].length > MAX_CUSTOM_GIT_PATH_CHARS) {
+    return {
+      valid: false,
+      value: null,
+      error: `Custom Git path exceeds maximum length of ${MAX_CUSTOM_GIT_PATH_CHARS} characters.`,
+    };
+  }
+  return { valid: true, value: trimmed, error: null };
+}
+
+export function normalizeGitSettings(raw: unknown): GitSettings {
+  const defaults = defaultGitSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.customGitPath !== "string") {
+    return defaults;
+  }
+  const checked = validateCustomGitPath(obj.customGitPath);
+  return { customGitPath: checked.valid ? checked.value : null };
+}
+
+export function validateGitSettings(
+  input: Pick<GitSettings, "customGitPath">,
+): string | null {
+  const checked = validateCustomGitPath(input.customGitPath);
+  return checked.valid ? null : checked.error;
+}
+
+export function gitEqual(
+  a: Pick<GitSettings, "customGitPath">,
+  b: Pick<GitSettings, "customGitPath">,
+): boolean {
+  return a.customGitPath === b.customGitPath;
+}
+
+export function isValidDiffContextLines(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_DIFF_CONTEXT_LINES &&
+    value <= MAX_DIFF_CONTEXT_LINES
+  );
+}
+
+export function clampDiffContextLines(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_DIFF_CONTEXT_LINES;
+  return Math.max(
+    MIN_DIFF_CONTEXT_LINES,
+    Math.min(MAX_DIFF_CONTEXT_LINES, Math.round(value)),
+  );
+}
+
+export function normalizeDiffSettings(raw: unknown): DiffSettings {
+  const defaults = defaultDiffSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    contextLines: isValidDiffContextLines(obj.contextLines)
+      ? obj.contextLines
+      : defaults.contextLines,
+    ignoreWhitespace:
+      typeof obj.ignoreWhitespace === "boolean"
+        ? obj.ignoreWhitespace
+        : defaults.ignoreWhitespace,
+    wordWrap:
+      typeof obj.wordWrap === "boolean" ? obj.wordWrap : defaults.wordWrap,
+  };
+}
+
+export function validateDiffSettings(
+  input: Pick<DiffSettings, "contextLines" | "ignoreWhitespace" | "wordWrap">,
+): string | null {
+  if (!isValidDiffContextLines(input.contextLines)) {
+    return `Diff context lines must be an integer between ${MIN_DIFF_CONTEXT_LINES} and ${MAX_DIFF_CONTEXT_LINES}.`;
+  }
+  if (typeof input.ignoreWhitespace !== "boolean") {
+    return "ignoreWhitespace must be a boolean.";
+  }
+  if (typeof input.wordWrap !== "boolean") {
+    return "wordWrap must be a boolean.";
+  }
+  return null;
+}
+
+export function diffEqual(
+  a: Pick<DiffSettings, "contextLines" | "ignoreWhitespace" | "wordWrap">,
+  b: Pick<DiffSettings, "contextLines" | "ignoreWhitespace" | "wordWrap">,
+): boolean {
+  return (
+    a.contextLines === b.contextLines &&
+    a.ignoreWhitespace === b.ignoreWhitespace &&
+    a.wordWrap === b.wordWrap
+  );
+}
+
+export function validateSkippedVersion(
+  raw: string | null | undefined,
+): { valid: boolean; value: string | null; error: string | null } {
+  if (raw === null || raw === undefined) {
+    return { valid: true, value: null, error: null };
+  }
+  if (typeof raw !== "string") {
+    return {
+      valid: false,
+      value: null,
+      error: "skippedVersion must be a semantic version string or null.",
+    };
+  }
+  if (CONTROL_CHAR_RE.test(raw)) {
+    return {
+      valid: false,
+      value: null,
+      error: "skippedVersion cannot contain control or NUL characters.",
+    };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      value: null,
+      error: "skippedVersion cannot be empty. Pass null to clear it.",
+    };
+  }
+  if ([...trimmed].length > MAX_SKIPPED_VERSION_CHARS) {
+    return {
+      valid: false,
+      value: null,
+      error: `skippedVersion exceeds maximum length of ${MAX_SKIPPED_VERSION_CHARS} characters.`,
+    };
+  }
+  const stripped =
+    trimmed.startsWith("v") || trimmed.startsWith("V")
+      ? trimmed.slice(1)
+      : trimmed;
+  if (!SEMVER_RE.test(stripped)) {
+    return {
+      valid: false,
+      value: null,
+      error: `Invalid skippedVersion '${trimmed}'. Expected a semantic version (e.g. 1.2.3).`,
+    };
+  }
+  return { valid: true, value: stripped, error: null };
+}
+
+export function normalizeUpdateSettings(raw: unknown): UpdateSettings {
+  const defaults = defaultUpdateSettings();
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const autoCheck =
+    typeof obj.autoCheck === "boolean" ? obj.autoCheck : defaults.autoCheck;
+  const channel = isUpdateChannel(obj.channel) ? obj.channel : defaults.channel;
+  const skippedCheck =
+    typeof obj.skippedVersion === "string"
+      ? validateSkippedVersion(obj.skippedVersion)
+      : { valid: true, value: null, error: null };
+  return {
+    autoCheck,
+    channel,
+    skippedVersion: skippedCheck.valid ? skippedCheck.value : null,
+  };
+}
+
+export function validateUpdateSettings(
+  input: Pick<UpdateSettings, "autoCheck" | "channel" | "skippedVersion">,
+): string | null {
+  if (typeof input.autoCheck !== "boolean") {
+    return "autoCheck must be a boolean.";
+  }
+  if (!isUpdateChannel(input.channel)) {
+    return "Update channel must be 'stable' or 'prerelease'.";
+  }
+  const checked = validateSkippedVersion(input.skippedVersion);
+  return checked.valid ? null : checked.error;
+}
+
+export function updatesEqual(
+  a: Pick<UpdateSettings, "autoCheck" | "channel" | "skippedVersion">,
+  b: Pick<UpdateSettings, "autoCheck" | "channel" | "skippedVersion">,
+): boolean {
+  return (
+    a.autoCheck === b.autoCheck &&
+    a.channel === b.channel &&
+    a.skippedVersion === b.skippedVersion
+  );
 }

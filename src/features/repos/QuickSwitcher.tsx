@@ -7,6 +7,7 @@ import {
   Star,
   X,
 } from "lucide-react";
+import { useI18n } from "@/i18n";
 import { isImeEvent } from "@/lib/shortcutParser";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useCommandShortcutLabel } from "@/stores/settingsStore";
@@ -24,6 +25,7 @@ interface QuickSwitcherProps {
 }
 
 export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
+  const { t } = useI18n();
   const openRepos = useUiStore((s) => s.openRepos);
   const activeRepoId = useUiStore((s) => s.activeRepoId);
   const config = useRepoConfigStore((s) => s.config);
@@ -84,7 +86,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Quick repository switcher"
+        aria-label={t("quickSwitcher.ariaLabel")}
         className="w-full max-w-xl overflow-hidden rounded-xl border border-border-strong bg-panel text-xs text-text shadow-2xl"
         onKeyDown={(event) => {
           if (isImeEvent(event)) return;
@@ -131,14 +133,14 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
                 onClose();
               }
             }}
-            placeholder="Search repositories by name, path or group..."
-            aria-label="Search repositories"
+            placeholder={t("quickSwitcher.placeholder")}
+            aria-label={t("quickSwitcher.searchAria")}
             className="min-w-0 flex-1 bg-transparent text-sm text-text-strong placeholder:text-text-faint outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close quick switcher"
+            aria-label={t("quickSwitcher.closeAria")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X className="h-3.5 w-3.5" />
@@ -148,7 +150,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Repositories"
+          aria-label={t("quickSwitcher.listAria")}
           className="max-h-[52vh] overflow-y-auto p-1.5"
         >
           {items.length === 0 ? (
@@ -156,15 +158,17 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
               <FolderGit2 className="h-7 w-7 text-text-disabled" />
               <p className="font-medium text-text-secondary">
                 {allItems.length === 0
-                  ? "No repositories yet"
-                  : "No matching repositories"}
+                  ? t("quickSwitcher.emptyTitle")
+                  : t("quickSwitcher.noMatchTitle")}
               </p>
               <p className="text-caption">
                 {allItems.length === 0
                   ? quickSwitchShortcut
-                    ? `Open a repository first, then use ${quickSwitchShortcut} to switch quickly.`
-                    : "Open a repository first, then use Quick Switcher to switch quickly."
-                  : "Try a repository name or part of its path."}
+                    ? t("quickSwitcher.emptyHintWithShortcut", {
+                        shortcut: quickSwitchShortcut,
+                      })
+                    : t("quickSwitcher.emptyHint")
+                  : t("quickSwitcher.noMatchHint")}
               </p>
             </div>
           ) : (
@@ -203,17 +207,17 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
                       </span>
                       {item.isCurrent && (
                         <span className="rounded border border-accent-border bg-accent-soft px-1 py-0.5 text-[9px] font-semibold tracking-wide text-accent-text uppercase">
-                          Current
+                          {t("quickSwitcher.badgeCurrent")}
                         </span>
                       )}
                       {item.kind === "open" && !item.isCurrent && (
                         <span className="rounded border border-border bg-surface px-1 py-0.5 text-[9px] text-text-muted">
-                          Open
+                          {t("quickSwitcher.badgeOpen")}
                         </span>
                       )}
                       {item.kind === "favorite" && (
                         <span className="rounded border border-warning-border bg-warning-soft px-1 py-0.5 text-[9px] text-warning-text">
-                          Favorite
+                          {t("quickSwitcher.badgeFavorite")}
                         </span>
                       )}
                       {item.groupName && (
@@ -224,7 +228,7 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
                       {item.missing && (
                         <span className="inline-flex items-center gap-0.5 rounded border border-danger-border bg-danger-soft px-1 py-0.5 text-[9px] text-danger-text">
                           <AlertTriangle className="h-2.5 w-2.5" />
-                          Unavailable
+                          {t("quickSwitcher.badgeUnavailable")}
                         </span>
                       )}
                     </span>
@@ -242,8 +246,8 @@ export function QuickSwitcher({ onClose, onChoose }: QuickSwitcherProps) {
         </div>
 
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-chrome px-3 py-1.5 text-micro text-text-faint">
-          <span>↑↓ Navigate · Enter Open / Activate · Esc Close</span>
-          <span>{items.length} result{items.length === 1 ? "" : "s"}</span>
+          <span>{t("quickSwitcher.footerHint")}</span>
+          <span>{t("quickSwitcher.resultsCount", { count: items.length })}</span>
         </div>
       </div>
     </div>

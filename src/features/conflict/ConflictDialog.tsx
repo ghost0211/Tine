@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { AlertTriangle, X } from "lucide-react";
+import { useI18n } from "@/i18n";
 import type { AppError } from "@/lib/types";
 
 interface ConflictDialogProps {
@@ -21,6 +22,7 @@ export function ConflictDialog({
   wide = false,
   tone = "default",
 }: ConflictDialogProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!onCancel) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -67,7 +69,7 @@ export function ConflictDialog({
             <button
               type="button"
               disabled={busy}
-              aria-label="Close dialog"
+              aria-label={t("common.closeDialog")}
               onClick={onCancel}
               className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
@@ -108,32 +110,31 @@ export function StaleSnapshotDialog({
   onCopy?: () => void;
   hasEditorContent?: boolean;
 }) {
+  const { t } = useI18n();
   return (
     <ConflictDialog
-      title="Conflict changed on disk"
+      title={t("conflict.modal.staleTitle")}
       tone="warning"
       onCancel={onKeepEditing}
       footer={
         <>
           <button type="button" onClick={onKeepEditing} className={dialogSecondaryButton}>
-            Keep Editing
+            {t("common.keepEditing")}
           </button>
           {onCopy && hasEditorContent && (
             <button type="button" onClick={onCopy} className={dialogSecondaryButton}>
-              Copy My Result
+              {t("conflict.modal.staleCopy")}
             </button>
           )}
           <button type="button" onClick={onReload} className={dialogPrimaryButton}>
-            Reload from Disk
+            {t("conflict.modal.staleReload")}
           </button>
         </>
       }
     >
       <p>{error.message}</p>
       <p className="rounded-md border border-warning-border bg-warning-soft p-2.5 text-caption text-warning-text">
-        Your editor content has not been overwritten. You can copy it first,
-        then reload the latest conflict from disk to continue safely. Saving
-        again with the old snapshot will be rejected.
+        {t("conflict.modal.staleBody")}
       </p>
     </ConflictDialog>
   );

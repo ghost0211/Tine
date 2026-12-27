@@ -1,5 +1,6 @@
 import { FolderGit2, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useI18n } from "@/i18n";
 
 export interface CommitContextTarget {
   oid: string;
@@ -28,6 +29,7 @@ export function CommitContextMenu({
   onRevert,
   onCreateWorktree,
 }: CommitContextMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -112,7 +114,7 @@ export function CommitContextMenu({
     <div
       ref={menuRef}
       role="menu"
-      aria-label={`Commit ${target.shortOid} actions`}
+      aria-label={t("graph.menu.actionsAria", { sha: target.shortOid })}
       style={{ left: position.left, top: position.top }}
       className="fixed z-[70] w-60 overflow-hidden rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(event) => event.preventDefault()}
@@ -120,7 +122,7 @@ export function CommitContextMenu({
       <div className="border-b border-border px-3 py-2">
         <div className="font-mono text-caption text-accent-text">{target.shortOid}</div>
         <div className="mt-0.5 truncate text-caption text-text-muted" title={target.subject}>
-          {target.subject || "(no commit message)"}
+          {target.subject || t("common.noCommitMessage")}
         </div>
       </div>
       <button
@@ -131,9 +133,9 @@ export function CommitContextMenu({
       >
         <Undo2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-icon" />
         <span>
-          <span className="block font-medium text-text-strong">Cherry-pick...</span>
+          <span className="block font-medium text-text-strong">{t("graph.detail.cherryPick")}</span>
           <span className="mt-0.5 block text-micro text-text-faint">
-            Apply this commit to the current branch
+            {t("graph.menu.cherryPickDesc")}
           </span>
         </span>
       </button>
@@ -145,9 +147,9 @@ export function CommitContextMenu({
       >
         <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
         <span>
-          <span className="block font-medium text-text-strong">Revert...</span>
+          <span className="block font-medium text-text-strong">{t("graph.detail.revert")}</span>
           <span className="mt-0.5 block text-micro text-text-faint">
-            Create a commit that reverses this change
+            {t("graph.menu.revertDesc")}
           </span>
         </span>
       </button>
@@ -160,9 +162,9 @@ export function CommitContextMenu({
         >
           <FolderGit2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
           <span>
-            <span className="block font-medium text-text-strong">Create Worktree...</span>
+            <span className="block font-medium text-text-strong">{t("graph.menu.createWorktree")}</span>
             <span className="mt-0.5 block text-micro text-text-faint">
-              New branch or detached worktree at this commit
+              {t("graph.menu.createWorktreeDesc")}
             </span>
           </span>
         </button>

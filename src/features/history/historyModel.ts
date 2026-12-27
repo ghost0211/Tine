@@ -1,3 +1,4 @@
+import { t, type TranslateFn } from "@/i18n";
 import { isOidLike } from "@/lib/workspaceModel";
 import type {
   PersistedBlameTrailRecord,
@@ -154,6 +155,7 @@ export function resolveChangesHistoryAccess(
   entry: Pick<StatusEntry, "path" | "origPath" | "indexStatus" | "worktreeStatus">,
   section: ChangesSection,
   hasHead: boolean,
+  translate: TranslateFn = t,
 ): HistoryAccess {
   const base: HistoryAccess = {
     enabled: false,
@@ -164,21 +166,24 @@ export function resolveChangesHistoryAccess(
     worktreeDirty: section !== "staged" || entry.indexStatus !== "unmodified",
   };
   if (!hasHead) {
-    return { ...base, reason: "The repository has no commits yet." };
+    return { ...base, reason: translate("history.access.noCommits") };
   }
   if (section === "untracked" || entry.indexStatus === "untracked") {
-    return { ...base, reason: "Untracked files have no committed history." };
+    return { ...base, reason: translate("history.access.untrackedNoHistory") };
   }
   if (section === "staged") {
     if (entry.indexStatus === "added" && !entry.origPath) {
-      return { ...base, reason: "This file is newly staged and has no committed history yet." };
+      return { ...base, reason: translate("history.access.newlyStagedNoHistory") };
     }
     if (entry.origPath) {
       return {
         ...base,
         enabled: true,
         queryPath: entry.origPath,
-        renameNotice: `Tracking ${entry.origPath} at HEAD (renamed to ${entry.path})`,
+        renameNotice: translate("history.access.trackingRenamedStaged", {
+          origPath: entry.origPath,
+          path: entry.path,
+        }),
       };
     }
     if (entry.indexStatus === "deleted") {
@@ -186,20 +191,23 @@ export function resolveChangesHistoryAccess(
         ...base,
         enabled: true,
         queryPath: entry.path,
-        renameNotice: "Deleted in the index; showing committed history from HEAD.",
+        renameNotice: translate("history.access.deletedInIndex"),
       };
     }
     return { ...base, enabled: true, queryPath: entry.path };
   }
   if (entry.indexStatus === "added" && !entry.origPath) {
-    return { ...base, reason: "This file is new and has no committed history yet." };
+    return { ...base, reason: translate("history.access.newNoHistory") };
   }
   if (entry.origPath) {
     return {
       ...base,
       enabled: true,
       queryPath: entry.origPath,
-      renameNotice: `Tracking ${entry.origPath} at HEAD (working tree path: ${entry.path})`,
+      renameNotice: translate("history.access.trackingRenamedWorktree", {
+        origPath: entry.origPath,
+        path: entry.path,
+      }),
     };
   }
   if (entry.worktreeStatus === "deleted") {
@@ -207,7 +215,7 @@ export function resolveChangesHistoryAccess(
       ...base,
       enabled: true,
       queryPath: entry.path,
-      renameNotice: "Deleted in the working tree; showing committed history from HEAD.",
+      renameNotice: translate("history.access.deletedInWorktree"),
     };
   }
   return { ...base, enabled: true, queryPath: entry.path };
@@ -217,16 +225,17 @@ export function resolveChangesBlameAccess(
   entry: Pick<StatusEntry, "path" | "origPath" | "indexStatus" | "worktreeStatus">,
   section: ChangesSection,
   hasHead: boolean,
+  translate: TranslateFn = t,
 ): { enabled: boolean; reason: string | null; worktreePath: string; historyPath: string } {
   const base = { enabled: false, reason: null as string | null, worktreePath: entry.path, historyPath: entry.origPath ?? entry.path };
   if (!hasHead) {
-    return { ...base, reason: "The repository has no commits yet." };
+    return { ...base, reason: translate("history.access.noCommits") };
   }
   if (section === "untracked" || entry.indexStatus === "untracked") {
-    return { ...base, reason: "Untracked files have no Git history to blame." };
+    return { ...base, reason: translate("history.access.untrackedNoBlame") };
   }
   if (entry.indexStatus === "added" && !entry.origPath) {
-    return { ...base, reason: "This file is not committed yet; blame has no history to use." };
+    return { ...base, reason: translate("history.access.uncommittedNoBlame") };
   }
   if (entry.origPath) {
     return {
@@ -243,24 +252,31 @@ export function resolveChangesBlameAccess(
 export function resolveCommitHistoryAccess(
   file: Pick<CommitFileChange, "path" | "origPath" | "status">,
   _commitOid: string,
+  translate: TranslateFn = t,
 ): HistoryAccess {
   return {
     enabled: true,
     reason: null,
     queryPath: file.path,
     displayPath: file.path,
-    renameNotice: file.origPath ? `Path at this commit: ${file.origPath} → ${file.path}` : null,
+    renameNotice: file.origPath
+      ? translate("history.access.pathAtCommit", {
+          origPath: file.origPath,
+          path: file.path,
+        })
+      : null,
     worktreeDirty: false,
   };
 }
 
 export function resolveCommitBlameAccess(
   file: Pick<CommitFileChange, "path" | "status">,
+  translate: TranslateFn = t,
 ): { enabled: boolean; reason: string | null } {
   if (file.status === "deleted") {
     return {
       enabled: false,
-      reason: "File is deleted in this commit. Open its previous version before blaming.",
+      reason: translate("history.access.deletedCommitBlame"),
     };
   }
   return { enabled: true, reason: null };
@@ -391,13 +407,19 @@ export function formatBlameDateTime(epochSeconds: number): string {
   return date.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
 }
 
-export function formatBlameAuthor(commit: BlameCommit | null): string {
+export function formatBlameAuthor(
+  commit: BlameCommit | null,
+  translate: TranslateFn = t,
+): string {
   if (!commit) return "";
-  return commit.authorName || "(unknown author)";
+  return commit.authorName || translate("blame.unknownAuthor");
 }
 
-export function formatBlameCommitLabel(commit: BlameCommit | null): string {
-  if (!commit) return "uncommitted";
+export function formatBlameCommitLabel(
+  commit: BlameCommit | null,
+  translate: TranslateFn = t,
+): string {
+  if (!commit) return translate("blame.uncommittedCommitLabel");
   return commit.shortOid || commit.oid.slice(0, 7);
 }
 
@@ -418,6 +440,7 @@ export interface BlameRow {
 
 export function buildBlameRows(
   result: Pick<BlameResult, "lines" | "groups" | "commits">,
+  translate: TranslateFn = t,
 ): BlameRow[] {
   const dates = result.commits.map((commit) => formatBlameDate(commit.authorTime));
   const rows: BlameRow[] = result.lines.map((line, index) => {
@@ -433,9 +456,9 @@ export function buildBlameRows(
       origin,
       commit,
       commitKey,
-      authorLabel: formatBlameAuthor(commit),
+      authorLabel: formatBlameAuthor(commit, translate),
       dateLabel: origin?.commitIndex != null ? dates[origin.commitIndex] ?? "" : "",
-      commitLabel: formatBlameCommitLabel(commit),
+      commitLabel: formatBlameCommitLabel(commit, translate),
       isGroupStart: false,
       isGroupEnd: false,
       isOriginGroupStart: false,
@@ -468,23 +491,26 @@ export interface PreviousBlameAvailability {
   reason: string | null;
 }
 
-export function previousBlameAvailability(row: Pick<BlameRow, "origin">): PreviousBlameAvailability {
+export function previousBlameAvailability(
+  row: Pick<BlameRow, "origin">,
+  translate: TranslateFn = t,
+): PreviousBlameAvailability {
   if (!row.origin || row.origin.commitIndex === null) {
     return {
       enabled: false,
-      reason: "Uncommitted changes do not have a previous committed revision.",
+      reason: translate("blame.prev.uncommitted"),
     };
   }
   if (row.origin.boundary) {
     return {
       enabled: false,
-      reason: "This line comes from the boundary commit (root or shallow history) and has no previous revision.",
+      reason: translate("blame.prev.boundary"),
     };
   }
   if (!row.origin.previous || ZERO_OID.test(row.origin.previous.oid)) {
     return {
       enabled: false,
-      reason: "Git did not record a previous revision for this line.",
+      reason: translate("blame.prev.noPrevious"),
     };
   }
   return { enabled: true, reason: null };
@@ -502,8 +528,11 @@ export function buildPreviousBlameRequest(row: BlameRow): PreviousBlameRequest |
   };
 }
 
-export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined) return "unknown size";
+export function formatBytes(
+  bytes: number | null | undefined,
+  translate: TranslateFn = t,
+): string {
+  if (bytes === null || bytes === undefined) return translate("history.unknownSize");
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
@@ -522,7 +551,10 @@ export interface BlameStatusView {
   fallback: RevisionFileRef | null;
 }
 
-export function describeBlameStatus(result: BlameResult): BlameStatusView {
+export function describeBlameStatus(
+  result: BlameResult,
+  translate: TranslateFn = t,
+): BlameStatusView {
   const fallback = result.fallback;
   switch (result.status) {
     case "ok":
@@ -530,58 +562,65 @@ export function describeBlameStatus(result: BlameResult): BlameStatusView {
     case "largeFile":
       return {
         showLines: false,
-        title: "Large file protected",
+        title: translate("blame.status.largeTitle"),
         message:
           result.reason ??
-          `File is ${formatBytes(result.sizeBytes)}${result.lineCount !== null ? ` and ${result.lineCount.toLocaleString()} lines` : ""}.`,
+          (result.lineCount !== null
+            ? translate("blame.status.largeFileLinesMessage", {
+                size: formatBytes(result.sizeBytes, translate),
+                lines: result.lineCount.toLocaleString(),
+              })
+            : translate("blame.status.largeFileMessage", {
+                size: formatBytes(result.sizeBytes, translate),
+              })),
         showForceLarge: result.canForceLarge,
         fallback,
       };
     case "outputTooLarge":
       return {
         showLines: false,
-        title: "Blame output too large",
-        message: result.reason ?? "Blame output exceeded the safety limit.",
+        title: translate("blame.status.outputTooLargeTitle"),
+        message: result.reason ?? translate("blame.status.outputTooLargeMessage"),
         showForceLarge: false,
         fallback,
       };
     case "binary":
       return {
         showLines: false,
-        title: "Binary file",
-        message: result.reason ?? "Binary files do not support line blame.",
+        title: translate("blame.status.binaryTitle"),
+        message: result.reason ?? translate("blame.status.binaryMessage"),
         showForceLarge: false,
         fallback,
       };
     case "nonUtf8":
       return {
         showLines: false,
-        title: "Non-UTF-8 file",
-        message: result.reason ?? "The file is not valid UTF-8 text.",
+        title: translate("blame.status.nonUtf8Title"),
+        message: result.reason ?? translate("blame.status.nonUtf8Message"),
         showForceLarge: false,
         fallback,
       };
     case "unsupportedFile":
       return {
         showLines: false,
-        title: "File cannot be blamed",
-        message: result.reason ?? "This file type does not support line blame.",
+        title: translate("blame.status.unsupportedTitle"),
+        message: result.reason ?? translate("blame.status.unsupportedMessage"),
         showForceLarge: false,
         fallback,
       };
     case "fileMissing":
       return {
         showLines: false,
-        title: "File does not exist in this commit",
-        message: result.reason ?? "The file was deleted or never existed in this revision.",
+        title: translate("blame.status.fileMissingTitle"),
+        message: result.reason ?? translate("blame.status.fileMissingMessage"),
         showForceLarge: false,
         fallback,
       };
     case "worktreeMissing":
       return {
         showLines: false,
-        title: "File is missing from the working tree",
-        message: result.reason ?? "The working tree file does not exist.",
+        title: translate("blame.status.worktreeMissingTitle"),
+        message: result.reason ?? translate("blame.status.worktreeMissingMessage"),
         showForceLarge: false,
         fallback,
       };
@@ -597,7 +636,10 @@ export interface HistoricalFileStatusView {
   fallback: RevisionFileRef | null;
 }
 
-export function describeHistoricalFile(content: HistoricalFileContent): HistoricalFileStatusView {
+export function describeHistoricalFile(
+  content: HistoricalFileContent,
+  translate: TranslateFn = t,
+): HistoricalFileStatusView {
   const fallback = content.fallback;
   if (content.kind === "text" && content.content !== null) {
     return {
@@ -605,9 +647,12 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       showSymlink: false,
       title: "",
       message: content.isLfsPointer
-        ? "Git LFS pointer file (the LFS object itself was not fetched)."
+        ? translate("history.file.lfsPointerMessage")
         : content.isLarge
-          ? `Large file loaded (${formatBytes(content.sizeBytes)}, ${content.lineCount ?? "?"} lines).`
+          ? translate("history.file.largeLoadedMessage", {
+              size: formatBytes(content.sizeBytes, translate),
+              lines: content.lineCount ?? "?",
+            })
           : "",
       showForceLarge: false,
       fallback: null,
@@ -617,8 +662,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
     return {
       showText: false,
       showSymlink: false,
-      title: "Large file protected",
-      message: content.reason ?? "This file exceeds the default preview limit.",
+      title: translate("history.file.largeTitle"),
+      message: content.reason ?? translate("history.file.largeDefaultMessage"),
       showForceLarge: true,
       fallback: null,
     };
@@ -628,8 +673,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "Binary file",
-        message: content.reason ?? "Binary preview is unavailable.",
+        title: translate("history.file.binaryTitle"),
+        message: content.reason ?? translate("history.file.binaryDefaultMessage"),
         showForceLarge: false,
         fallback: null,
       };
@@ -637,8 +682,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "Non-UTF-8 file",
-        message: content.reason ?? "The file is not valid UTF-8 text.",
+        title: translate("history.file.nonUtf8Title"),
+        message: content.reason ?? translate("history.file.nonUtf8DefaultMessage"),
         showForceLarge: false,
         fallback: null,
       };
@@ -646,8 +691,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: content.content !== null,
-        title: "Symbolic link",
-        message: content.reason ?? "The entry is a symbolic link.",
+        title: translate("history.file.symlink"),
+        message: content.reason ?? translate("history.file.symlinkDefaultMessage"),
         showForceLarge: false,
         fallback: null,
       };
@@ -655,8 +700,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "Submodule (gitlink)",
-        message: content.reason ?? "The entry points to a submodule commit.",
+        title: translate("history.file.gitlinkTitle"),
+        message: content.reason ?? translate("history.file.gitlinkDefaultMessage"),
         showForceLarge: false,
         fallback: null,
       };
@@ -664,12 +709,12 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "File does not exist in this commit",
+        title: translate("history.file.missingTitle"),
         message:
           content.reason ??
           (content.fallback
-            ? "The file is missing in this revision (deleted)."
-            : "The file does not exist in this revision."),
+            ? translate("history.file.missingDeletedMessage")
+            : translate("history.file.missingDefaultMessage")),
         showForceLarge: false,
         fallback,
       };
@@ -677,8 +722,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "Directory",
-        message: content.reason ?? "The path refers to a directory.",
+        title: translate("history.file.directoryTitle"),
+        message: content.reason ?? translate("history.file.directoryDefaultMessage"),
         showForceLarge: false,
         fallback: null,
       };
@@ -686,8 +731,8 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "File too large",
-        message: content.reason ?? "The file exceeds the safety limit.",
+        title: translate("history.file.tooLargeTitle"),
+        message: content.reason ?? translate("history.file.tooLargeDefaultMessage"),
         showForceLarge: false,
         fallback: null,
       };
@@ -695,41 +740,51 @@ export function describeHistoricalFile(content: HistoricalFileContent): Historic
       return {
         showText: false,
         showSymlink: false,
-        title: "Content unavailable",
-        message: content.reason ?? "File content could not be loaded.",
+        title: translate("history.file.unavailableTitle"),
+        message: content.reason ?? translate("history.file.unavailableDefaultMessage"),
         showForceLarge: content.canForceLarge,
         fallback,
       };
   }
 }
 
-export function describeDiffComparison(result: HistoricalFileDiffResult): string {
+export function describeDiffComparison(
+  result: HistoricalFileDiffResult,
+  translate: TranslateFn = t,
+): string {
   if (!result.baseOid) {
-    return "Root commit (no parent)";
+    return translate("history.diff.rootCommit");
   }
   const base = result.baseShortOid ?? result.baseOid.slice(0, 7);
-  const parentLabel = result.isMerge && result.parentIndex
-    ? `Parent ${result.parentIndex} ${base}`
-    : `Parent ${base}`;
+  const parentLabel =
+    result.isMerge && result.parentIndex
+      ? translate("history.diff.parentMerge", {
+          index: result.parentIndex,
+          sha: base,
+        })
+      : translate("history.diff.parentSingle", { sha: base });
   return result.baseSubject ? `${parentLabel} · ${result.baseSubject}` : parentLabel;
 }
 
-export function historyEntryStatusLabel(status: FileChangeKind): string {
+export function historyEntryStatusLabel(
+  status: FileChangeKind,
+  translate: TranslateFn = t,
+): string {
   switch (status) {
     case "added":
-      return "Added";
+      return translate("gitStatus.file.added");
     case "deleted":
-      return "Deleted";
+      return translate("gitStatus.file.deleted");
     case "renamed":
-      return "Renamed";
+      return translate("gitStatus.file.renamed");
     case "copied":
-      return "Copied";
+      return translate("gitStatus.file.copied");
     case "typeChanged":
-      return "Type changed";
+      return translate("gitStatus.file.typeChanged");
     case "modified":
-      return "Modified";
+      return translate("gitStatus.file.modified");
     default:
-      return "Changed";
+      return translate("history.status.changed");
   }
 }
 

@@ -15,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef } from "react";
 import { createTineEditorAppearance } from "@/features/conflict/editorTheme";
 import { loadLanguageExtension } from "@/features/conflict/language";
+import { formatLocalizedNumber, useI18n } from "@/i18n";
 import { formatLfsBytes } from "@/lib/lfsModel";
 import type { HistoricalFileContent, RevisionFileRef } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -122,24 +123,26 @@ export function HistoricalFileViewer({
   onBlameVersion,
   onOpenFallback,
 }: HistoricalFileViewerProps) {
+  const { t, locale } = useI18n();
   const status = useMemo(
-    () => (content ? describeHistoricalFile(content) : null),
-    [content],
+    () => (content ? describeHistoricalFile(content, t) : null),
+    [content, t],
   );
 
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 bg-bg text-xs text-text-muted">
         <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-        Loading historical file...
+        {t("history.file.loading")}
       </div>
     );
   }
   if (error) {
     return (
       <div className="flex h-full items-center justify-center bg-bg p-4 text-xs text-danger-text">
-        Failed to load historical file:{" "}
-        {String((error as { message?: string }).message ?? error)}
+        {t("history.file.loadFailed", {
+          message: String((error as { message?: string }).message ?? error),
+        })}
       </div>
     );
   }
@@ -147,7 +150,7 @@ export function HistoricalFileViewer({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-xs text-text-faint">
         <FileCode2 className="h-8 w-8 text-text-disabled" />
-        <p>Select a history commit to inspect this file version.</p>
+        <p>{t("history.file.selectPrompt")}</p>
       </div>
     );
   }
@@ -171,22 +174,24 @@ export function HistoricalFileViewer({
           </span>
           {content.sizeBytes !== null && (
             <span className="hidden shrink-0 font-mono text-micro text-text-faint sm:inline">
-              {formatBytes(content.sizeBytes)}
+              {formatBytes(content.sizeBytes, t)}
             </span>
           )}
           {content.lineCount !== null && (
             <span className="hidden shrink-0 font-mono text-micro text-text-faint sm:inline">
-              {content.lineCount.toLocaleString()} lines
+              {t("history.file.linesCount", {
+                count: formatLocalizedNumber(content.lineCount, locale),
+              })}
             </span>
           )}
           {content.isLfsPointer && (
             <span className="shrink-0 rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
-              LFS pointer
+              {t("history.file.lfsPointer")}
             </span>
           )}
           {content.executable && (
             <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-micro text-text-muted">
-              executable
+              {t("common.executable")}
             </span>
           )}
         </div>
@@ -195,11 +200,11 @@ export function HistoricalFileViewer({
             <button
               type="button"
               onClick={onCopyContent}
-              title="Copy file content"
+              title={t("history.file.copyContent")}
               className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
               <Copy className="h-3 w-3" />
-              Copy
+              {t("common.copy")}
             </button>
           )}
           <button
@@ -208,13 +213,13 @@ export function HistoricalFileViewer({
             onClick={onBlameVersion}
             title={
               status.showText
-                ? "Blame this file version"
-                : "Blame is unavailable for this file type"
+                ? t("graph.detail.blameVersionTooltip")
+                : t("history.file.blameUnavailable")
             }
             className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-caption text-text-secondary hover:border-accent-border hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
           >
             <User className="h-3 w-3" />
-            Blame This Version
+            {t("history.file.blameVersion")}
           </button>
         </div>
       </div>
@@ -224,12 +229,14 @@ export function HistoricalFileViewer({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro font-semibold text-info-text">
-                Git LFS Pointer (Read-Only)
+                {t("history.file.lfsPointerReadOnly")}
               </span>
               {content.lfsPointer && (
                 <>
                   <span className="font-mono text-text-secondary">
-                    Size: {formatLfsBytes(content.lfsPointer.size)}
+                    {t("history.file.lfsSize", {
+                      size: formatLfsBytes(content.lfsPointer.size),
+                    })}
                   </span>
                   <span
                     className={
@@ -239,10 +246,10 @@ export function HistoricalFileViewer({
                     }
                   >
                     {content.lfsObjectCached
-                      ? "Cached locally"
+                      ? t("history.file.lfsCached")
                       : content.lfsObjectCached === false
-                        ? "Not cached locally"
-                        : "Cache status unknown"}
+                        ? t("history.file.lfsNotCached")
+                        : t("history.file.lfsCacheUnknown")}
                   </span>
                 </>
               )}
@@ -258,7 +265,7 @@ export function HistoricalFileViewer({
                   className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
                 >
                   <Copy className="h-3 w-3" />
-                  Copy OID
+                  {t("history.file.copyOid")}
                 </button>
               )}
               {content.lfsPointer &&
@@ -268,7 +275,7 @@ export function HistoricalFileViewer({
                     type="button"
                     disabled={fetchingLfsObject}
                     onClick={onFetchLfsObject}
-                    title="Downloads the historical object into the local LFS cache without modifying the working tree"
+                    title={t("history.file.fetchToCacheTooltip")}
                     className="inline-flex items-center gap-1 rounded border border-success-border bg-success-soft px-2 py-0.5 text-micro text-success-text hover:opacity-90 disabled:opacity-50"
                   >
                     {fetchingLfsObject ? (
@@ -276,7 +283,7 @@ export function HistoricalFileViewer({
                     ) : (
                       <Download className="h-3 w-3" />
                     )}
-                    Fetch Object to Cache
+                    {t("history.file.fetchToCache")}
                   </button>
                 )}
             </div>
@@ -305,7 +312,7 @@ export function HistoricalFileViewer({
         ) : status.showSymlink && content.content !== null ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-xs text-text-muted">
             <Link2 className="h-8 w-8 text-info-icon" />
-            <p className="font-medium text-text">Symbolic link</p>
+            <p className="font-medium text-text">{t("history.file.symlink")}</p>
             <p className="break-all rounded border border-border bg-surface px-3 py-1.5 font-mono text-caption text-text-secondary">
               {actualPath} → {content.content}
             </p>
@@ -325,7 +332,7 @@ export function HistoricalFileViewer({
                 onClick={onForceLarge}
                 className="mt-1 rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-strong hover:bg-control-hover"
               >
-                Load Full File
+                {t("history.file.loadFull")}
               </button>
             )}
             {status.fallback && (
@@ -335,7 +342,10 @@ export function HistoricalFileViewer({
                 className="mt-1 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text hover:opacity-90"
                 title={formatRevisionLabel(status.fallback)}
               >
-                View {status.fallback.label} version {status.fallback.shortOid}
+                {t("history.file.viewFallback", {
+                  label: status.fallback.label,
+                  sha: status.fallback.shortOid,
+                })}
               </button>
             )}
           </div>

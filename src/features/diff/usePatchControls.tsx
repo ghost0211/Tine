@@ -2,11 +2,24 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ActionDialog } from "@/features/sync/ActionDialog";
+import { useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
-import type { DiffLine, DiffTarget, FileDiff, PatchAction, PatchSelection } from "@/lib/types";
+import type {
+  DiffLine,
+  DiffTarget,
+  FileDiff,
+  PatchAction,
+  PatchSelection,
+} from "@/lib/types";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
-import { emptySelection, selectable, toggleLine, type LineSelection } from "./selection";
+import {
+  emptySelection,
+  selectable,
+  toggleLine,
+  type LineSelection,
+} from "./selection";
 
 type State = {
   version: string;
@@ -14,18 +27,46 @@ type State = {
   discard: PatchSelection | null;
 };
 
+export interface PatchControlsOptions {
+  contextLines?: number;
+  ignoreWhitespace?: boolean;
+  wordWrap?: boolean;
+  lineHeight?: number;
+}
+
 export function usePatchControls(
   repoId: string,
   target: DiffTarget | null,
   diff?: FileDiff,
   readOnly = false,
+  options?: PatchControlsOptions,
 ) {
+  const { t } = useI18n();
   const client = useQueryClient();
+  const confirmBeforeDiscard = useSettingsStore(
+    (s) => s.general.confirmBeforeDiscard,
+  );
   const [busy, setBusy] = useState(false);
   const patchId = diff?.patchId;
-  const enabled = !readOnly && !!patchId && !!target && target.kind !== "commitFile";
+  const whitespaceIgnored = Boolean(
+    options?.ignoreWhitespace || diff?.ignoreWhitespace,
+  );
+  const enabled =
+    !readOnly &&
+    !whitespaceIgnored &&
+    !!patchId &&
+    !!target &&
+    target.kind !== "commitFile";
   const staged = target?.kind === "worktreeStaged";
-  const version = JSON.stringify([repoId, target?.kind, target?.path, patchId]);
+  const contextLines = options?.contextLines ?? null;
+  const version = JSON.stringify([
+    repoId,
+    target?.kind,
+    target?.path,
+    patchId,
+    contextLines,
+    whitespaceIgnored,
+  ]);
   const initial: State = { version, selection: emptySelection, discard: null };
   const [state, setState] = useState(initial);
   // Never carry selection or destructive confirmation to a new snapshot.
@@ -39,11 +80,16 @@ export function usePatchControls(
     setBusy(true);
     useUiStore.getState().setRepoError(repoId, null);
     try {
-      await ipc.applySelection(repoId, { target, patchId, action, selection: scope });
+      await ipc.applySelection(repoId, {
+        target,
+        patchId,
+        action,
+        selection: scope,
+        contextLines,
+        ignoreWhitespace: false,
+      });
     } catch (err) {
-      useUiStore
-        .getState()
-        .setRepoError(repoId, normalizeAppError(err));
+      useUiStore.getState().setRepoError(repoId, normalizeAppError(err));
     } finally {
       setState((prev) => (prev.version === version ? initial : prev));
       if (useUiStore.getState().activeRepoId === repoId) {
@@ -59,8 +105,18 @@ export function usePatchControls(
   }
 
   function actions(scope: PatchSelection) {
-    const label = scope.kind === "hunk" ? "Hunk" : "Selected";
+    const isHunk = scope.kind === "hunk";
     const Icon = staged ? Minus : Plus;
+    const primaryLabel = staged
+      ? isHunk
+        ? t("diff.unstageHunk")
+        : t("diff.unstageSelected")
+      : isHunk
+        ? t("diff.stageHunk")
+        : t("diff.stageSelected");
+    const discardLabel = isHunk
+      ? t("diff.discardHunk")
+      : t("diff.discardSelected");
     return (
       <div className="flex shrink-0 items-center gap-1 font-sans text-caption">
         <button
@@ -70,17 +126,23 @@ export function usePatchControls(
           className="flex items-center gap-1 rounded px-1.5 py-0.5 text-success-text hover:bg-success-soft disabled:opacity-40"
         >
           <Icon size={12} />
-          {staged ? "Unstage" : "Stage"} {label}
+          {primaryLabel}
         </button>
         {!staged && (
           <button
             type="button"
             disabled={busy}
-            onClick={() => setState({ ...state, discard: scope })}
+            onClick={() => {
+              if (confirmBeforeDiscard) {
+                setState({ ...state, discard: scope });
+              } else {
+                void apply("discard", scope);
+              }
+            }}
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-danger-text hover:bg-danger-soft disabled:opacity-40"
           >
             <RotateCcw size={11} />
-            Discard {label}
+            {discardLabel}
           </button>
         )}
       </div>
@@ -90,29 +152,45 @@ export function usePatchControls(
   function selected(h: number, i: number | null) {
     return enabled && i !== null && selection.lines.has(h + ":" + i);
   }
+
   function gutter(h: number, i: number | null, line: DiffLine | null) {
     if (!enabled || !diff) return null;
-    if (!selectable(line) || i === null || !line) return <span className="w-6 shrink-0" />;
+    if (!selectable(line) || i === null || !line) {
+      return <span className="w-6 shrink-0" />;
+    }
     const checked = selected(h, i);
-    const description =
-      line.kind === "addition" ? "added line " + line.newLineNo : "deleted line " + line.oldLineNo;
+    const ariaLabel =
+      line.kind === "addition"
+        ? t("diff.selectAddedLineAria", { line: line.newLineNo ?? "" })
+        : t("diff.selectDeletedLineAria", { line: line.oldLineNo ?? "" });
     return (
       <button
         type="button"
         disabled={busy}
         aria-pressed={checked}
-        aria-label={"Select " + description}
-        title="Select change · Shift-click to select a range"
+        aria-label={ariaLabel}
+        title={t("diff.selectLineTooltip")}
         onClick={(event) =>
           setState({
             ...state,
             selection: toggleLine(diff.hunks, selection, [h, i], event.shiftKey),
           })
         }
-        className="flex h-full w-6 shrink-0 items-center justify-center hover:bg-info-soft focus-visible:outline-focus-ring"
+        style={
+          options?.wordWrap && options.lineHeight
+            ? { height: `${options.lineHeight}px` }
+            : undefined
+        }
+        className={`flex w-6 shrink-0 items-center justify-center hover:bg-info-soft focus-visible:outline-focus-ring ${
+          options?.wordWrap ? "" : "h-full"
+        }`}
       >
         <span
-          className={`grid h-3 w-3 place-items-center rounded-[3px] border ${checked ? "border-info-solid bg-info-solid text-info-fg" : "border-border-strong"}`}
+          className={`grid h-3 w-3 place-items-center rounded-[3px] border ${
+            checked
+              ? "border-info-solid bg-info-solid text-info-fg"
+              : "border-border-strong"
+          }`}
         >
           {checked && <Check size={10} strokeWidth={3} />}
         </span>
@@ -122,16 +200,17 @@ export function usePatchControls(
 
   const toolbar = !enabled ? null : count === 0 ? (
     <div className="flex min-h-[30px] shrink-0 items-center border-b border-border px-2 py-1 text-caption text-text-muted">
-      Select changed lines using the checkboxes. Shift-click to select a range.
+      {t("diff.selectLinesHint")}
     </div>
   ) : (
     <div className="flex min-h-[30px] shrink-0 items-center gap-1 border-b border-info-border bg-info-soft px-2 py-1 text-caption">
       <span className="mr-auto truncate text-info-text">
-        {count} {count === 1 ? "line" : "lines"} selected
+        {t("diff.linesSelected", { count })}
       </span>
       {actions({ kind: "lines", lines })}
       <button
-        aria-label="Clear selection"
+        type="button"
+        aria-label={t("diff.clearSelection")}
         onClick={() => setState(initial)}
         className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
       >
@@ -143,25 +222,36 @@ export function usePatchControls(
   const deletesFile =
     target?.kind === "untracked" &&
     diff &&
-    (discard?.kind === "hunk" ? diff.hunks.length === 1 : discard?.lines.length === diff.additions);
+    (discard?.kind === "hunk"
+      ? diff.hunks.length === 1
+      : discard?.lines.length === diff.additions);
   const dialog =
     enabled && discard && target ? (
       <ActionDialog
-        title={deletesFile ? "Delete untracked file?" : "Discard changes?"}
+        title={
+          deletesFile
+            ? t("diff.deleteUntrackedTitle")
+            : t("diff.discardChangesTitle")
+        }
         danger
         pending={busy}
-        submit={deletesFile ? "Delete file" : "Discard changes"}
+        submit={
+          deletesFile
+            ? t("diff.deleteFileButton")
+            : t("diff.discardChangesButton")
+        }
         onClose={() => setState({ ...state, discard: null })}
         onSubmit={() => void apply("discard", discard)}
       >
-        <p className="break-all rounded border border-border bg-surface-subtle p-3 font-mono text-text-strong">{target.path}</p>
+        <p className="break-all rounded border border-border bg-surface-subtle p-3 font-mono text-text-strong">
+          {target.path}
+        </p>
         <p className="leading-5 text-text-secondary">
           {deletesFile
-            ? "Discarding all lines will delete this untracked file."
+            ? t("diff.discardUntrackedBody")
             : discard.kind === "hunk"
-              ? `Discard hunk ${discard.hunk + 1} from the working tree?`
-              : `Discard ${discard.lines.length} selected ${discard.lines.length === 1 ? "line" : "lines"} from the working tree?`}{" "}
-          This cannot be undone.
+              ? t("diff.discardHunkBody", { hunk: discard.hunk + 1 })
+              : t("diff.discardLinesBody", { count: discard.lines.length })}
         </p>
       </ActionDialog>
     ) : null;
@@ -185,6 +275,7 @@ export function usePatchControls(
 
   return {
     enabled,
+    whitespaceIgnored,
     staged,
     busy,
     count,

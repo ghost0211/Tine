@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useId, useReducer, useRef, useState } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
   classifyRemoteTransport,
@@ -23,7 +24,7 @@ import {
   redactSensitiveText,
   remoteTransportLabel,
 } from "@/lib/proxyModel";
-import type { OpenedRepo, ProxyMode } from "@/lib/types";
+import type { NetworkErrorKind, OpenedRepo, ProxyMode } from "@/lib/types";
 import { useRepoConfigStore } from "@/stores/repoConfigStore";
 import { useUiStore } from "@/stores/uiStore";
 import {
@@ -37,30 +38,70 @@ import {
 
 const EMPTY_REMOTES: never[] = [];
 
-const MODE_OPTIONS: Array<{
+function localizedProxyModeLabel(mode: ProxyMode, translate: TranslateFn): string {
+  switch (mode) {
+    case "followSystem":
+      return translate("proxy.mode.followSystemShort");
+    case "disabled":
+      return translate("proxy.mode.disabledShort");
+    case "custom":
+      return translate("proxy.mode.customShort");
+  }
+}
+
+function localizedErrorKindLabel(
+  kind: NetworkErrorKind,
+  translate: TranslateFn,
+): string {
+  switch (kind) {
+    case "invalidProxyUrl":
+      return translate("proxy.errorKind.invalidProxyUrl");
+    case "proxyConnectionFailed":
+      return translate("proxy.errorKind.proxyConnectionFailed");
+    case "proxyAuthFailed":
+      return translate("proxy.errorKind.proxyAuthFailed");
+    case "dnsResolutionFailed":
+      return translate("proxy.errorKind.dnsResolutionFailed");
+    case "timeout":
+      return translate("proxy.errorKind.timeout");
+    case "tlsError":
+      return translate("proxy.errorKind.tlsError");
+    case "authFailed":
+      return translate("proxy.errorKind.authFailed");
+    case "permissionDenied":
+      return translate("proxy.errorKind.permissionDenied");
+    case "repositoryNotFound":
+      return translate("proxy.errorKind.repositoryNotFound");
+    case "cancelled":
+      return translate("proxy.errorKind.cancelled");
+    default:
+      return translate("proxy.errorKind.unknown");
+  }
+}
+
+function buildModeOptions(translate: TranslateFn): Array<{
   mode: ProxyMode;
   title: string;
   description: string;
-}> = [
-  {
-    mode: "followSystem",
-    title: "Follow system / Git configuration (default)",
-    description:
-      "Uses existing Git settings (http.proxy, http.<url>.proxy, remote.<name>.proxy) and system proxy environment variables unchanged.",
-  },
-  {
-    mode: "disabled",
-    title: "Disable proxy (direct connection)",
-    description:
-      "Connects directly for HTTP/HTTPS remotes by overriding proxy settings and clearing proxy env vars for each Git network subprocess only.",
-  },
-  {
-    mode: "custom",
-    title: "Custom HTTP / HTTPS proxy",
-    description:
-      "Routes HTTP/HTTPS Git traffic through the address below and clears ambient proxy / NO_PROXY overrides for this repository's network subprocess only.",
-  },
-];
+}> {
+  return [
+    {
+      mode: "followSystem",
+      title: translate("proxy.mode.followSystem"),
+      description: translate("proxy.mode.followSystemDesc"),
+    },
+    {
+      mode: "disabled",
+      title: translate("proxy.mode.disabled"),
+      description: translate("proxy.mode.disabledDesc"),
+    },
+    {
+      mode: "custom",
+      title: translate("proxy.mode.custom"),
+      description: translate("proxy.mode.customDesc"),
+    },
+  ];
+}
 
 interface RepoNetworkDialogProps {
   repo: OpenedRepo;
@@ -73,6 +114,8 @@ export function RepoNetworkDialog({
   onClose,
   onSaved,
 }: RepoNetworkDialogProps) {
+  const { t } = useI18n();
+  const modeOptions = buildModeOptions(t);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -234,7 +277,11 @@ export function RepoNetworkDialog({
         .getState()
         .setRepoProxy(repo.info.rootPath, payload.proxy);
       dispatch({ type: "saveSucceeded", repoId: repo.repoId, seq, payload });
-      onSaved?.(`Network settings saved (${proxyModeLabel(payload.proxy.mode)}).`);
+      onSaved?.(
+        t("proxy.savedNotice", {
+          mode: localizedProxyModeLabel(payload.proxy.mode, t),
+        }),
+      );
       onClose();
     } catch (err) {
       if (!mountedRef.current || seq !== saveSeqRef.current) return;
@@ -353,7 +400,7 @@ export function RepoNetworkDialog({
           <div className="flex items-center gap-2">
             <Network className="h-4 w-4 shrink-0 text-info-icon" />
             <h2 id={titleId} className="text-sm font-semibold text-text-strong">
-              Network &amp; Proxy Settings
+              {t("proxy.title")}
             </h2>
           </div>
           <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-text-muted">
@@ -369,7 +416,7 @@ export function RepoNetworkDialog({
         <button
           type="button"
           disabled={state.saving}
-          aria-label="Close network settings"
+          aria-label={t("proxy.closeAria")}
           onClick={requestClose}
           className="shrink-0 rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
         >
@@ -390,13 +437,13 @@ export function RepoNetworkDialog({
             <span className="flex items-center gap-1.5 text-text-secondary">
               {savedSummaryIcon}
               <span>
-                Saved mode:{" "}
+                {t("proxy.savedMode")}{" "}
                 <strong className="font-medium text-text-strong">
                   {state.loading
-                    ? "Loading…"
+                    ? t("common.loading")
                     : state.invalidSavedMessage
-                      ? "Invalid / unsupported"
-                      : proxyModeLabel(state.saved.mode)}
+                      ? t("proxy.invalidSaved")
+                      : localizedProxyModeLabel(state.saved.mode, t)}
                 </strong>
               </span>
             </span>
@@ -421,7 +468,7 @@ export function RepoNetworkDialog({
                 onClick={() => void loadConfig()}
                 className="shrink-0 rounded border border-danger-border bg-surface px-2 py-0.5 text-text hover:bg-control-hover"
               >
-                Retry
+                {t("common.retry")}
               </button>
             </div>
           )}
@@ -433,12 +480,9 @@ export function RepoNetworkDialog({
             >
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
               <div className="min-w-0">
-                <p className="font-medium">
-                  Unsupported or invalid saved proxy setting
-                </p>
+                <p className="font-medium">{t("proxy.invalidSavedTitle")}</p>
                 <p className="mt-0.5 break-words opacity-90">
-                  {state.invalidSavedMessage} HTTP(S) network commands are
-                  blocked until you save a valid mode or reset to default.
+                  {t("proxy.invalidSavedBody", { error: state.invalidSavedMessage })}
                 </p>
               </div>
             </div>
@@ -470,9 +514,9 @@ export function RepoNetworkDialog({
             className="space-y-1.5"
           >
             <legend className="mb-1.5 text-caption font-semibold tracking-wider text-text-muted uppercase">
-              HTTP / HTTPS Proxy Mode
+              {t("proxy.modeLegend")}
             </legend>
-            {MODE_OPTIONS.map((option) => {
+            {modeOptions.map((option) => {
               const checked = state.draftMode === option.mode;
               return (
                 <label
@@ -518,7 +562,7 @@ export function RepoNetworkDialog({
                 htmlFor="proxy-url-input"
                 className="block text-caption font-medium text-text"
               >
-                Proxy URL
+                {t("proxy.urlLabel")}
               </label>
               <input
                 ref={urlInputRef}
@@ -526,7 +570,7 @@ export function RepoNetworkDialog({
                 type="text"
                 spellCheck={false}
                 autoComplete="off"
-                placeholder="http://127.0.0.1:7890"
+                placeholder={t("proxy.urlPlaceholder")}
                 disabled={state.loading || state.saving || state.testing || state.loadError !== null}
                 value={state.draftUrl}
                 aria-invalid={state.draftUrl.length > 0 && !validation.valid}
@@ -548,12 +592,7 @@ export function RepoNetworkDialog({
                 </p>
               )}
               <p id={urlHintId} className="text-caption leading-relaxed text-text-faint">
-                Examples: <span className="font-mono text-text-muted">http://127.0.0.1:7890</span>,{" "}
-                <span className="font-mono text-text-muted">http://localhost:3128</span>,{" "}
-                <span className="font-mono text-text-muted">https://proxy.example.com:8443</span>,{" "}
-                <span className="font-mono text-text-muted">http://[::1]:7890</span>.
-                Credentials are not stored; for enterprise NTLM proxies, point to a
-                credential-less local forwarding proxy.
+                {t("proxy.urlHint")}
               </p>
             </div>
           )}
@@ -563,10 +602,10 @@ export function RepoNetworkDialog({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-caption font-semibold tracking-wider text-text-secondary uppercase">
-                  Test Connection (read-only ls-remote)
+                  {t("proxy.testTitle")}
                 </h3>
                 <p className="text-caption text-text-faint">
-                  Tests the current draft without saving settings or modifying local refs.
+                  {t("proxy.testSubtitle")}
                 </p>
               </div>
               {state.testing ? (
@@ -576,7 +615,7 @@ export function RepoNetworkDialog({
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1 text-caption font-medium text-danger-text hover:opacity-90"
                 >
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  Cancel Test
+                  {t("proxy.cancelTest")}
                 </button>
               ) : (
                 <button
@@ -586,7 +625,7 @@ export function RepoNetworkDialog({
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-info-border bg-info-soft px-2.5 py-1 text-caption font-medium text-info-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Globe className="h-3 w-3" />
-                  Test Connection
+                  {t("proxy.testButton")}
                 </button>
               )}
             </div>
@@ -594,16 +633,15 @@ export function RepoNetworkDialog({
             {remotesLoading ? (
               <div className="flex items-center gap-2 text-caption text-text-muted">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                Loading remotes…
+                {t("proxy.loadingRemotes")}
               </div>
             ) : remotesFailed ? (
               <p role="alert" className="text-caption text-danger-text">
-                Unable to load remotes. Refresh the repository and try again.
+                {t("proxy.remotesFailed")}
               </p>
             ) : remotes.length === 0 ? (
               <p className="rounded border border-border bg-surface px-2.5 py-2 text-caption text-text-muted italic">
-                No remotes are configured for this repository. You can still save
-                proxy settings now and add a remote in the sidebar later.
+                {t("proxy.noRemotes")}
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -612,7 +650,7 @@ export function RepoNetworkDialog({
                     htmlFor="proxy-test-remote"
                     className="shrink-0 text-caption text-text-muted"
                   >
-                    Remote
+                    {t("sync.remote")}
                   </label>
                   <select
                     id="proxy-test-remote"
@@ -646,9 +684,9 @@ export function RepoNetworkDialog({
                   <div className="flex items-start gap-2 rounded border border-warning-border bg-warning-soft px-2.5 py-1.5 text-caption text-warning-text">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                     <span>
-                      This remote uses {remoteTransportLabel(selectedTransport)}.
-                      HTTP/HTTPS proxy settings do not apply; the test runs with
-                      Git&apos;s default transport without proxy injection.
+                      {t("proxy.nonHttpNotice", {
+                        transport: remoteTransportLabel(selectedTransport),
+                      })}
                     </span>
                   </div>
                 )}
@@ -661,7 +699,7 @@ export function RepoNetworkDialog({
                 className="flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-2 text-caption text-text-secondary"
               >
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-info-icon" />
-                <span>Testing connection to {state.selectedRemote}…</span>
+                <span>{t("proxy.testingTo", { remote: state.selectedRemote })}</span>
               </div>
             )}
 
@@ -693,14 +731,14 @@ export function RepoNetworkDialog({
                     )}
                     {state.testResult.ok
                       ? state.testResult.emptyRepository
-                        ? "Connected (empty repository)"
-                        : "Connected"
+                        ? t("proxy.connectedEmpty")
+                        : t("proxy.connected")
                       : state.testResult.errorKind
-                        ? networkErrorKindLabel(state.testResult.errorKind)
-                        : "Connection failed"}
+                        ? localizedErrorKindLabel(state.testResult.errorKind, t)
+                        : t("proxy.connectionFailed")}
                   </span>
                   <span className="font-mono text-micro opacity-80">
-                    {state.testResult.elapsedMs} ms
+                    {t("proxy.ms", { ms: state.testResult.elapsedMs })}
                   </span>
                 </div>
                 <p className="break-words text-caption opacity-95">
@@ -724,7 +762,9 @@ export function RepoNetworkDialog({
                         ) : (
                           <ChevronRight className="h-3 w-3" />
                         )}
-                        {detailsOpen ? "Hide details" : "Show redacted details"}
+                        {detailsOpen
+                          ? t("proxy.hideDetails")
+                          : t("proxy.showRedactedDetails")}
                       </button>
                       <button
                         type="button"
@@ -732,7 +772,7 @@ export function RepoNetworkDialog({
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-text-secondary hover:bg-hover hover:text-text-strong"
                       >
                         <Copy className="h-2.5 w-2.5" />
-                        {copiedDetails ? "Copied" : "Copy"}
+                        {copiedDetails ? t("common.copied") : t("common.copy")}
                       </button>
                     </div>
                     {detailsOpen && (
@@ -756,16 +796,14 @@ export function RepoNetworkDialog({
           </section>
 
           <p className="text-micro leading-relaxed text-text-faint">
-            Changes never modify your global Git config, repository{" "}
-            <span className="font-mono">.git/config</span>, or Tine&apos;s process
-            environment. TLS certificate verification stays enabled.
+            {t("proxy.safetyNote")}
           </p>
         </div>
 
         {/* Unsaved-changes confirmation bar */}
         {state.confirmDiscard && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-warning-border bg-warning-soft px-4 py-2 text-caption text-warning-text">
-            <span>Discard unsaved proxy changes?</span>
+            <span>{t("proxy.discardConfirm")}</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -774,14 +812,14 @@ export function RepoNetworkDialog({
                 }
                 className="rounded px-2 py-1 hover:bg-hover"
               >
-                Keep Editing
+                {t("common.keepEditing")}
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded bg-danger-solid px-2 py-1 font-medium text-danger-fg hover:bg-danger-solid-hover"
               >
-                Discard
+                {t("common.discard")}
               </button>
             </div>
           </div>
@@ -795,7 +833,7 @@ export function RepoNetworkDialog({
             className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset to Default
+            {t("proxy.resetToDefault")}
           </button>
           <div className="flex items-center gap-2">
             <button
@@ -804,7 +842,7 @@ export function RepoNetworkDialog({
               onClick={requestClose}
               className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="submit"
@@ -812,7 +850,7 @@ export function RepoNetworkDialog({
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
             >
               {state.saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {state.saving ? "Saving…" : "Save"}
+              {state.saving ? t("common.saving") : t("common.save")}
             </button>
           </div>
         </footer>

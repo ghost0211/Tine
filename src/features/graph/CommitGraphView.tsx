@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useCommandHandlers } from "@/commands/commandRegistry";
+import { formatLocalizedNumber, t as translateGlobal, useI18n } from "@/i18n";
 import { formatCommitTime, formatExactDate } from "@/lib/format";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { commitGraphRowHeight } from "@/lib/layoutMetrics";
@@ -103,6 +104,7 @@ function RefBadge({ item }: { item: RefInfo }) {
 }
 
 export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGraphViewProps) {
+  const { t, locale } = useI18n();
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
   );
@@ -440,17 +442,17 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       getAvailability: () =>
         graphSearch.length > 0
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Commit search filter is already empty." },
+          : { enabled: false, reason: translateGlobal("graph.searchFilterEmpty") },
       execute: () => setGraphSearch(""),
     },
     "graph.copyCommitOid": {
       getAvailability: () =>
         selectedCommitOid
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Select a commit first." },
+          : { enabled: false, reason: translateGlobal("graph.selectCommitFirst") },
       validateSnapshot: (snapshot) => {
         if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
-          return "The selected commit changed before copying SHA.";
+          return translateGlobal("graph.staleCopySha");
         }
         return null;
       },
@@ -459,7 +461,12 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         const oid = selectedCommitOid;
         void ipc
           .copyText(oid)
-          .then(() => onNotice?.(`Copied commit SHA ${oid.slice(0, 7)}.`, "success"))
+          .then(() =>
+            onNotice?.(
+              translateGlobal("graph.copiedShaNotice", { sha: oid.slice(0, 7) }),
+              "success",
+            ),
+          )
           .catch(reportError);
       },
     },
@@ -467,25 +474,25 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       getAvailability: () =>
         selectedCommitOid
           ? { enabled: true, reason: null }
-          : { enabled: false, reason: "Select a commit first." },
+          : { enabled: false, reason: translateGlobal("graph.selectCommitFirst") },
       execute: () => focusCommitDetail(),
     },
     "graph.cherryPickSelected": {
       getAvailability: () => {
         if (!selectedCommitOid) {
-          return { enabled: false, reason: "Select a commit first." };
+          return { enabled: false, reason: translateGlobal("graph.selectCommitFirst") };
         }
         if (operationActive) {
           return {
             enabled: false,
-            reason: "Finish or abort the active repository operation first.",
+            reason: translateGlobal("graph.operationActiveBlocked"),
           };
         }
         return { enabled: true, reason: null };
       },
       validateSnapshot: (snapshot) => {
         if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
-          return "The selected commit changed before Cherry-pick could open.";
+          return translateGlobal("graph.staleCherryPick");
         }
         return null;
       },
@@ -497,19 +504,19 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
     "graph.revertSelected": {
       getAvailability: () => {
         if (!selectedCommitOid) {
-          return { enabled: false, reason: "Select a commit first." };
+          return { enabled: false, reason: translateGlobal("graph.selectCommitFirst") };
         }
         if (operationActive) {
           return {
             enabled: false,
-            reason: "Finish or abort the active repository operation first.",
+            reason: translateGlobal("graph.operationActiveBlocked"),
           };
         }
         return { enabled: true, reason: null };
       },
       validateSnapshot: (snapshot) => {
         if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
-          return "The selected commit changed before Revert could open.";
+          return translateGlobal("graph.staleRevert");
         }
         return null;
       },
@@ -521,19 +528,19 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
     "graph.startInteractiveRebase": {
       getAvailability: () => {
         if (!selectedCommitOid) {
-          return { enabled: false, reason: "Select a base commit first." };
+          return { enabled: false, reason: translateGlobal("graph.selectBaseCommitFirst") };
         }
         if (operationActive || startingRebase) {
           return {
             enabled: false,
-            reason: "Finish or abort the current repository operation first.",
+            reason: translateGlobal("graph.interactiveRebaseBlocked"),
           };
         }
         return { enabled: true, reason: null };
       },
       validateSnapshot: (snapshot) => {
         if (snapshot.selectedCommitOid && snapshot.selectedCommitOid !== selectedCommitOid) {
-          return "The selected commit changed before starting Interactive Rebase.";
+          return translateGlobal("graph.staleRebase");
         }
         return null;
       },
@@ -542,6 +549,8 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       },
     },
   });
+
+  const formattedCount = formatLocalizedNumber(rows.length, locale);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -558,7 +567,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
                   : "text-text-muted hover:text-text-strong"
               }`}
             >
-              All Refs
+              {t("graph.allRefs")}
             </button>
             <button
               type="button"
@@ -569,7 +578,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
                   : "text-text-muted hover:text-text-strong"
               }`}
             >
-              Current Branch
+              {t("graph.currentBranch")}
             </button>
           </div>
 
@@ -577,27 +586,30 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
             type="button"
             onClick={() => setGraphSort(graphSort === "commitTime" ? "topo" : "commitTime")}
             className="inline-flex items-center gap-1.5 rounded-md border border-border bg-control-bg px-2.5 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
-            title="Toggle commit ordering mode"
+            title={t("graph.toggleSortTooltip")}
           >
             <ArrowDownWideNarrow className="h-3.5 w-3.5 text-accent-icon" />
-            {graphSort === "commitTime" ? "Commit Time" : "Topo Order"}
+            {graphSort === "commitTime" ? t("graph.commitTime") : t("graph.topoOrder")}
           </button>
 
           <span className="text-xs text-text-faint">
-            {rows.length.toLocaleString()}
-            {hasNextPage ? "+" : ""} commits
-            {firstPageMs !== null ? ` · first page ${firstPageMs}ms` : ""}
+            {hasNextPage
+              ? t("graph.commitsCountPlus", { count: formattedCount })
+              : t("graph.commitsCount", { count: formattedCount })}
+            {firstPageMs !== null
+              ? ` · ${t("graph.firstPageMs", { ms: firstPageMs })}`
+              : ""}
           </span>
 
           {suspendedHistory?.repoId === repoId && (
             <button
               type="button"
               onClick={() => returnToSuspendedHistory(repoId)}
-              title="Return to the suspended File History / Blame view"
+              title={t("graph.returnToFileHistoryTooltip")}
               className="inline-flex items-center gap-1.5 rounded-md border border-accent-border bg-accent-soft px-2.5 py-1 text-xs text-accent-text transition hover:opacity-90"
             >
               <HistoryIcon className="h-3.5 w-3.5" />
-              Return to File History
+              {t("graph.returnToFileHistory")}
             </button>
           )}
 
@@ -607,10 +619,10 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
             onClick={() => void handleStartInteractiveRebase()}
             title={
               operationActive
-                ? "Finish or abort the current repository operation first"
+                ? t("graph.interactiveRebaseBlocked")
                 : selectedCommitOid
-                  ? "Interactive rebase the commits after the selected base commit"
-                  : "Select a commit to use as the rebase base"
+                  ? t("graph.interactiveRebaseTooltip")
+                  : t("graph.interactiveRebaseSelectBase")
             }
             className="inline-flex items-center gap-1.5 rounded-md border border-border bg-control-bg px-2.5 py-1 text-xs text-text transition hover:border-accent-border hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -619,7 +631,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
             ) : (
               <Play className="h-3.5 w-3.5 text-accent-icon" />
             )}
-            <span>Interactive Rebase...</span>
+            <span>{t("graph.interactiveRebase")}</span>
           </button>
         </div>
 
@@ -633,10 +645,10 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
             onChange={(e) => setGraphSearch(e.target.value)}
             placeholder={
               searchShortcut
-                ? `Filter subject, author, SHA… (${searchShortcut})`
-                : "Filter subject, author, SHA..."
+                ? t("graph.searchPlaceholderShortcut", { shortcut: searchShortcut })
+                : t("graph.searchPlaceholder")
             }
-            title={formatWithShortcut("Focus commit search", searchShortcut)}
+            title={formatWithShortcut(t("graph.focusSearchTooltip"), searchShortcut)}
             className="w-full rounded-md border border-input-border bg-input-bg py-1 pr-7 pl-8 text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
           />
           {graphSearch && (
@@ -644,7 +656,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
               type="button"
               onClick={() => setGraphSearch("")}
               className="absolute top-1/2 right-2 -translate-y-1/2 text-text-faint hover:text-text-strong"
-              aria-label="Clear search"
+              aria-label={t("graph.clearSearchAria")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -655,12 +667,12 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       {/* Column headers */}
       <div className="flex items-center border-b border-border bg-surface-subtle px-2 py-1 text-caption font-medium tracking-wide text-text-muted uppercase select-none">
         <div style={{ width: graphColWidth }} className="shrink-0 pl-2">
-          Graph
+          {t("graph.colGraph")}
         </div>
-        <div className="min-w-0 flex-1 px-2">Description</div>
-        <div className="w-36 shrink-0 px-2">Author</div>
-        <div className="w-24 shrink-0 px-2 text-right">Date</div>
-        <div className="w-20 shrink-0 px-2 text-right font-mono">SHA</div>
+        <div className="min-w-0 flex-1 px-2">{t("graph.colDescription")}</div>
+        <div className="w-36 shrink-0 px-2">{t("graph.colAuthor")}</div>
+        <div className="w-24 shrink-0 px-2 text-right">{t("graph.colDate")}</div>
+        <div className="w-20 shrink-0 px-2 text-right font-mono">{t("graph.colSha")}</div>
       </div>
 
       {/* Virtualized commit list */}
@@ -668,7 +680,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         ref={scrollRef}
         tabIndex={0}
         role="listbox"
-        aria-label="Commit history"
+        aria-label={t("graph.listAria")}
         data-tine-context="commit-graph-list"
         onKeyDown={handleGraphKeyDown}
         onScroll={(event) => {
@@ -692,16 +704,18 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         {isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-text-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-            Loading commit graph...
+            {t("graph.loading")}
           </div>
         ) : error ? (
           <div className="p-4 text-sm text-danger-text">
-            Failed to load commit graph: {String((error as { message?: string }).message ?? error)}
+            {t("graph.loadFailed", {
+              message: String((error as { message?: string }).message ?? error),
+            })}
           </div>
         ) : rows.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-text-faint">
             <GitCommitHorizontal className="h-8 w-8 text-text-disabled" />
-            <p>{debouncedSearch ? "No commits match your filter." : "No commits in this repository yet."}</p>
+            <p>{debouncedSearch ? t("graph.noMatches") : t("graph.noCommits")}</p>
           </div>
         ) : (
           <div
@@ -768,7 +782,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
                       </span>
                     )}
                     <span className="truncate font-normal text-text-strong">
-                      {row.commit.subject || "(no commit message)"}
+                      {row.commit.subject || t("common.noCommitMessage")}
                     </span>
                   </div>
 
@@ -793,7 +807,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
         {isFetchingNextPage && (
           <div className="flex items-center justify-center gap-2 py-2 text-xs text-text-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
-            Loading more commits...
+            {t("graph.loadingMore")}
           </div>
         )}
       </div>
@@ -801,7 +815,7 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
       {/* Selected commit detail & file diff pane */}
       {selectedCommitOid && (
         <div ref={detailHostRef} className="contents">
-          <Suspense fallback={<div className="p-3 text-xs text-text-muted">Loading commit details…</div>}>
+          <Suspense fallback={<div className="p-3 text-xs text-text-muted">{t("graph.detail.loading")}</div>}>
             <CommitDetailPane
               repoId={repoId}
               oid={selectedCommitOid}

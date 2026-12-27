@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileCode2, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { redactLfsDiagnostic } from "@/lib/lfsModel";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
@@ -24,6 +25,7 @@ export function HistoryFilePane({
   workspace,
   selectedEntry,
 }: HistoryFilePaneProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [fetchingLfsKey, setFetchingLfsKey] = useState<string | null>(null);
   const [lfsMsg, setLfsMsg] = useState<string | null>(null);
@@ -74,7 +76,7 @@ export function HistoryFilePane({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-text-faint">
         <FileCode2 className="h-8 w-8 text-text-disabled" />
-        <p>Select a history commit to view the file at that revision.</p>
+        <p>{t("history.file.selectCommit")}</p>
       </div>
     );
   }
@@ -84,7 +86,10 @@ export function HistoryFilePane({
       {override && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-info-border bg-info-soft px-3 py-1 text-caption text-info-text">
           <span className="min-w-0 truncate">
-            Viewing {override.oid.slice(0, 7)} version · {override.path}
+            {t("history.file.viewingOverride", {
+              sha: override.oid.slice(0, 7),
+              path: override.path,
+            })}
           </span>
           <button
             type="button"
@@ -92,7 +97,7 @@ export function HistoryFilePane({
             className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-text-secondary hover:bg-control-hover hover:text-text-strong"
           >
             <RotateCcw className="h-3 w-3" />
-            Back to selected entry
+            {t("history.changes.backToSelected")}
           </button>
         </div>
       )}
@@ -131,7 +136,7 @@ export function HistoryFilePane({
                   remotes[0]?.name;
                 if (!remote) {
                   if (activeTargetKeyRef.current === requestKey) {
-                    setLfsMsg("No remote configured for downloading LFS objects.");
+                    setLfsMsg(t("history.file.noRemoteForLfs"));
                   }
                   return;
                 }

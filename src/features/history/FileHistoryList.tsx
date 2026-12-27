@@ -15,6 +15,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { useI18n } from "@/i18n";
 import { formatCommitTime, formatExactDate, statusBadgeMeta } from "@/lib/format";
 import { historyListRowHeight } from "@/lib/layoutMetrics";
 import type { FileHistoryEntry } from "@/lib/types";
@@ -62,8 +63,10 @@ export function FileHistoryList({
   onCopySha,
   scrollRef,
   onScrollTop,
-  emptyMessage = "No committed history found for this path at the selected start revision.",
+  emptyMessage,
 }: FileHistoryListProps) {
+  const { t } = useI18n();
+  const resolvedEmptyMessage = emptyMessage ?? t("history.emptyDefault");
   const [menu, setMenu] = useState<{
     entry: FileHistoryEntry;
     x: number;
@@ -123,33 +126,37 @@ export function FileHistoryList({
     return [
       {
         id: "copy-sha",
-        label: "Copy Full SHA",
+        label: t("history.menu.copyFullSha"),
         description: entry.oid,
         icon: <Copy className="h-3.5 w-3.5" />,
         onSelect: () => onCopySha(entry.oid),
       },
       {
         id: "show-commit",
-        label: "Show Commit in Commit History",
-        description: `${entry.shortOid} · ${entry.subject || "(no subject)"}`,
+        label: t("history.menu.showCommit"),
+        description: `${entry.shortOid} · ${entry.subject || t("common.noSubject")}`,
         icon: <ExternalLink className="h-3.5 w-3.5" />,
         onSelect: () => onShowCommit(entry.oid),
       },
       {
         id: "changes",
-        label: "View Changes",
-        description: `Diff of this commit for ${historyEntryPathLabel(entry)}`,
+        label: t("history.menu.viewChanges"),
+        description: t("history.menu.viewChangesDesc", {
+          path: historyEntryPathLabel(entry),
+        }),
         icon: <FileDiff className="h-3.5 w-3.5" />,
         onSelect: () => onSetTab(entry, "changes"),
       },
       {
         id: "file",
-        label: entry.fileExists ? "View Full File" : "File Deleted in This Commit",
+        label: entry.fileExists
+          ? t("history.menu.viewFullFile")
+          : t("history.menu.fileDeleted"),
         description: historyEntryPathLabel(entry),
         icon: <FileText className="h-3.5 w-3.5" />,
         disabledReason: entry.fileExists
           ? null
-          : "The file does not exist in this commit; open Changes or the parent version.",
+          : t("history.menu.fileDeletedReason"),
         onSelect: () => {
           onSelect(entry);
           onSetTab(entry, "file");
@@ -157,23 +164,23 @@ export function FileHistoryList({
       },
       {
         id: "blame",
-        label: "Blame This Version",
+        label: t("history.menu.blameVersion"),
         description: `${entry.shortOid} · ${entry.path}`,
         icon: <User className="h-3.5 w-3.5" />,
         disabledReason: entry.fileExists
           ? null
-          : "The file is deleted in this commit and cannot be blamed.",
+          : t("history.menu.blameDeletedReason"),
         onSelect: () => onSetTab(entry, "blame"),
       },
     ];
-  }, [menu, onCopySha, onSelect, onSetTab, onShowCommit]);
+  }, [menu, onCopySha, onSelect, onSetTab, onShowCommit, t]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
       <div
         ref={scrollRef}
         role="listbox"
-        aria-label="File history commits"
+        aria-label={t("history.listAria")}
         aria-activedescendant={
           selectedIndex >= 0 ? `history-entry-${selectedIndex}` : undefined
         }
@@ -184,17 +191,18 @@ export function FileHistoryList({
       >
         {isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 px-3 text-xs text-text-muted">
-            Loading file history...
+            {t("history.loading")}
           </div>
         ) : error ? (
           <div className="p-3 text-xs text-danger-text">
-            Failed to load file history:{" "}
-            {String((error as { message?: string }).message ?? error)}
+            {t("history.loadFailed", {
+              message: String((error as { message?: string }).message ?? error),
+            })}
           </div>
         ) : entries.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-text-faint">
             <HistoryIcon className="h-7 w-7 text-text-disabled" />
-            <p>{emptyMessage}</p>
+            <p>{resolvedEmptyMessage}</p>
           </div>
         ) : (
           <div
@@ -209,13 +217,14 @@ export function FileHistoryList({
               const selected = vRow.index === selectedIndex;
               const badge = statusBadgeMeta(entry.status);
               const pathLabel = historyEntryPathLabel(entry);
+              const statusLabel = historyEntryStatusLabel(entry.status, t);
               return (
                 <div
                   key={`${historyEntryKey(entry)}-${vRow.index}`}
                   id={`history-entry-${vRow.index}`}
                   role="option"
                   aria-selected={selected}
-                  title={`${entry.shortOid} · ${entry.subject}\n${entry.authorName} · ${formatExactDate(entry.commitTime)}\n${historyEntryStatusLabel(entry.status)} · ${pathLabel}`}
+                  title={`${entry.shortOid} · ${entry.subject}\n${entry.authorName} · ${formatExactDate(entry.commitTime)}\n${statusLabel} · ${pathLabel}`}
                   onClick={() => {
                     scrollRef.current?.focus({ preventScroll: true });
                     onSelect(entry);
@@ -244,13 +253,13 @@ export function FileHistoryList({
                       {entry.shortOid}
                     </span>
                     <span
-                      title={historyEntryStatusLabel(entry.status)}
+                      title={statusLabel}
                       className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-micro font-bold ${badge.className}`}
                     >
                       {badge.label}
                     </span>
                     <span className="min-w-0 flex-1 truncate font-medium text-text-strong">
-                      {entry.subject || "(no commit message)"}
+                      {entry.subject || t("common.noCommitMessage")}
                     </span>
                     <span
                       className="shrink-0 text-micro text-text-faint"
@@ -265,7 +274,7 @@ export function FileHistoryList({
                     </span>
                     {entry.isBinary ? (
                       <span className="ml-auto shrink-0 font-mono text-micro text-text-faint">
-                        bin
+                        {t("common.binaryShort")}
                       </span>
                     ) : (
                       <span className="ml-auto flex shrink-0 items-center gap-1 font-mono text-micro">
@@ -295,21 +304,21 @@ export function FileHistoryList({
       {(isFetchingNextPage || hasNextPage) && entries.length > 0 && (
         <div className="flex shrink-0 items-center justify-center border-t border-border-subtle py-1 text-caption text-text-faint">
           {isFetchingNextPage ? (
-            "Loading more commits..."
+            t("history.loadingMore")
           ) : (
             <button
               type="button"
               onClick={onLoadMore}
               className="rounded px-2 py-0.5 hover:bg-hover hover:text-text-strong"
             >
-              Load more
+              {t("common.loadMore")}
             </button>
           )}
         </div>
       )}
       {menu && (
         <FileContextMenu
-          title={`${menu.entry.shortOid} · ${menu.entry.subject || "(no subject)"}`}
+          title={`${menu.entry.shortOid} · ${menu.entry.subject || t("common.noSubject")}`}
           subtitle={historyEntryPathLabel(menu.entry)}
           items={menuItems}
           x={menu.x}

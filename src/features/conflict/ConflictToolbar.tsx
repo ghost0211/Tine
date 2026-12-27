@@ -8,6 +8,7 @@ import {
   Save,
   ShieldCheck,
 } from "lucide-react";
+import { useI18n } from "@/i18n";
 import { conflictLabel } from "@/lib/format";
 import type { ConflictFile, MergeDocument } from "@/lib/types";
 import {
@@ -41,6 +42,7 @@ export function ConflictToolbar({
   onSaveResolve,
   onClose,
 }: ConflictToolbarProps) {
+  const { t } = useI18n();
   const disabled = busy !== null;
   const prevShortcut = useCommandShortcutLabel("conflict.previous");
   const nextShortcut = useCommandShortcutLabel("conflict.next");
@@ -55,10 +57,10 @@ export function ConflictToolbar({
             disabled={disabled}
             onClick={onClose}
             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
-            title="Back to Local Changes (Esc)"
+            title={t("conflict.backTooltip")}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Conflicts
+            {t("conflict.backButton")}
           </button>
           <span
             className="min-w-0 max-w-[48vw] truncate font-mono text-xs font-medium text-text-strong"
@@ -78,7 +80,7 @@ export function ConflictToolbar({
           {dirty && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro text-warning-text">
               <span className="h-1.5 w-1.5 rounded-full bg-warning-solid" />
-              Unsaved
+              {t("common.unsaved")}
             </span>
           )}
         </div>
@@ -87,11 +89,18 @@ export function ConflictToolbar({
           {progress && (
             <span
               className="mr-1 max-w-[135px] truncate xl:max-w-none rounded border border-border-strong bg-surface px-2 py-1 text-caption text-text-secondary"
-              title={progress.manualMapping ? "Manual resolution required" : `${progress.remaining} conflicts remaining`}
+              title={
+                progress.manualMapping
+                  ? t("conflict.manualMappingTooltip")
+                  : t("conflict.remainingTooltip", { count: progress.remaining })
+              }
             >
               {progress.manualMapping
-                ? `${progress.total} blocks · manual`
-                : `${progress.resolved}/${progress.total} resolved`}
+                ? t("conflict.progressManual", { total: progress.total })
+                : t("conflict.progressResolved", {
+                    resolved: progress.resolved,
+                    total: progress.total,
+                  })}
             </span>
           )}
           <div className="flex items-center overflow-hidden rounded-md border border-border-strong bg-control-bg">
@@ -100,10 +109,10 @@ export function ConflictToolbar({
               disabled={disabled || !doc || doc.blocks.length === 0}
               onClick={onPrev}
               className="inline-flex items-center gap-1 px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
-              title={formatWithShortcut("Previous conflict", prevShortcut)}
+              title={formatWithShortcut(t("conflict.prevBlock"), prevShortcut)}
             >
               <ChevronUp className="h-3.5 w-3.5" />
-              Prev
+              {t("common.prev")}
             </button>
             <span className="h-4 w-px bg-border" />
             <button
@@ -111,9 +120,9 @@ export function ConflictToolbar({
               disabled={disabled || !doc || doc.blocks.length === 0}
               onClick={onNext}
               className="inline-flex items-center gap-1 px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:opacity-40"
-              title={formatWithShortcut("Next conflict", nextShortcut)}
+              title={formatWithShortcut(t("conflict.nextBlock"), nextShortcut)}
             >
-              Next
+              {t("common.next")}
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -122,17 +131,14 @@ export function ConflictToolbar({
             disabled={disabled || !doc}
             onClick={onSave}
             className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1 text-caption font-medium text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
-            title={formatWithShortcut(
-              "Save result to working tree without resolving",
-              saveShortcut,
-            )}
+            title={formatWithShortcut(t("conflict.saveTooltip"), saveShortcut)}
           >
             {busy === "save" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Save className="h-3.5 w-3.5" />
             )}
-            Save
+            {t("common.save")}
           </button>
           <button
             type="button"
@@ -140,7 +146,7 @@ export function ConflictToolbar({
             onClick={onSaveResolve}
             className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
             title={formatWithShortcut(
-              "Save and mark this file resolved",
+              t("conflict.saveAndResolveTooltip"),
               saveResolveShortcut,
             )}
           >
@@ -149,7 +155,7 @@ export function ConflictToolbar({
             ) : (
               <ShieldCheck className="h-3.5 w-3.5" />
             )}
-            Save & Mark Resolved
+            {t("conflict.saveAndResolve")}
           </button>
         </div>
       </div>
@@ -165,7 +171,7 @@ export function ConflictToolbar({
           {progress?.allResolved && (
             <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-success-text">
               <Check className="h-3 w-3" />
-              All conflict blocks resolved
+              {t("conflict.allBlocksResolved")}
             </span>
           )}
         </div>

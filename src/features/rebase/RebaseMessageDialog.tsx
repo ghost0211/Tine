@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Loader2, Pencil, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { formatLocalizedNumber, useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRepo } from "@/lib/repoRefresh";
 import { formatShortcut, isImeEvent } from "@/lib/shortcutParser";
@@ -12,18 +13,19 @@ interface RebaseMessageDialogProps {
   request: RebaseMessageRequest;
 }
 
-function titleFor(request: RebaseMessageRequest): string {
+function titleFor(request: RebaseMessageRequest, translate: TranslateFn): string {
   switch (request.kind) {
     case "reword":
-      return "Edit Commit Message (Reword)";
+      return translate("rebase.message.titleReword");
     case "squash":
-      return "Edit Combined Commit Message (Squash)";
+      return translate("rebase.message.titleSquash");
     case "other":
-      return "Confirm Commit Message";
+      return translate("rebase.message.titleConfirm");
   }
 }
 
 export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProps) {
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const setLastError = (error: AppError | null) =>
     useUiStore.getState().setRepoError(repoId, error);
@@ -113,7 +115,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
               className="flex items-center gap-2 text-sm font-semibold text-text-strong"
             >
               <Pencil className="h-4 w-4 text-info-icon" />
-              {titleFor(request)}
+              {titleFor(request, t)}
             </h2>
             {commitLabel && (
               <p className="mt-1 truncate font-mono text-caption text-text-muted">
@@ -125,7 +127,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
             type="button"
             disabled={busy}
             onClick={() => setConfirmAbort(true)}
-            aria-label="Close and abort rebase"
+            aria-label={t("rebase.message.closeAbortAria")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -134,10 +136,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           <p className="mb-2 text-caption text-text-muted">
-            Git is paused waiting for this commit message. Lines starting with{" "}
-            <code className="rounded bg-surface-subtle px-1">#</code> are ignored by Git.
-            Press <kbd className="rounded bg-surface-subtle px-1">{submitShortcut}</kbd> to
-            continue.
+            {t("rebase.message.hint", { shortcut: submitShortcut })}
           </p>
 
           {localError && (
@@ -160,7 +159,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
             onKeyDown={handleKeyDown}
             spellCheck={false}
             rows={14}
-            aria-label="Commit message"
+            aria-label={t("rebase.message.ariaLabel")}
             className="w-full resize-y rounded-md border border-input-border bg-input-bg p-2.5 font-mono text-code leading-5 text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
           />
 
@@ -168,11 +167,8 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
             <div className="mt-3 flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-caption text-danger-text">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
               <div>
-                <p className="font-medium text-danger-text">Abort this rebase?</p>
-                <p className="mt-0.5 opacity-90">
-                  Cancelling the message editor aborts the entire in-progress rebase
-                  and restores the branch to its original state.
-                </p>
+                <p className="font-medium text-danger-text">{t("rebase.message.abortTitle")}</p>
+                <p className="mt-0.5 opacity-90">{t("rebase.message.abortBody")}</p>
               </div>
             </div>
           )}
@@ -181,8 +177,10 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
         <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-chrome px-4 py-3">
           <div className="text-caption text-text-faint">
             {!hasContent
-              ? "Commit message cannot be empty"
-              : `${content.length.toLocaleString()} characters`}
+              ? t("rebase.message.cannotBeEmpty")
+              : t("rebase.message.charCount", {
+                  count: formatLocalizedNumber(content.length, locale),
+                })}
           </div>
           <div className="flex items-center gap-2">
             {confirmAbort ? (
@@ -193,7 +191,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
                   onClick={() => setConfirmAbort(false)}
                   className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text hover:bg-control-hover disabled:opacity-50"
                 >
-                  Keep Editing
+                  {t("common.keepEditing")}
                 </button>
                 <button
                   type="button"
@@ -202,7 +200,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
                   className="inline-flex items-center gap-1.5 rounded-md bg-danger-solid px-3 py-1.5 text-xs font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:opacity-50"
                 >
                   {aborting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Confirm Abort Rebase
+                  {t("rebase.message.confirmAbortButton")}
                 </button>
               </>
             ) : (
@@ -213,7 +211,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
                   onClick={() => setConfirmAbort(true)}
                   className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-control-hover disabled:opacity-50"
                 >
-                  Abort Rebase
+                  {t("rebase.message.abortButton")}
                 </button>
                 <button
                   type="button"
@@ -226,7 +224,7 @@ export function RebaseMessageDialog({ repoId, request }: RebaseMessageDialogProp
                   ) : (
                     <Check className="h-3.5 w-3.5" />
                   )}
-                  Save & Continue
+                  {t("rebase.message.saveAndContinue")}
                 </button>
               </>
             )}

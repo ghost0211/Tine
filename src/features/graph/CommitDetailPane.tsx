@@ -17,10 +17,12 @@ import { useCommandHandlers } from "@/commands/commandRegistry";
 import { DiffViewer } from "@/features/diff/DiffViewer";
 import { FileContextMenu, type FileContextMenuItem } from "@/features/history/FileContextMenu";
 import {
+  historyEntryStatusLabel,
   resolveCommitBlameAccess,
   resolveCommitHistoryAccess,
 } from "@/features/history/historyModel";
 import { startCommitFileHistory } from "@/features/history/openHistory";
+import { t as translateGlobal, useI18n } from "@/i18n";
 import { formatExactDate, statusBadgeMeta } from "@/lib/format";
 import { getWorkspaceOrDefault } from "@/lib/workspaceModel";
 import { useUiStore } from "@/stores/uiStore";
@@ -46,6 +48,7 @@ export function CommitDetailPane({
   onCreateWorktree,
   onUnavailable,
 }: CommitDetailPaneProps) {
+  const { t } = useI18n();
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
   );
@@ -117,7 +120,7 @@ export function CommitDetailPane({
     ) {
       unavailableNotifiedRef.current = oid;
       onUnavailable?.(
-        `The selected commit ${oid.slice(0, 7)} is no longer available. Selection was cleared.`,
+        translateGlobal("graph.detail.commitUnavailable", { sha: oid.slice(0, 7) }),
       );
     }
   }, [error, oid, onUnavailable]);
@@ -148,12 +151,12 @@ export function CommitDetailPane({
     "history.openFileHistory": {
       getAvailability: () => {
         if (!selectedFile) {
-          return { enabled: false, reason: "Select a changed file in Commit Details first." };
+          return { enabled: false, reason: translateGlobal("graph.detail.selectChangedFileFirst") };
         }
         if (!historyAccess?.enabled) {
           return {
             enabled: false,
-            reason: historyAccess?.reason ?? "File history is unavailable for this file.",
+            reason: historyAccess?.reason ?? translateGlobal("changes.disabled.historyUnavailable"),
           };
         }
         return { enabled: true, reason: null };
@@ -166,12 +169,12 @@ export function CommitDetailPane({
     "history.openBlame": {
       getAvailability: () => {
         if (!selectedFile) {
-          return { enabled: false, reason: "Select a changed file in Commit Details first." };
+          return { enabled: false, reason: translateGlobal("graph.detail.selectChangedFileFirst") };
         }
         if (!blameAccess?.enabled) {
           return {
             enabled: false,
-            reason: blameAccess?.reason ?? "Blame is unavailable for this file.",
+            reason: blameAccess?.reason ?? translateGlobal("changes.disabled.blameUnavailable"),
           };
         }
         return { enabled: true, reason: null };
@@ -190,8 +193,11 @@ export function CommitDetailPane({
     return [
       {
         id: "history-commit",
-        label: "File History at This Commit",
-        description: `Start history at ${oid.slice(0, 7)} for ${file.path}`,
+        label: t("graph.menu.fileHistoryAtCommit"),
+        description: t("graph.menu.fileHistoryAtCommitDesc", {
+          sha: oid.slice(0, 7),
+          path: file.path,
+        }),
         icon: <HistoryIcon className="h-3.5 w-3.5" />,
         disabledReason: historyAccess.enabled ? null : historyAccess.reason,
         onSelect: () => {
@@ -200,18 +206,21 @@ export function CommitDetailPane({
       },
       {
         id: "history-head",
-        label: "File History from HEAD",
-        description: `Trace ${file.path} starting from current HEAD`,
+        label: t("graph.menu.fileHistoryFromHead"),
+        description: t("graph.menu.fileHistoryFromHeadDesc", { path: file.path }),
         icon: <HistoryIcon className="h-3.5 w-3.5" />,
-        disabledReason: headOid ? null : "The repository has no commits yet.",
+        disabledReason: headOid ? null : t("graph.menu.noCommitsYet"),
         onSelect: () => {
           startCommitFileHistory(repoId, oid, file, "historyHead");
         },
       },
       {
         id: "blame",
-        label: "Blame This Version",
-        description: `Line attribution for ${file.path} at ${oid.slice(0, 7)}`,
+        label: t("graph.menu.blameThisVersion"),
+        description: t("graph.menu.blameThisVersionDesc", {
+          path: file.path,
+          sha: oid.slice(0, 7),
+        }),
         icon: <User className="h-3.5 w-3.5" />,
         disabledReason: blame.reason,
         onSelect: () => {
@@ -219,7 +228,7 @@ export function CommitDetailPane({
         },
       },
     ];
-  }, [fileMenu, headOid, oid, repoId]);
+  }, [fileMenu, headOid, oid, repoId, t]);
 
   return (
     <div
@@ -232,11 +241,13 @@ export function CommitDetailPane({
         {isLoading && !detail ? (
           <div className="flex items-center gap-2 text-text-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-icon" />
-            Loading commit details...
+            {t("graph.detail.loading")}
           </div>
         ) : error ? (
           <div className="text-danger-text">
-            Failed to load commit details: {String((error as { message?: string }).message ?? error)}
+            {t("graph.detail.loadFailed", {
+              message: String((error as { message?: string }).message ?? error),
+            })}
           </div>
         ) : detail ? (
           <div className="min-w-[200px] flex-1">
@@ -247,7 +258,7 @@ export function CommitDetailPane({
                 <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
               )}
               <h3 className="truncate text-sm font-semibold text-text-strong">
-                {detail.subject || "(no commit message)"}
+                {detail.subject || t("common.noCommitMessage")}
               </h3>
             </div>
             {detail.body && (
@@ -263,7 +274,9 @@ export function CommitDetailPane({
               <span>{formatExactDate(detail.commitTime)}</span>
               {detail.parents.length > 0 && (
                 <span className="font-mono text-text-faint">
-                  parents: {detail.parents.map((p) => p.slice(0, 7)).join(", ")}
+                  {t("graph.detail.parents", {
+                    parents: detail.parents.map((p) => p.slice(0, 7)).join(", "),
+                  })}
                 </span>
               )}
             </div>
@@ -275,29 +288,29 @@ export function CommitDetailPane({
             type="button"
             onClick={() => onCherryPick(oid)}
             className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption font-medium text-text hover:border-accent-border hover:bg-control-hover hover:text-text-strong"
-            title="Cherry-pick this commit onto the current branch"
+            title={t("graph.detail.cherryPickTooltip")}
           >
             <Undo2 className="h-3 w-3 text-accent-icon" />
-            Cherry-pick...
+            {t("graph.detail.cherryPick")}
           </button>
           <button
             type="button"
             onClick={() => onRevert(oid)}
             className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption font-medium text-text hover:border-danger-border hover:bg-control-hover hover:text-text-strong"
-            title="Create a commit that reverses this commit"
+            title={t("graph.detail.revertTooltip")}
           >
             <RotateCcw className="h-3 w-3 text-danger-icon" />
-            Revert...
+            {t("graph.detail.revert")}
           </button>
           {onCreateWorktree && (
             <button
               type="button"
               onClick={() => onCreateWorktree(oid)}
               className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption font-medium text-text hover:border-info-border hover:bg-control-hover hover:text-text-strong"
-              title="Create a linked worktree starting at this commit"
+              title={t("graph.detail.worktreeTooltip")}
             >
               <FolderGit2 className="h-3 w-3 text-info-icon" />
-              Worktree...
+              {t("graph.detail.worktree")}
             </button>
           )}
           <button
@@ -310,7 +323,7 @@ export function CommitDetailPane({
               )
             }
             className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-control-bg px-2 py-1 font-mono text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
-            title="Copy full commit SHA"
+            title={t("graph.detail.copyShaTooltip")}
           >
             <Copy className="h-3 w-3" />
             {oid.slice(0, 7)}
@@ -319,7 +332,7 @@ export function CommitDetailPane({
             type="button"
             onClick={onClose}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
-            aria-label="Close commit details"
+            aria-label={t("graph.detail.closeAria")}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -330,7 +343,7 @@ export function CommitDetailPane({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex w-72 shrink-0 flex-col border-r border-border bg-panel">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface-subtle px-3 py-1.5 text-caption font-semibold tracking-wide text-text-muted uppercase">
-            <span>Changed Files ({detail?.files.length ?? 0})</span>
+            <span>{t("graph.detail.changedFilesCount", { count: detail?.files.length ?? 0 })}</span>
             {selectedFile && (
               <span className="flex items-center gap-0.5 normal-case">
                 <button
@@ -338,8 +351,8 @@ export function CommitDetailPane({
                   onClick={() =>
                     startCommitFileHistory(repoId, oid, selectedFile, "history")
                   }
-                  title="Open File History at this commit"
-                  aria-label="Open File History at this commit"
+                  title={t("graph.detail.openHistoryTooltip")}
+                  aria-label={t("graph.detail.openHistoryTooltip")}
                   className="rounded border border-border bg-control-bg p-1 text-text-muted hover:border-border-strong hover:text-text-strong"
                 >
                   <HistoryIcon className="h-3 w-3" />
@@ -350,8 +363,8 @@ export function CommitDetailPane({
                   onClick={() =>
                     startCommitFileHistory(repoId, oid, selectedFile, "blame")
                   }
-                  title={blameAccess?.reason ?? "Blame this file version"}
-                  aria-label="Blame this file version"
+                  title={blameAccess?.reason ?? t("graph.detail.blameVersionTooltip")}
+                  aria-label={t("graph.detail.blameVersionTooltip")}
                   className="rounded border border-border bg-control-bg p-1 text-text-muted hover:border-border-strong hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <User className="h-3 w-3" />
@@ -361,7 +374,7 @@ export function CommitDetailPane({
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {detail && detail.files.length === 0 ? (
-              <div className="p-3 text-xs text-text-faint italic">No changed files</div>
+              <div className="p-3 text-xs text-text-faint italic">{t("graph.detail.noChangedFiles")}</div>
             ) : (
               <ul className="divide-y divide-border-subtle">
                 {(detail?.files ?? []).map((file) => {
@@ -400,7 +413,9 @@ export function CommitDetailPane({
                         {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
                       </span>
                       {file.isBinary ? (
-                        <span className="shrink-0 font-mono text-micro text-text-faint">bin</span>
+                        <span className="shrink-0 font-mono text-micro text-text-faint">
+                          {t("common.binaryShort")}
+                        </span>
                       ) : (
                         <span className="flex shrink-0 items-center gap-1 font-mono text-micro">
                           {file.additions ? (
@@ -423,7 +438,7 @@ export function CommitDetailPane({
           <DiffViewer
             repoId={repoId}
             target={diffTarget}
-            emptyMessage="Select a changed file to inspect its commit diff."
+            emptyMessage={t("graph.detail.emptyDiff")}
             onOpenFileHistory={
               selectedFile
                 ? () =>
@@ -447,7 +462,7 @@ export function CommitDetailPane({
           subtitle={
             fileMenu.file.origPath
               ? `${fileMenu.file.origPath} → ${fileMenu.file.path}`
-              : `${oid.slice(0, 7)} · ${fileMenu.file.status}`
+              : `${oid.slice(0, 7)} · ${historyEntryStatusLabel(fileMenu.file.status)}`
           }
           items={menuItems}
           x={fileMenu.x}

@@ -14,6 +14,7 @@ import {
   StarOff,
   X,
 } from "lucide-react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type { OpenedRepo, RepoOperationKind } from "@/lib/types";
 import {
@@ -29,16 +30,29 @@ import { useUiStore } from "@/stores/uiStore";
 
 const MENU_MARGIN = 8;
 
-function operationShortLabel(kind: RepoOperationKind): string {
+function operationShortLabel(kind: RepoOperationKind, t: TranslateFn): string {
   switch (kind) {
     case "rebase":
-      return "REBASE";
+      return t("tabs.opShort.rebase");
     case "merge":
-      return "MERGE";
+      return t("tabs.opShort.merge");
     case "cherryPick":
-      return "CHERRY";
+      return t("tabs.opShort.cherryPick");
     case "revert":
-      return "REVERT";
+      return t("tabs.opShort.revert");
+  }
+}
+
+function operationDisplayName(kind: RepoOperationKind, t: TranslateFn): string {
+  switch (kind) {
+    case "rebase":
+      return t("tabs.opName.rebase");
+    case "merge":
+      return t("tabs.opName.merge");
+    case "cherryPick":
+      return t("tabs.opName.cherryPick");
+    case "revert":
+      return t("tabs.opName.revert");
   }
 }
 
@@ -69,6 +83,7 @@ function RepoTabContextMenu({
   rightRepoIds,
   otherRepoIds,
 }: RepoTabContextMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -170,7 +185,7 @@ function RepoTabContextMenu({
     <div
       ref={menuRef}
       role="menu"
-      aria-label={`Repository tab ${repo.info.name} actions`}
+      aria-label={t("tabs.menuAria", { name: repo.info.name })}
       style={{ left: position.left, top: position.top }}
       className="fixed z-[70] w-64 overflow-hidden rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(event) => event.preventDefault()}
@@ -193,19 +208,19 @@ function RepoTabContextMenu({
         className={itemClass}
       >
         <X className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-        Close
+        {t("tabs.close")}
       </button>
       <button
         type="button"
         role="menuitem"
         disabled={!canCloseOthers}
         onClick={() =>
-          run(() => onCloseMany(otherRepoIds, "Close other repository tabs"))
+          run(() => onCloseMany(otherRepoIds, t("tabs.closeOthersPurpose")))
         }
         className={itemClass}
       >
         <X className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-        Close Others
+        {t("tabs.closeOthers")}
       </button>
       <button
         type="button"
@@ -213,13 +228,13 @@ function RepoTabContextMenu({
         disabled={!canCloseRight}
         onClick={() =>
           run(() =>
-            onCloseMany(rightRepoIds, "Close repository tabs to the right"),
+            onCloseMany(rightRepoIds, t("tabs.closeRightPurpose")),
           )
         }
         className={itemClass}
       >
         <X className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-        Close Tabs to the Right
+        {t("tabs.closeRight")}
       </button>
       <div className="my-1 border-t border-border" />
       <button
@@ -233,7 +248,7 @@ function RepoTabContextMenu({
         className={itemClass}
       >
         <Copy className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-        Copy Repository Path
+        {t("tabs.copyRepoPath")}
       </button>
       <button
         type="button"
@@ -251,7 +266,7 @@ function RepoTabContextMenu({
         className={itemClass}
       >
         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-info-icon" />
-        Reveal in File Manager
+        {t("tabs.revealInFileManager")}
       </button>
       {onOpenNetworkSettings && (
         <button
@@ -261,7 +276,7 @@ function RepoTabContextMenu({
           className={itemClass}
         >
           <Network className="h-3.5 w-3.5 shrink-0 text-info-icon" />
-          Network / Proxy Settings…
+          {t("tabs.networkProxySettings")}
         </button>
       )}
       <button
@@ -277,7 +292,7 @@ function RepoTabContextMenu({
         ) : (
           <Star className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
         )}
-        {favorite ? "Remove from Favorites" : "Add to Favorites"}
+        {favorite ? t("tabs.removeFromFavorites") : t("tabs.addToFavorites")}
       </button>
     </div>
   );
@@ -300,6 +315,7 @@ export function RepoTabBar({
   onOpenQuickSwitcher,
   onOpenNetworkSettings,
 }: RepoTabBarProps) {
+  const { t } = useI18n();
   const openRepos = useUiStore((s) => s.openRepos);
   const openRepoShortcut = useCommandShortcutLabel("repository.open");
   const quickSwitchShortcut = useCommandShortcutLabel("repository.quickSwitch");
@@ -405,9 +421,9 @@ export function RepoTabBar({
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <div className="mr-1 hidden shrink-0 items-center gap-2 px-1.5 sm:flex">
-        <img src="/tine-icon.svg" alt="Tine" className="h-5 w-5" />
+        <img src="/tine-icon.svg" alt={t("app.name")} className="h-5 w-5" />
         <span className="hidden text-sm font-semibold tracking-tight text-text-strong md:inline">
-          Tine
+          {t("app.name")}
         </span>
       </div>
 
@@ -415,8 +431,8 @@ export function RepoTabBar({
         <button
           type="button"
           onClick={() => scrollTabs(-1)}
-          aria-label="Scroll repository tabs left"
-          title="Scroll tabs left"
+          aria-label={t("tabs.scrollLeftAria")}
+          title={t("tabs.scrollLeft")}
           className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong lg:inline-flex"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -426,7 +442,7 @@ export function RepoTabBar({
       <div
         ref={scrollRef}
         role="tablist"
-        aria-label="Open repositories"
+        aria-label={t("tabs.ariaLabel")}
         onWheel={(event) => {
           if (
             Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
@@ -446,23 +462,38 @@ export function RepoTabBar({
             ? parentDirectoryLabel(repo.info.rootPath)
             : null;
           const branch = repo.info.isDetached
-            ? `@${repo.info.headOid?.slice(0, 7) ?? "detached"}`
-            : (repo.info.headBranch ?? (repo.info.headOid ? "HEAD" : "unborn"));
+            ? repo.info.headOid
+              ? `@${repo.info.headOid.slice(0, 7)}`
+              : t("common.detached")
+            : (repo.info.headBranch ??
+              (repo.info.headOid ? "HEAD" : t("common.unborn")));
           const operation = runtime?.operation ?? null;
+          const operationLabel = operation
+            ? operationDisplayName(operation.kind, t)
+            : null;
           const conflictCount = runtime?.conflictCount ?? 0;
           const changesCount = runtime?.changesCount ?? 0;
           const taskLabel = runtime?.taskLabel ?? null;
           const backgroundNotice = runtime?.backgroundNotice ?? null;
           const tooltipParts = [
             repo.info.rootPath,
-            `Branch: ${branch}`,
-            conflictCount > 0 ? `${conflictCount} conflicted file(s)` : null,
-            changesCount > 0 ? `${changesCount} uncommitted change(s)` : null,
-            operation
-              ? `${operation.kind} ${operation.pauseReason ? `(paused: ${operation.pauseReason})` : "in progress"}`
+            t("tabs.branchTooltip", { branch }),
+            conflictCount > 0
+              ? t("tabs.conflictsTooltip", { count: conflictCount })
               : null,
-            taskLabel ? `Task: ${taskLabel}` : null,
-            error ? `Error: ${error.message}` : null,
+            changesCount > 0
+              ? t("tabs.changesTooltip", { count: changesCount })
+              : null,
+            operation && operationLabel
+              ? operation.pauseReason
+                ? t("tabs.operationPaused", {
+                    kind: operationLabel,
+                    reason: operation.pauseReason,
+                  })
+                : t("tabs.operationInProgress", { kind: operationLabel })
+              : null,
+            taskLabel ? t("tabs.taskTooltip", { task: taskLabel }) : null,
+            error ? t("tabs.errorTooltip", { message: error.message }) : null,
             backgroundNotice ?? null,
           ].filter(Boolean);
           const dragging = draggingId === repo.repoId;
@@ -540,15 +571,19 @@ export function RepoTabBar({
                 )}
                 {operation && (
                   <span
-                    aria-label={`${operation.kind} operation`}
+                    aria-label={t("tabs.operationAria", {
+                      kind: operationLabel ?? operation.kind,
+                    })}
                     className="rounded bg-warning-soft px-1 py-0.5 text-[8px] font-bold tracking-wide text-warning-text"
                   >
-                    {operationShortLabel(operation.kind)}
+                    {operationShortLabel(operation.kind, t)}
                   </span>
                 )}
                 {conflictCount > 0 && (
                   <span
-                    aria-label={`${conflictCount} conflicts`}
+                    aria-label={t("tabs.conflictsAria", {
+                      count: conflictCount,
+                    })}
                     className="inline-flex min-w-[14px] items-center justify-center rounded-full bg-danger-solid px-1 text-[9px] font-bold text-danger-fg"
                   >
                     {conflictCount}
@@ -556,15 +591,15 @@ export function RepoTabBar({
                 )}
                 {conflictCount === 0 && changesCount > 0 && (
                   <span
-                    aria-label={`${changesCount} uncommitted changes`}
-                    title={`${changesCount} uncommitted change(s)`}
+                    aria-label={t("tabs.changesAria", { count: changesCount })}
+                    title={t("tabs.changesTooltip", { count: changesCount })}
                     className="h-1.5 w-1.5 rounded-full bg-warning-icon"
                   />
                 )}
                 {error && (
                   <AlertTriangle
                     className="h-3 w-3 text-danger-icon"
-                    aria-label="Repository error"
+                    aria-label={t("tabs.repoErrorAria")}
                   />
                 )}
               </span>
@@ -575,8 +610,8 @@ export function RepoTabBar({
                   onCloseTab(repo.repoId);
                 }}
                 className="ml-0.5 shrink-0 rounded p-0.5 text-text-faint opacity-70 hover:bg-active hover:text-text-strong group-hover:opacity-100"
-                aria-label={`Close ${repo.info.name}`}
-                title="Close repository tab"
+                aria-label={t("tabs.closeTabAria", { name: repo.info.name })}
+                title={t("tabs.closeTabTitle")}
               >
                 <X className="h-3 w-3" />
               </button>
@@ -589,8 +624,8 @@ export function RepoTabBar({
         <button
           type="button"
           onClick={() => scrollTabs(1)}
-          aria-label="Scroll repository tabs right"
-          title="Scroll tabs right"
+          aria-label={t("tabs.scrollRightAria")}
+          title={t("tabs.scrollRight")}
           className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong lg:inline-flex"
         >
           <ChevronRight className="h-3.5 w-3.5" />
@@ -601,8 +636,8 @@ export function RepoTabBar({
         type="button"
         onClick={onOpenAnother}
         className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
-        title={formatWithShortcut("Open Git Repository", openRepoShortcut)}
-        aria-label={formatWithShortcut("Open Git Repository", openRepoShortcut)}
+        title={formatWithShortcut(t("tabs.openAnother"), openRepoShortcut)}
+        aria-label={formatWithShortcut(t("tabs.openAnother"), openRepoShortcut)}
       >
         <Plus className="h-3.5 w-3.5" />
       </button>
@@ -610,8 +645,8 @@ export function RepoTabBar({
         type="button"
         onClick={onOpenQuickSwitcher}
         className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
-        title={formatWithShortcut("Quick repository switcher", quickSwitchShortcut)}
-        aria-label={formatWithShortcut("Quick repository switcher", quickSwitchShortcut)}
+        title={formatWithShortcut(t("tabs.quickSwitcher"), quickSwitchShortcut)}
+        aria-label={formatWithShortcut(t("tabs.quickSwitcher"), quickSwitchShortcut)}
       >
         <Search className="h-3.5 w-3.5" />
       </button>

@@ -14,6 +14,7 @@ import {
   Unlink,
   Columns3,
 } from "lucide-react";
+import { useI18n } from "@/i18n";
 import { formatShortcut } from "@/lib/shortcutParser";
 import type { ConflictSide, DocumentMapping } from "@/lib/types";
 import {
@@ -88,6 +89,7 @@ export function ConflictResultToolbar({
   onWholeFile,
   onResetToMerge,
 }: ConflictResultToolbarProps) {
+  const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const findShortcut = useCommandShortcutLabel("conflict.find");
@@ -108,17 +110,17 @@ export function ConflictResultToolbar({
   const noBlock = !activeBlock || !canBlockActions;
   const mappingLabel =
     mapping === "worktree"
-      ? "Working tree preserved"
+      ? t("conflict.mappingWorktree")
       : mapping === "generated"
-        ? "Generated merge"
-        : "Manual mapping";
+        ? t("conflict.mappingGenerated")
+        : t("conflict.mappingManual");
 
   return (
     <div className="shrink-0 border-b border-border bg-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-caption">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="font-semibold tracking-wide text-accent-text uppercase">
-            Result
+            {t("conflict.resultTitle")}
           </span>
           <span
             className={`hidden xl:inline rounded border px-1.5 py-0.5 text-micro ${
@@ -128,8 +130,8 @@ export function ConflictResultToolbar({
             }`}
             title={
               mapping === "manual"
-                ? "Working tree content was preserved but conflict markers could not be mapped. Reset to generated merge to restore block actions."
-                : "How the initial result was derived"
+                ? t("conflict.mappingManualTooltip")
+                : t("conflict.mappingDefaultTooltip")
             }
           >
             {mappingLabel}
@@ -140,10 +142,15 @@ export function ConflictResultToolbar({
           </span>
           <span className="text-caption text-text-muted">
             {activeBlock
-              ? `Block ${activeBlockNumber}/${activeBlockCount} · ${
-                  activeStatus === "resolved" ? "resolved" : "unresolved"
-                }`
-              : "No block"}
+              ? t("conflict.blockCounter", {
+                  current: activeBlockNumber,
+                  total: activeBlockCount,
+                  status:
+                    activeStatus === "resolved"
+                      ? t("conflict.resolved")
+                      : t("conflict.unresolved"),
+                })
+              : t("conflict.noBlock")}
           </span>
         </div>
 
@@ -153,30 +160,30 @@ export function ConflictResultToolbar({
             disabled={disabled}
             onClick={onUndo}
             className={actionButton}
-            title={formatWithShortcut("Undo", undoShortcut)}
+            title={formatWithShortcut(t("conflict.undo"), undoShortcut)}
           >
             <Undo2 className="h-3.5 w-3.5" />
-            Undo
+            {t("conflict.undo")}
           </button>
           <button
             type="button"
             disabled={disabled}
             onClick={onRedo}
             className={actionButton}
-            title={formatWithShortcut("Redo", redoShortcut)}
+            title={formatWithShortcut(t("conflict.redo"), redoShortcut)}
           >
             <Redo2 className="h-3.5 w-3.5" />
-            Redo
+            {t("conflict.redo")}
           </button>
           <button
             type="button"
             disabled={disabled}
             onClick={onSearch}
             className={actionButton}
-            title={formatWithShortcut("Find / Replace", findShortcut)}
+            title={formatWithShortcut(t("conflict.findReplace"), findShortcut)}
           >
             <Search className="h-3.5 w-3.5" />
-            Find
+            {t("conflict.find")}
           </button>
           <button
             type="button"
@@ -189,12 +196,12 @@ export function ConflictResultToolbar({
             }`}
             title={
               baseAvailable
-                ? "Show Base (stage 1) alongside Ours and Theirs"
-                : "No Base stage exists (for example both sides added the file)"
+                ? t("conflict.showBaseTooltip")
+                : t("conflict.noBaseTooltip")
             }
           >
             <Columns3 className="h-3.5 w-3.5" />
-            {showBase ? "Hide Base" : "Base"}
+            {showBase ? t("conflict.hideBase") : t("conflict.base")}
           </button>
           <button
             type="button"
@@ -205,12 +212,12 @@ export function ConflictResultToolbar({
             }`}
             title={
               syncScroll
-                ? "Scrolling is linked across panes; click to unlink"
-                : "Scrolling is independent; click to link panes"
+                ? t("conflict.syncScrollLinkedTooltip")
+                : t("conflict.syncScrollUnlinkedTooltip")
             }
           >
             <Unlink className="h-3.5 w-3.5" />
-            {syncScroll ? "Sync Scroll On" : "Sync Scroll Off"}
+            {syncScroll ? t("conflict.syncScrollOn") : t("conflict.syncScrollOff")}
           </button>
         </div>
       </div>
@@ -221,38 +228,40 @@ export function ConflictResultToolbar({
           disabled={blockDisabled}
           onClick={() => activeBlock && onAccept("ours")}
           className={`${actionButton} border-info-border bg-info-soft text-info-text hover:bg-hover`}
-          title="Accept Ours for the active conflict block"
+          title={t("conflict.toolbar.acceptOursTooltip")}
         >
-          <span className="hidden xl:inline">Accept</span> Ours
+          <span className="hidden xl:inline">{t("conflict.acceptOurs")}</span>
+          <span className="xl:hidden">{t("conflict.oursShort")}</span>
         </button>
         <button
           type="button"
           disabled={blockDisabled}
           onClick={() => activeBlock && onAccept("theirs")}
           className={`${actionButton} border-purple-border bg-purple-soft text-purple-text hover:bg-hover`}
-          title="Accept Theirs for the active conflict block"
+          title={t("conflict.toolbar.acceptTheirsTooltip")}
         >
-          <span className="hidden xl:inline">Accept</span> Theirs
+          <span className="hidden xl:inline">{t("conflict.acceptTheirs")}</span>
+          <span className="xl:hidden">{t("conflict.theirsShort")}</span>
         </button>
         <button
           type="button"
           disabled={blockDisabled}
           onClick={() => activeBlock && onAccept("bothOursTheirs")}
           className={actionButton}
-          title="Accept both versions for this block (Ours then Theirs)"
+          title={t("conflict.toolbar.bothOursTheirsTooltip")}
         >
           <GitMerge className="h-3.5 w-3.5" />
-          Both Ours → Theirs
+          {t("conflict.bothOursTheirs")}
         </button>
         <button
           type="button"
           disabled={blockDisabled}
           onClick={() => activeBlock && onAccept("bothTheirsOurs")}
           className={actionButton}
-          title="Accept both versions for this block (Theirs then Ours)"
+          title={t("conflict.toolbar.bothTheirsOursTooltip")}
         >
           <GitMerge className="h-3.5 w-3.5" />
-          Both Theirs → Ours
+          {t("conflict.bothTheirsOurs")}
         </button>
         <button
           type="button"
@@ -261,11 +270,11 @@ export function ConflictResultToolbar({
           className={actionButton}
           title={
             activeBlock?.baseText === null
-              ? "No Base content exists for this block"
-              : "Use the Base version for this block"
+              ? t("conflict.toolbar.noBaseBlockTooltip")
+              : t("conflict.toolbar.useBaseTooltip")
           }
         >
-          Use Base
+          {t("conflict.useBase")}
         </button>
         <button
           type="button"
@@ -278,22 +287,24 @@ export function ConflictResultToolbar({
           }`}
           title={
             activeStatus === "resolved"
-              ? "Mark the active block unresolved again"
-              : "Mark the active block resolved without changing text"
+              ? t("conflict.toolbar.reopenBlockTooltip")
+              : t("conflict.toolbar.markResolvedTooltip")
           }
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
-          {activeStatus === "resolved" ? "Reopen Block" : "Mark Resolved"}
+          {activeStatus === "resolved"
+            ? t("conflict.reopenBlock")
+            : t("conflict.markResolved")}
         </button>
         <button
           type="button"
           disabled={blockDisabled || noBlock}
           onClick={onResetBlock}
           className={actionButton}
-          title="Reset the active block to its initial conflict markers"
+          title={t("conflict.toolbar.resetBlockTooltip")}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Reset Block
+          {t("conflict.resetBlock")}
         </button>
 
         <div className="ml-auto flex items-center gap-1.5">
@@ -303,17 +314,17 @@ export function ConflictResultToolbar({
               disabled={disabled}
               onClick={() => setMenuOpen((open) => !open)}
               className={`${actionButton} bg-surface-subtle`}
-              title="Batch and whole-file actions"
+              title={t("conflict.toolbar.batchMenuTooltip")}
             >
               <ArrowDownAZ className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Batch / Whole File</span>
-              <span className="xl:hidden">More</span>
+              <span className="hidden xl:inline">{t("conflict.batchWholeFile")}</span>
+              <span className="xl:hidden">{t("common.more")}</span>
               <ChevronDown className="h-3 w-3" />
             </button>
             {menuOpen && (
               <div className="absolute bottom-full right-0 z-30 mb-1 max-h-[38vh] w-80 overflow-y-auto rounded-lg border border-border-strong bg-popover py-1 text-caption text-text shadow-2xl">
                 <p className="px-3 pt-1.5 pb-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
-                  All conflict blocks in editor
+                  {t("conflict.allBlocksHeading")}
                 </p>
                 <button
                   type="button"
@@ -326,10 +337,9 @@ export function ConflictResultToolbar({
                 >
                   <Replace className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
                   <span>
-                    Accept All Ours
+                    {t("conflict.acceptAllOurs")}
                     <span className="block text-micro text-text-faint">
-                      Replaces conflict blocks only; keeps auto-merged clean
-                      content.
+                      {t("conflict.acceptAllOursDesc")}
                     </span>
                   </span>
                 </button>
@@ -344,16 +354,15 @@ export function ConflictResultToolbar({
                 >
                   <Replace className="mt-0.5 h-3.5 w-3.5 shrink-0 text-purple-icon" />
                   <span>
-                    Accept All Theirs
+                    {t("conflict.acceptAllTheirs")}
                     <span className="block text-micro text-text-faint">
-                      Replaces conflict blocks only; keeps auto-merged clean
-                      content.
+                      {t("conflict.acceptAllTheirsDesc")}
                     </span>
                   </span>
                 </button>
                 <div className="my-1 h-px bg-border" />
                 <p className="px-3 pt-1 pb-1 text-micro font-semibold tracking-wide text-text-faint uppercase">
-                  Whole file (staged & resolved)
+                  {t("conflict.wholeFileHeading")}
                 </p>
                 <button
                   type="button"
@@ -366,10 +375,9 @@ export function ConflictResultToolbar({
                 >
                   <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-icon" />
                   <span>
-                    Use Ours — whole file
+                    {t("conflict.useOursWholeFile")}
                     <span className="block text-micro text-text-faint">
-                      Replaces the entire file & marks resolved (no auto-merge
-                      content preserved).
+                      {t("conflict.useOursWholeFileDesc")}
                     </span>
                   </span>
                 </button>
@@ -384,9 +392,9 @@ export function ConflictResultToolbar({
                 >
                   <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-purple-icon" />
                   <span>
-                    Use Theirs — whole file
+                    {t("conflict.useTheirsWholeFile")}
                     <span className="block text-micro text-text-faint">
-                      Replaces the entire file & marks resolved.
+                      {t("conflict.useTheirsWholeFileDesc")}
                     </span>
                   </span>
                 </button>
@@ -402,10 +410,9 @@ export function ConflictResultToolbar({
                 >
                   <Eraser className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                   <span>
-                    Reset to Merge
+                    {t("conflict.resetToMerge")}
                     <span className="block text-micro text-text-faint">
-                      Regenerates conflict blocks from Git stages; working tree
-                      is unchanged until Save.
+                      {t("conflict.resetToMergeDesc")}
                     </span>
                   </span>
                 </button>

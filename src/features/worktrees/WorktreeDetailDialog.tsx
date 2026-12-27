@@ -15,14 +15,15 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
-import type { WorktreeDetail } from "@/lib/types";
+import type { RepoOperationKind, WorktreeDetail, WorktreeEntry } from "@/lib/types";
 import {
   buildWorktreeBadges,
   formatWorktreeOid,
-  operationLabel,
   worktreeDetailQueryKey,
   worktreeFolderName,
+  type WorktreeBadge,
   type WorktreeBadgeTone,
 } from "@/lib/worktreeModel";
 import { useUiStore } from "@/stores/uiStore";
@@ -34,6 +35,64 @@ const TONE_CLASS: Record<WorktreeBadgeTone, string> = {
   rose: "border-danger-border bg-danger-soft text-danger-text",
   slate: "border-border-strong bg-surface-subtle text-text-secondary",
 };
+
+function localizedOperationLabel(kind: RepoOperationKind, t: TranslateFn): string {
+  switch (kind) {
+    case "rebase":
+      return t("rebase.op.rebase");
+    case "merge":
+      return t("rebase.op.merge");
+    case "cherryPick":
+      return t("rebase.op.cherryPick");
+    case "revert":
+      return t("rebase.op.revert");
+  }
+}
+
+function localizedWorktreeBadgeLabel(
+  badge: WorktreeBadge,
+  entry: WorktreeEntry,
+  t: TranslateFn,
+): string {
+  switch (badge.key) {
+    case "main":
+      return t("worktrees.badge.main");
+    case "linked":
+      return t("worktrees.badge.linked");
+    case "current":
+      return t("worktrees.badge.current");
+    case "open":
+      return t("worktrees.badge.open");
+    case "bare":
+      return t("worktrees.badge.bare");
+    case "detached":
+      return t("worktrees.badge.detached");
+    case "unborn":
+      return t("worktrees.badge.unborn");
+    case "locked":
+      return t("worktrees.badge.locked");
+    case "missing":
+      return t("worktrees.badge.missing");
+    case "prunable":
+      return t("worktrees.badge.prunable");
+    case "inaccessible":
+      return t("worktrees.badge.inaccessible");
+    case "corrupt":
+      return t("worktrees.badge.corrupt");
+    case "op":
+      return entry.operationInProgress
+        ? localizedOperationLabel(entry.operationInProgress, t)
+        : badge.label;
+    case "conflict":
+      return t("worktrees.badge.conflict");
+    case "dirty":
+      return t("worktrees.badge.dirty");
+    case "clean":
+      return t("worktrees.badge.clean");
+    default:
+      return badge.label;
+  }
+}
 
 export interface WorktreeDetailDialogProps {
   repoId: string;
@@ -62,6 +121,7 @@ export function WorktreeDetailDialog({
   onOpenPrune,
   onCreateFromHere,
 }: WorktreeDetailDialogProps) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
@@ -136,7 +196,7 @@ export function WorktreeDetailDialog({
               <h2 id={titleId} className="truncate text-sm font-semibold text-text-strong">
                 {entry?.headBranch ??
                   (entry?.isBare
-                    ? `${worktreeFolderName(path)} (bare)`
+                    ? t("worktrees.detail.bareSuffix", { name: worktreeFolderName(path) })
                     : worktreeFolderName(path))}
               </h2>
             </div>
@@ -149,8 +209,8 @@ export function WorktreeDetailDialog({
               type="button"
               onClick={() => void refetch()}
               disabled={isFetching || busy}
-              title="Refresh worktree details"
-              aria-label="Refresh worktree details"
+              title={t("worktrees.detail.refreshTooltip")}
+              aria-label={t("worktrees.detail.refreshTooltip")}
               className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <RefreshCw
@@ -161,7 +221,7 @@ export function WorktreeDetailDialog({
               type="button"
               disabled={busy}
               onClick={onClose}
-              aria-label="Close worktree details"
+              aria-label={t("worktrees.detail.closeAria")}
               className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <X className="h-4 w-4" />
@@ -173,11 +233,11 @@ export function WorktreeDetailDialog({
           {isLoading ? (
             <div className="flex items-center justify-center gap-2 py-10 text-text-muted">
               <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-              Inspecting worktree…
+              {t("worktrees.detail.inspecting")}
             </div>
           ) : error ? (
             <div className="rounded-md border border-danger-border bg-danger-soft p-3 text-danger-text">
-              <p className="font-medium">Unable to inspect worktree</p>
+              <p className="font-medium">{t("worktrees.detail.loadFailed")}</p>
               <p className="mt-1 break-words text-caption opacity-90">
                 {normalizeAppError(error).message}
               </p>
@@ -190,17 +250,17 @@ export function WorktreeDetailDialog({
                     key={badge.key}
                     className={`rounded border px-1.5 py-0.5 text-micro font-medium ${TONE_CLASS[badge.tone]}`}
                   >
-                    {badge.label}
+                    {localizedWorktreeBadgeLabel(badge, entry, t)}
                   </span>
                 ))}
                 {detail.hasIgnoredFiles && (
                   <span className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-medium text-warning-text">
-                    Ignored ({detail.ignoredCount})
+                    {t("worktrees.detail.ignoredBadge", { count: detail.ignoredCount })}
                   </span>
                 )}
                 {entry.isOpenInTine && !entry.isCurrent && (
                   <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
-                    Open in Tine
+                    {t("worktrees.detail.openInTine")}
                   </span>
                 )}
               </div>
@@ -214,8 +274,9 @@ export function WorktreeDetailDialog({
                     <div className="flex items-start gap-2">
                       <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                       <span className="break-words">
-                        Locked
-                        {entry.lockReason ? `: ${entry.lockReason}` : " (no reason recorded)"}
+                        {entry.lockReason
+                          ? t("worktrees.detail.lockedReason", { reason: entry.lockReason })
+                          : t("worktrees.detail.lockedNoReason")}
                       </span>
                     </div>
                   )}
@@ -224,8 +285,10 @@ export function WorktreeDetailDialog({
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
                       <span className="break-words">
                         {entry.isPrunable
-                          ? `Prunable${entry.pruneReason ? `: ${entry.pruneReason}` : ""}`
-                          : "Working tree directory is missing or temporarily offline."}
+                          ? entry.pruneReason
+                            ? t("worktrees.detail.prunableReason", { reason: entry.pruneReason })
+                            : t("worktrees.badge.prunable")
+                          : t("worktrees.detail.missingNotice")}
                       </span>
                     </div>
                   )}
@@ -241,28 +304,28 @@ export function WorktreeDetailDialog({
               {/* Paths & Git identity */}
               <section className="space-y-2 rounded-md border border-border bg-surface p-3">
                 <h3 className="text-caption font-semibold tracking-wide text-text-secondary uppercase">
-                  Worktree &amp; Git Identity
+                  {t("worktrees.detail.identityHeading")}
                 </h3>
                 {[
                   {
                     key: "path",
-                    label: "Worktree Root Path",
+                    label: t("worktrees.detail.rootPath"),
                     value: entry.path,
                     hint: entry.isMain
-                      ? "Primary checkout / hub"
-                      : "Independent linked working tree",
+                      ? t("worktrees.detail.rootPathMainHint")
+                      : t("worktrees.detail.rootPathLinkedHint"),
                   },
                   {
                     key: "gitDir",
-                    label: "Per-Worktree Git Directory",
+                    label: t("worktrees.detail.gitDir"),
                     value: entry.gitDir,
-                    hint: "Owns HEAD, index, staging, and local operation state",
+                    hint: t("worktrees.detail.gitDirHint"),
                   },
                   {
                     key: "commonDir",
-                    label: "Shared Git Common Directory",
+                    label: t("worktrees.detail.commonDir"),
                     value: entry.commonDir,
-                    hint: "Shared objects, branches, tags, remotes, stashes, and worktree registry",
+                    hint: t("worktrees.detail.commonDirHint"),
                   },
                 ].map((item) => (
                   <div
@@ -278,19 +341,21 @@ export function WorktreeDetailDialog({
                           type="button"
                           onClick={() => void copyValue(item.key, item.value)}
                           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-text-muted hover:bg-hover hover:text-text-strong"
-                          aria-label={`Copy ${item.label}`}
+                          aria-label={t("worktrees.detail.copyFieldAria", {
+                            label: item.label,
+                          })}
                         >
                           {copiedKey === item.key ? (
                             <Check className="h-3 w-3 text-success-icon" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
-                          Copy
+                          {t("common.copy")}
                         </button>
                       )}
                     </div>
                     <p className="mt-0.5 break-all font-mono text-caption text-text-strong select-text">
-                      {item.value ?? "Unavailable"}
+                      {item.value ?? t("common.unavailable")}
                     </p>
                     <p className="mt-0.5 text-micro text-text-faint">{item.hint}</p>
                   </div>
@@ -302,38 +367,42 @@ export function WorktreeDetailDialog({
                 <div className="min-w-0">
                   <p className="flex items-center gap-1 text-micro font-medium text-text-muted uppercase">
                     <GitBranch className="h-3 w-3" />
-                    Current Branch / HEAD
+                    {t("worktrees.detail.currentBranchHead")}
                   </p>
                   <p className="mt-0.5 break-all font-mono text-caption text-text-strong">
                     {entry.isBare
-                      ? "Bare repository (no working tree)"
+                      ? t("worktrees.detail.bareNoWorktree")
                       : entry.headBranch
                         ? entry.headBranch
                         : entry.isUnborn
-                          ? "Unborn HEAD (no commits yet)"
+                          ? t("worktrees.detail.unbornNoCommits")
                           : entry.isDetached
-                            ? `Detached @ ${formatWorktreeOid(entry.headOid)}`
-                            : "Unknown"}
+                            ? t("worktrees.detail.detachedAt", {
+                                oid: entry.headOid
+                                  ? formatWorktreeOid(entry.headOid)
+                                  : t("common.none"),
+                              })
+                            : t("common.unknown")}
                   </p>
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center justify-between gap-1">
                     <p className="text-micro font-medium text-text-muted uppercase">
-                      HEAD Commit OID
+                      {t("worktrees.detail.headCommitOid")}
                     </p>
                     {entry.headOid && (
                       <button
                         type="button"
                         onClick={() => void copyValue("oid", entry.headOid)}
                         className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-micro text-text-muted hover:bg-hover hover:text-text-strong"
-                        aria-label="Copy full HEAD SHA"
+                        aria-label={t("worktrees.detail.copyFullHeadShaAria")}
                       >
                         {copiedKey === "oid" ? (
                           <Check className="h-3 w-3 text-success-icon" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
-                        Copy SHA
+                        {t("common.copySha")}
                       </button>
                     )}
                   </div>
@@ -351,14 +420,14 @@ export function WorktreeDetailDialog({
                         </div>
                       </>
                     ) : (
-                      "None"
+                      t("common.none")
                     )}
                   </div>
                 </div>
                 {detail.headSubject && (
                   <div className="min-w-0 sm:col-span-2">
                     <p className="text-micro font-medium text-text-muted uppercase">
-                      Commit Summary
+                      {t("worktrees.detail.commitSummary")}
                     </p>
                     <p className="mt-0.5 break-words text-caption text-text">
                       {detail.headSubject}
@@ -372,17 +441,19 @@ export function WorktreeDetailDialog({
                 <section className="rounded-md border border-border bg-surface p-3">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <h3 className="text-caption font-semibold tracking-wide text-text-secondary uppercase">
-                      Working Tree Status
+                      {t("worktrees.detail.workingTreeStatus")}
                     </h3>
                     {entry.operationInProgress && (
                       <span className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-medium text-warning-text">
-                        Operation: {operationLabel(entry.operationInProgress)}
+                        {t("worktrees.detail.operationBadge", {
+                          operation: localizedOperationLabel(entry.operationInProgress, t),
+                        })}
                       </span>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-5">
                     <div>
-                      <span className="text-text-muted">Staged:</span>{" "}
+                      <span className="text-text-muted">{t("worktrees.detail.staged")}</span>{" "}
                       <span
                         className={
                           entry.stagedCount > 0 ? "font-semibold text-warning-text" : "text-text"
@@ -392,7 +463,7 @@ export function WorktreeDetailDialog({
                       </span>
                     </div>
                     <div>
-                      <span className="text-text-muted">Unstaged:</span>{" "}
+                      <span className="text-text-muted">{t("worktrees.detail.unstaged")}</span>{" "}
                       <span
                         className={
                           entry.unstagedCount > 0 ? "font-semibold text-warning-text" : "text-text"
@@ -402,7 +473,7 @@ export function WorktreeDetailDialog({
                       </span>
                     </div>
                     <div>
-                      <span className="text-text-muted">Untracked:</span>{" "}
+                      <span className="text-text-muted">{t("worktrees.detail.untracked")}</span>{" "}
                       <span
                         className={
                           entry.untrackedCount > 0
@@ -414,7 +485,7 @@ export function WorktreeDetailDialog({
                       </span>
                     </div>
                     <div>
-                      <span className="text-text-muted">Ignored:</span>{" "}
+                      <span className="text-text-muted">{t("worktrees.detail.ignored")}</span>{" "}
                       <span
                         className={
                           detail.ignoredCount > 0
@@ -426,7 +497,7 @@ export function WorktreeDetailDialog({
                       </span>
                     </div>
                     <div>
-                      <span className="text-text-muted">Conflicts:</span>{" "}
+                      <span className="text-text-muted">{t("worktrees.detail.conflicts")}</span>{" "}
                       <span
                         className={
                           entry.conflictCount > 0 ? "font-semibold text-danger-text" : "text-text"
@@ -438,7 +509,9 @@ export function WorktreeDetailDialog({
                   </div>
                   {detail.hasInitializedSubmodules && (
                     <p className="mt-2 break-words text-micro text-warning-text">
-                      Initialized submodules: {detail.initializedSubmodulePaths.join(", ")}
+                      {t("worktrees.detail.initializedSubmodules", {
+                        paths: detail.initializedSubmodulePaths.join(", "),
+                      })}
                     </p>
                   )}
                 </section>
@@ -447,7 +520,7 @@ export function WorktreeDetailDialog({
               {/* Actions */}
               <section className="rounded-md border border-border bg-surface p-3">
                 <h3 className="mb-2 text-caption font-semibold tracking-wide text-text-secondary uppercase">
-                  Actions
+                  {t("worktrees.detail.actionsHeading")}
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -456,14 +529,16 @@ export function WorktreeDetailDialog({
                     title={
                       entry.actions.openInTab.reason ??
                       (entry.isOpenInTine
-                        ? "Switch to this worktree's tab"
-                        : "Open this worktree in an independent tab")
+                        ? t("worktrees.detail.switchToTabTooltip")
+                        : t("worktrees.detail.openInTabTooltip"))
                     }
                     onClick={() => onOpenInTab(detail)}
                     className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-2.5 py-1.5 text-caption font-medium text-accent-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ExternalLink className="h-3 w-3" />
-                    {entry.isOpenInTine && !entry.isCurrent ? "Switch to Tab" : "Open in Tab"}
+                    {entry.isOpenInTine && !entry.isCurrent
+                      ? t("common.switchToTab")
+                      : t("worktrees.detail.openInTab")}
                   </button>
                   {onCreateFromHere && entry.headOid && !entry.isCorrupt && (
                     <button
@@ -473,67 +548,65 @@ export function WorktreeDetailDialog({
                       className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:opacity-40"
                     >
                       <GitBranch className="h-3 w-3 text-info-icon" />
-                      New Worktree from HEAD…
+                      {t("worktrees.detail.newFromHead")}
                     </button>
                   )}
                   {!entry.isLocked ? (
                     <button
                       type="button"
                       disabled={busy || !entry.actions.lock.enabled}
-                      title={entry.actions.lock.reason ?? "Lock this linked worktree"}
+                      title={entry.actions.lock.reason ?? t("worktrees.detail.lockTooltip")}
                       onClick={() => onLock(detail)}
                       className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Lock className="h-3 w-3 text-warning-icon" />
-                      Lock…
+                      {t("worktrees.lock")}
                     </button>
                   ) : (
                     <button
                       type="button"
                       disabled={busy || !entry.actions.unlock.enabled}
-                      title={entry.actions.unlock.reason ?? "Unlock this linked worktree"}
+                      title={entry.actions.unlock.reason ?? t("worktrees.detail.unlockTooltip")}
                       onClick={() => onUnlock(detail)}
                       className="inline-flex items-center gap-1 rounded border border-warning-border bg-warning-soft px-2.5 py-1.5 text-caption text-warning-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Unlock className="h-3 w-3" />
-                      Unlock…
+                      {t("worktrees.unlock")}
                     </button>
                   )}
                   <button
                     type="button"
                     disabled={busy || !entry.actions.moveWorktree.enabled}
                     title={
-                      entry.actions.moveWorktree.reason ??
-                      "Move this linked worktree to another directory"
+                      entry.actions.moveWorktree.reason ?? t("worktrees.detail.moveTooltip")
                     }
                     onClick={() => onMove(detail)}
                     className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ArrowRightLeft className="h-3 w-3" />
-                    Move…
+                    {t("worktrees.move")}
                   </button>
                   <button
                     type="button"
                     disabled={busy || !entry.actions.remove.enabled}
-                    title={
-                      entry.actions.remove.reason ??
-                      "Safely remove this clean linked worktree (never deletes its branch)"
-                    }
+                    title={entry.actions.remove.reason ?? t("worktrees.detail.removeTooltip")}
                     onClick={() => onRemove(detail)}
                     className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 className="h-3 w-3" />
-                    Remove…
+                    {t("worktrees.remove")}
                   </button>
                   {entry.isPrunable && (
                     <button
                       type="button"
                       disabled={busy || !entry.actions.prune.enabled}
-                      title={entry.actions.prune.reason ?? "Preview and prune stale metadata"}
+                      title={
+                        entry.actions.prune.reason ?? t("worktrees.detail.pruneStaleTooltip")
+                      }
                       onClick={onOpenPrune}
                       className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Prune Stale…
+                      {t("worktrees.detail.pruneStale")}
                     </button>
                   )}
                 </div>
@@ -544,20 +617,24 @@ export function WorktreeDetailDialog({
                     <div className="mt-2.5 space-y-1 rounded border border-border-subtle bg-surface-subtle p-2 text-micro text-text-muted">
                       {detail.removalBlockers.length > 0 && (
                         <div>
-                          <span className="font-semibold text-text-secondary">Remove blocked: </span>
+                          <span className="font-semibold text-text-secondary">
+                            {t("worktrees.detail.removeBlocked")}
+                          </span>
                           <span className="break-words">{detail.removalBlockers.join(" · ")}</span>
                         </div>
                       )}
                       {detail.moveBlockers.length > 0 && (
                         <div>
-                          <span className="font-semibold text-text-secondary">Move blocked: </span>
+                          <span className="font-semibold text-text-secondary">
+                            {t("worktrees.detail.moveBlocked")}
+                          </span>
                           <span className="break-words">{detail.moveBlockers.join(" · ")}</span>
                         </div>
                       )}
                     </div>
                   )}
                 <p className="mt-2 text-micro text-text-faint">
-                  Removing a worktree never uses --force, never deletes local branches, and blocks on dirty, untracked, ignored, or unverified files.
+                  {t("worktrees.detail.safetyNote")}
                 </p>
               </section>
             </>
@@ -571,7 +648,7 @@ export function WorktreeDetailDialog({
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
-            Close
+            {t("common.close")}
           </button>
         </footer>
       </div>

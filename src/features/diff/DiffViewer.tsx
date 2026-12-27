@@ -1,6 +1,5 @@
-import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useQuery } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   Columns2,
@@ -11,9 +10,18 @@ import {
   Rows3,
   User,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { updateRepoRuntimeSurface } from "@/commands/commandContext";
 import { useCommandHandlers } from "@/commands/commandRegistry";
+import { formatLocalizedBytes, useI18n } from "@/i18n";
 import { statusBadgeMeta } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import {
@@ -21,14 +29,19 @@ import {
   diffLineNumberWidth,
   diffLineRowHeight,
 } from "@/lib/layoutMetrics";
-import { formatLfsBytes, formatLfsSizeDelta, formatShortLfsOid } from "@/lib/lfsModel";
+import {
+  formatLfsBytes,
+  formatLfsSizeDelta,
+  formatShortLfsOid,
+} from "@/lib/lfsModel";
 import { isImeEvent } from "@/lib/shortcutParser";
 import type { DiffLine, DiffTarget, FileDiff } from "@/lib/types";
+import { useVirtualRowLayout } from "@/lib/useVirtualRowLayout";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
-import { usePatchControls } from "./usePatchControls";
-import { selectable } from "./selection";
 import { buildSplitRows, buildUnifiedRows } from "./diffRows";
+import { selectable } from "./selection";
+import { usePatchControls } from "./usePatchControls";
 
 export interface DiffViewerHistorySource {
   key?: string;
@@ -50,12 +63,6 @@ interface DiffViewerProps {
   onOpenBlame?: () => void;
   historyDisabledReason?: string | null;
   blameDisabledReason?: string | null;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
 function lineBgClass(kind: DiffLine["kind"]): string {
@@ -92,21 +99,49 @@ function targetKey(target: DiffTarget | null): string {
   return `${target.kind}:${target.path}`;
 }
 
+/**
+ * Reset TanStack Virtual's size cache and—when wordWrap is enabled—immediately
+ * re-measure every currently mounted `[data-index]` row so wrapped lines never
+ * overlap subsequent rows after `measure()` clears `itemSizeCache`.
+ */
+export function remeasureDiffVirtualRows(
+  virtualizer: Pick<
+    Virtualizer<HTMLDivElement, Element>,
+    "measure" | "measureElement"
+  >,
+  container: Pick<ParentNode, "querySelectorAll"> | null,
+  wordWrap: boolean,
+): void {
+  virtualizer.measure();
+  if (!wordWrap || !container) return;
+  const nodes = container.querySelectorAll<HTMLElement>("[data-index]");
+  for (const el of nodes) {
+    if (el.offsetHeight > 0) {
+      virtualizer.measureElement(el);
+    }
+  }
+}
+
 export function DiffViewer({
   repoId,
   target,
-  emptyMessage = "Select a file to inspect its diff.",
+  emptyMessage,
   history,
   onOpenFileHistory,
   onOpenBlame,
   historyDisabledReason,
   blameDisabledReason,
 }: DiffViewerProps) {
+  const { t, locale } = useI18n();
   const diffViewMode = useUiStore(
     (s) => s.workspaces[repoId]?.diffViewMode ?? "unified",
   );
   const codeFontSize = useSettingsStore((s) => s.appearance.codeFontSize);
   const uiFontSize = useSettingsStore((s) => s.appearance.uiFontSize);
+  const contextLines = useSettingsStore((s) => s.diff.contextLines);
+  const ignoreWhitespace = useSettingsStore((s) => s.diff.ignoreWhitespace);
+  const wordWrap = useSettingsStore((s) => s.diff.wordWrap);
+
   const lineHeight = diffLineRowHeight(codeFontSize);
   const hunkHeight = diffHunkRowHeight(codeFontSize, uiFontSize);
   const unifiedGutterWidth = diffLineNumberWidth(codeFontSize, false);
@@ -127,8 +162,20 @@ export function DiffViewer({
   };
 
   const query = useQuery({
-    queryKey: ["repo", repoId, "diff", keyStr, forceLarge],
-    queryFn: () => ipc.getFileDiff(repoId, target!, forceLarge),
+    queryKey: [
+      "repo",
+      repoId,
+      "diff",
+      keyStr,
+      forceLarge,
+      contextLines,
+      ignoreWhitespace,
+    ],
+    queryFn: () =>
+      ipc.getFileDiff(repoId, target!, forceLarge, {
+        contextLines,
+        ignoreWhitespace,
+      }),
     enabled: !history && Boolean(target) && ipc.isDesktop(),
     staleTime: 10_000,
   });
@@ -136,15 +183,26 @@ export function DiffViewer({
   const isLoading = history ? history.isLoading : query.isLoading;
   const error = history ? history.error : query.error;
 
+  const isWhitespaceIgnored = Boolean(
+    ignoreWhitespace || diff?.ignoreWhitespace,
+  );
+
   const patch = usePatchControls(
     repoId,
     history ? null : target,
     error ? undefined : diff,
     Boolean(history),
+    {
+      contextLines,
+      ignoreWhitespace: isWhitespaceIgnored,
+      wordWrap,
+      lineHeight,
+    },
   );
 
   const unifiedRows = useMemo(
-    () => (diff && diffViewMode === "unified" ? buildUnifiedRows(diff.hunks) : []),
+    () =>
+      diff && diffViewMode === "unified" ? buildUnifiedRows(diff.hunks) : [],
     [diff, diffViewMode],
   );
 
@@ -176,7 +234,15 @@ export function DiffViewer({
       diffIsStaged: patch.staged,
       diffEditable: patch.enabled,
     });
-  }, [keyStr, patch.count, patch.selection, patch.enabled, patch.patchId, patch.staged, repoId]);
+  }, [
+    keyStr,
+    patch.count,
+    patch.selection,
+    patch.enabled,
+    patch.patchId,
+    patch.staged,
+    repoId,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -200,6 +266,37 @@ export function DiffViewer({
   });
 
   useVirtualRowLayout(virtualizer, lineHeight, hunkHeight, activeRows);
+
+  const remeasureMountedRows = useCallback(() => {
+    remeasureDiffVirtualRows(virtualizer, scrollRef.current, wordWrap);
+  }, [virtualizer, wordWrap]);
+
+  // Re-measure virtual rows whenever wordWrap, layout mode, row data, or font metrics change.
+  useLayoutEffect(() => {
+    remeasureMountedRows();
+  }, [
+    remeasureMountedRows,
+    diffViewMode,
+    activeRows,
+    lineHeight,
+    hunkHeight,
+    showRawLfsDiff,
+  ]);
+
+  useEffect(() => {
+    if (!wordWrap) return;
+    const node = scrollRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    let lastWidth = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = node.clientWidth;
+      if (nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      remeasureMountedRows();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [remeasureMountedRows, wordWrap]);
 
   const handleDiffKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isImeEvent(event) || activeRows.length === 0) return;
@@ -259,24 +356,25 @@ export function DiffViewer({
   };
 
   const lineActionUnavailableReason = (action: "stage" | "unstage"): string => {
-    if (history) return "Historical diffs are read-only.";
+    if (history) return t("diff.disabled.historyReadOnly");
     if (!target || target.kind === "commitFile") {
-      return "Open a working-tree file diff in Local Changes.";
+      return t("diff.disabled.openWorktreeDiff");
     }
-    if (diff?.lfsDiff) return "Line-level staging is unavailable for Git LFS pointer files.";
-    if (diff?.isBinary) return "Line-level staging is unavailable for binary files.";
-    if (!patch.enabled) return "Line actions are unavailable for this diff.";
+    if (isWhitespaceIgnored) return t("diff.ignoreWhitespaceReadOnly");
+    if (diff?.lfsDiff) return t("diff.disabled.lfs");
+    if (diff?.isBinary) return t("diff.disabled.binary");
+    if (!patch.enabled) return t("diff.disabled.unavailable");
     if (action === "stage" && patch.staged) {
-      return "This diff is staged; use Unstage Selected Lines instead.";
+      return t("diff.disabled.alreadyStaged");
     }
     if (action === "unstage" && !patch.staged) {
-      return "This diff is unstaged; use Stage Selected Lines instead.";
+      return t("diff.disabled.alreadyUnstaged");
     }
-    if (patch.busy) return "A patch operation is already in progress.";
+    if (patch.busy) return t("diff.disabled.busy");
     if (patch.count === 0) {
-      return "Select one or more changed lines in the diff first.";
+      return t("diff.disabled.selectLines");
     }
-    return "Unavailable.";
+    return t("common.unavailable");
   };
 
   useCommandHandlers(repoId, {
@@ -295,7 +393,11 @@ export function DiffViewer({
     },
     "diff.stageSelectedLines": {
       getAvailability: () =>
-        !history && patch.enabled && !patch.staged && patch.count > 0 && !patch.busy
+        !history &&
+        patch.enabled &&
+        !patch.staged &&
+        patch.count > 0 &&
+        !patch.busy
           ? { enabled: true, reason: null }
           : { enabled: false, reason: lineActionUnavailableReason("stage") },
       validateSnapshot: (snapshot) => {
@@ -304,7 +406,7 @@ export function DiffViewer({
           snapshot.diffTargetKey !== keyStr ||
           patch.count === 0
         ) {
-          return "The diff or line selection changed before staging could run.";
+          return t("diff.stale.stageChanged");
         }
         return null;
       },
@@ -312,7 +414,11 @@ export function DiffViewer({
     },
     "diff.unstageSelectedLines": {
       getAvailability: () =>
-        !history && patch.enabled && patch.staged && patch.count > 0 && !patch.busy
+        !history &&
+        patch.enabled &&
+        patch.staged &&
+        patch.count > 0 &&
+        !patch.busy
           ? { enabled: true, reason: null }
           : { enabled: false, reason: lineActionUnavailableReason("unstage") },
       validateSnapshot: (snapshot) => {
@@ -321,7 +427,7 @@ export function DiffViewer({
           snapshot.diffTargetKey !== keyStr ||
           patch.count === 0
         ) {
-          return "The diff or line selection changed before unstaging could run.";
+          return t("diff.stale.unstageChanged");
         }
         return null;
       },
@@ -333,7 +439,7 @@ export function DiffViewer({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-xs text-text-faint">
         <FileCode2 className="h-8 w-8 text-text-disabled" />
-        <p>{emptyMessage}</p>
+        <p>{emptyMessage ?? t("diff.emptyDefault")}</p>
       </div>
     );
   }
@@ -346,6 +452,14 @@ export function DiffViewer({
   const badge = diff ? statusBadgeMeta(diff.status) : null;
   const hasFileActions = Boolean(onOpenFileHistory || onOpenBlame);
   const lineNumFontSize = `${Math.max(10, codeFontSize - 1)}px`;
+  const isWorktreeEditableTarget =
+    !history && Boolean(target) && target?.kind !== "commitFile";
+  const showWhitespaceBanner =
+    isWorktreeEditableTarget &&
+    isWhitespaceIgnored &&
+    Boolean(diff) &&
+    !diff?.lfsDiff &&
+    !diff?.isBinary;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -389,8 +503,8 @@ export function DiffViewer({
                   type="button"
                   onClick={onOpenFileHistory}
                   disabled={Boolean(historyDisabledReason)}
-                  title={historyDisabledReason ?? "Open File History"}
-                  aria-label="Open File History"
+                  title={historyDisabledReason ?? t("diff.openFileHistory")}
+                  aria-label={t("diff.openFileHistory")}
                   className="rounded p-1 text-text-secondary transition hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <HistoryIcon className="h-3.5 w-3.5" />
@@ -401,8 +515,8 @@ export function DiffViewer({
                   type="button"
                   onClick={onOpenBlame}
                   disabled={Boolean(blameDisabledReason)}
-                  title={blameDisabledReason ?? "Blame this file"}
-                  aria-label="Blame this file"
+                  title={blameDisabledReason ?? t("diff.blameFile")}
+                  aria-label={t("diff.blameFile")}
                   className="rounded p-1 text-text-secondary transition hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <User className="h-3.5 w-3.5" />
@@ -419,10 +533,10 @@ export function DiffViewer({
                   ? "bg-segment-active font-medium text-text-strong shadow-xs"
                   : "text-text-muted hover:text-text-strong"
               }`}
-              title="Unified diff view"
+              title={t("diff.unifiedTooltip")}
             >
               <Rows3 className="h-3 w-3" />
-              Unified
+              {t("diff.unified")}
             </button>
             <button
               type="button"
@@ -432,10 +546,10 @@ export function DiffViewer({
                   ? "bg-segment-active font-medium text-text-strong shadow-xs"
                   : "text-text-muted hover:text-text-strong"
               }`}
-              title="Side-by-side diff view"
+              title={t("diff.splitTooltip")}
             >
               <Columns2 className="h-3 w-3" />
-              Split
+              {t("diff.split")}
             </button>
           </div>
         </div>
@@ -443,18 +557,28 @@ export function DiffViewer({
 
       {!history && !diff?.lfsDiff && patch.toolbar}
       {!history && !diff?.lfsDiff && patch.dialog}
-      {!history &&
-        target &&
-        target.kind !== "commitFile" &&
+
+      {showWhitespaceBanner ? (
+        <div
+          role="status"
+          data-testid="diff-ignore-whitespace-banner"
+          className="flex shrink-0 items-center gap-2 border-b border-warning-border bg-warning-soft px-3 py-1.5 text-caption text-warning-text"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
+          <span>{t("diff.ignoreWhitespaceReadOnly")}</span>
+        </div>
+      ) : (
+        isWorktreeEditableTarget &&
         diff &&
         !diff.lfsDiff &&
         !diff.patchId &&
         !diff.isTruncated &&
         diff.hunks.length > 0 && (
-          <p className="px-3 py-1 text-caption text-text-muted">
-            Line actions are unavailable for this file. Use the file list instead.
+          <p className="border-b border-border px-3 py-1 text-caption text-text-muted">
+            {t("diff.lineActionsUnavailable")}
           </p>
-        )}
+        )
+      )}
 
       {/* LFS pointer metadata card */}
       {diff?.lfsDiff && (
@@ -462,11 +586,13 @@ export function DiffViewer({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro font-semibold text-info-text">
-                Git LFS Pointer Diff
+                {t("diff.lfs.pointerDiff")}
               </span>
               {diff.lfsDiff.sizeDelta !== null && (
                 <span className="font-mono text-text-secondary">
-                  Delta: {formatLfsSizeDelta(diff.lfsDiff.sizeDelta)}
+                  {t("diff.lfs.delta", {
+                    delta: formatLfsSizeDelta(diff.lfsDiff.sizeDelta),
+                  })}
                 </span>
               )}
               {diff.lfsDiff.currentCached !== null &&
@@ -479,8 +605,8 @@ export function DiffViewer({
                     }
                   >
                     {diff.lfsDiff.currentCached
-                      ? "Current object cached"
-                      : "Current object missing locally"}
+                      ? t("diff.lfs.cached")
+                      : t("diff.lfs.missingLocally")}
                   </span>
                 )}
             </div>
@@ -491,19 +617,19 @@ export function DiffViewer({
               }
               className="rounded border border-border-strong bg-control-bg px-2 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
-              {showRawLfsDiff ? "Hide Raw Pointer Diff" : "Show Raw Pointer Diff"}
+              {showRawLfsDiff ? t("diff.lfs.hideRaw") : t("diff.lfs.showRaw")}
             </button>
           </div>
           <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 font-mono text-micro sm:grid-cols-2">
             <div>
-              <dt className="text-text-faint">Previous</dt>
+              <dt className="text-text-faint">{t("diff.lfs.previous")}</dt>
               <dd className="text-text-secondary">
                 {formatShortLfsOid(diff.lfsDiff.previousOid, 16)} ·{" "}
                 {formatLfsBytes(diff.lfsDiff.previousSize)}
               </dd>
             </div>
             <div>
-              <dt className="text-text-faint">Current</dt>
+              <dt className="text-text-faint">{t("diff.lfs.current")}</dt>
               <dd className="text-success-text">
                 {formatShortLfsOid(diff.lfsDiff.currentOid, 16)} ·{" "}
                 {formatLfsBytes(diff.lfsDiff.currentSize)}
@@ -511,7 +637,9 @@ export function DiffViewer({
             </div>
           </dl>
           {diff.lfsDiff.note && (
-            <p className="mt-1 text-micro text-warning-text">{diff.lfsDiff.note}</p>
+            <p className="mt-1 text-micro text-warning-text">
+              {diff.lfsDiff.note}
+            </p>
           )}
         </div>
       )}
@@ -521,6 +649,7 @@ export function DiffViewer({
         ref={scrollRef}
         tabIndex={0}
         data-tine-context="diff-viewer"
+        data-word-wrap={wordWrap ? "true" : "false"}
         onFocus={() => setDiffFocused(true)}
         onBlur={() => setDiffFocused(false)}
         onKeyDown={handleDiffKeyDown}
@@ -528,35 +657,41 @@ export function DiffViewer({
         className={
           diff?.lfsDiff && !showRawLfsDiff
             ? "hidden"
-            : "min-h-0 flex-1 overflow-auto font-mono outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring"
+            : `min-h-0 flex-1 font-mono outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring ${
+                wordWrap ? "overflow-x-hidden overflow-y-auto" : "overflow-auto"
+              }`
         }
       >
         {isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 font-sans text-xs text-text-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-            Loading diff...
+            {t("diff.loading")}
           </div>
         ) : error ? (
           <div className="p-4 font-sans text-xs text-danger-text">
-            Failed to load diff:{" "}
-            {String((error as { message?: string }).message ?? error)}
+            {t("diff.loadFailed", {
+              message: String((error as { message?: string }).message ?? error),
+            })}
           </div>
         ) : !diff ? null : diff.isBinary ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 font-sans text-xs text-text-muted">
             <FileWarning className="h-8 w-8 text-text-disabled" />
-            <p className="font-medium text-text">Binary file</p>
+            <p className="font-medium text-text">{t("diff.binaryTitle")}</p>
             <p className="text-text-faint">
               {diff.totalBytes > 0
-                ? `Size: ${formatBytes(diff.totalBytes)} · Preview unavailable`
-                : "Binary file differs — text preview unavailable"}
+                ? t("diff.binarySize", {
+                    size: formatLocalizedBytes(diff.totalBytes, locale),
+                  })
+                : t("diff.binaryNoPreview")}
             </p>
           </div>
         ) : diff.isTruncated && activeRows.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 font-sans text-xs text-text-muted">
             <AlertTriangle className="h-8 w-8 text-warning-icon" />
             <p className="font-medium text-text">
-              Large diff ({formatBytes(diff.totalBytes)}) folded to keep the UI
-              responsive
+              {t("diff.largeDiffFolded", {
+                size: formatLocalizedBytes(diff.totalBytes, locale),
+              })}
             </p>
             <button
               type="button"
@@ -564,12 +699,14 @@ export function DiffViewer({
               disabled={history?.forceLarge}
               className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs font-medium text-text-strong hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {history?.forceLarge ? "Loaded at safety limit" : "Load Full Diff Anyway"}
+              {history?.forceLarge
+                ? t("diff.loadedAtLimit")
+                : t("diff.loadFullAnyway")}
             </button>
           </div>
         ) : activeRows.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-1.5 font-sans text-xs text-text-faint">
-            <p>No textual line changes.</p>
+            <p>{t("diff.noTextualChanges")}</p>
             {diff.rawHeaders.length > 0 && (
               <pre className="mt-1 max-w-xl overflow-x-auto rounded border border-border bg-surface-subtle p-2 font-mono text-caption text-text-muted">
                 {diff.rawHeaders.join("\n")}
@@ -586,16 +723,22 @@ export function DiffViewer({
           >
             {virtualizer.getVirtualItems().map((vRow) => {
               const item = activeRows[vRow.index];
+              const measureRef = wordWrap
+                ? virtualizer.measureElement
+                : undefined;
+
               if (item.kind === "hunk") {
                 return (
                   <div
                     key={item.key}
+                    ref={measureRef}
+                    data-index={vRow.index}
                     style={{
                       position: "absolute",
                       top: 0,
                       left: 0,
                       width: "100%",
-                      height: `${vRow.size}px`,
+                      height: `${hunkHeight}px`,
                       transform: `translateY(${vRow.start}px)`,
                       fontSize: lineNumFontSize,
                     }}
@@ -614,6 +757,8 @@ export function DiffViewer({
                 return (
                   <div
                     key={item.key}
+                    ref={measureRef}
+                    data-index={vRow.index}
                     data-tine-diff-row={vRow.index}
                     onClick={() => setFocusedRowIndex(vRow.index)}
                     style={{
@@ -621,29 +766,52 @@ export function DiffViewer({
                       top: 0,
                       left: 0,
                       width: "100%",
-                      height: `${vRow.size}px`,
+                      ...(wordWrap
+                        ? { minHeight: `${lineHeight}px` }
+                        : { height: `${vRow.size}px` }),
                       lineHeight: `${lineHeight}px`,
                       transform: `translateY(${vRow.start}px)`,
                     }}
-                    className={`flex items-center ${lineBgClass(line.kind)} ${patch.selected(item.hunkIndex, item.lineIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""} ${isCursor ? "outline outline-1 -outline-offset-1 outline-accent" : ""}`}
+                    className={`flex ${wordWrap ? "items-start" : "items-center"} ${lineBgClass(line.kind)} ${
+                      patch.selected(item.hunkIndex, item.lineIndex)
+                        ? "bg-diff-selected-bg ring-1 ring-inset ring-diff-selected-ring"
+                        : ""
+                    } ${isCursor ? "outline outline-1 -outline-offset-1 outline-accent" : ""}`}
                   >
-                    {!history && patch.gutter(item.hunkIndex, item.lineIndex, line)}
+                    {!history &&
+                      patch.gutter(item.hunkIndex, item.lineIndex, line)}
                     <span
-                      style={{ width: unifiedGutterWidth, fontSize: lineNumFontSize }}
+                      style={{
+                        width: unifiedGutterWidth,
+                        fontSize: lineNumFontSize,
+                      }}
                       className="shrink-0 pr-2 text-right text-diff-lineno select-none"
                     >
                       {line.oldLineNo ?? ""}
                     </span>
                     <span
-                      style={{ width: unifiedGutterWidth, fontSize: lineNumFontSize }}
+                      style={{
+                        width: unifiedGutterWidth,
+                        fontSize: lineNumFontSize,
+                      }}
                       className="shrink-0 border-r border-border-subtle pr-2 text-right text-diff-lineno select-none"
                     >
                       {line.newLineNo ?? ""}
                     </span>
-                    <span className={`w-5 shrink-0 text-center select-none ${sign.cls}`}>
+                    <span
+                      className={`w-5 shrink-0 text-center select-none ${sign.cls}`}
+                    >
                       {sign.char}
                     </span>
-                    <span className="min-w-0 flex-1 pr-4 whitespace-pre">{line.content}</span>
+                    <span
+                      className={`min-w-0 flex-1 pr-4 ${
+                        wordWrap
+                          ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+                          : "whitespace-pre"
+                      }`}
+                    >
+                      {line.content}
+                    </span>
                   </div>
                 );
               }
@@ -655,6 +823,8 @@ export function DiffViewer({
               return (
                 <div
                   key={item.key}
+                  ref={measureRef}
+                  data-index={vRow.index}
                   data-tine-diff-row={vRow.index}
                   onClick={() => setFocusedRowIndex(vRow.index)}
                   style={{
@@ -662,20 +832,30 @@ export function DiffViewer({
                     top: 0,
                     left: 0,
                     width: "100%",
-                    height: `${vRow.size}px`,
+                    ...(wordWrap
+                      ? { minHeight: `${lineHeight}px` }
+                      : { height: `${vRow.size}px` }),
                     lineHeight: `${lineHeight}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
                   className={`grid grid-cols-2 ${isCursor ? "outline outline-1 -outline-offset-1 outline-accent" : ""}`}
                 >
                   <div
-                    className={`flex min-w-0 items-center border-r border-border ${
+                    className={`flex min-w-0 ${wordWrap ? "items-start" : "items-center"} border-r border-border ${
                       left ? lineBgClass(left.kind) : "bg-diff-empty-bg"
-                    } ${patch.selected(item.hunkIndex, item.leftIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""}`}
+                    } ${
+                      patch.selected(item.hunkIndex, item.leftIndex)
+                        ? "bg-diff-selected-bg ring-1 ring-inset ring-diff-selected-ring"
+                        : ""
+                    }`}
                   >
-                    {!history && patch.gutter(item.hunkIndex, item.leftIndex, left)}
+                    {!history &&
+                      patch.gutter(item.hunkIndex, item.leftIndex, left)}
                     <span
-                      style={{ width: splitGutterWidth, fontSize: lineNumFontSize }}
+                      style={{
+                        width: splitGutterWidth,
+                        fontSize: lineNumFontSize,
+                      }}
                       className="shrink-0 border-r border-border-subtle pr-2 text-right text-diff-lineno select-none"
                     >
                       {left?.oldLineNo ?? ""}
@@ -690,19 +870,33 @@ export function DiffViewer({
                         </span>
                       ) : null}
                     </span>
-                    <span className="min-w-0 flex-1 truncate pr-2 whitespace-pre">
+                    <span
+                      className={`min-w-0 flex-1 pr-2 ${
+                        wordWrap
+                          ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+                          : "truncate whitespace-pre"
+                      }`}
+                    >
                       {left?.content ?? ""}
                     </span>
                   </div>
 
                   <div
-                    className={`flex min-w-0 items-center ${
+                    className={`flex min-w-0 ${wordWrap ? "items-start" : "items-center"} ${
                       right ? lineBgClass(right.kind) : "bg-diff-empty-bg"
-                    } ${patch.selected(item.hunkIndex, item.rightIndex) ? "ring-1 ring-inset ring-diff-selected-ring bg-diff-selected-bg" : ""}`}
+                    } ${
+                      patch.selected(item.hunkIndex, item.rightIndex)
+                        ? "bg-diff-selected-bg ring-1 ring-inset ring-diff-selected-ring"
+                        : ""
+                    }`}
                   >
-                    {!history && patch.gutter(item.hunkIndex, item.rightIndex, right)}
+                    {!history &&
+                      patch.gutter(item.hunkIndex, item.rightIndex, right)}
                     <span
-                      style={{ width: splitGutterWidth, fontSize: lineNumFontSize }}
+                      style={{
+                        width: splitGutterWidth,
+                        fontSize: lineNumFontSize,
+                      }}
                       className="shrink-0 border-r border-border-subtle pr-2 text-right text-diff-lineno select-none"
                     >
                       {right?.newLineNo ?? ""}
@@ -717,7 +911,13 @@ export function DiffViewer({
                         </span>
                       ) : null}
                     </span>
-                    <span className="min-w-0 flex-1 truncate pr-2 whitespace-pre">
+                    <span
+                      className={`min-w-0 flex-1 pr-2 ${
+                        wordWrap
+                          ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+                          : "truncate whitespace-pre"
+                      }`}
+                    >
                       {right?.content ?? ""}
                     </span>
                   </div>
@@ -732,8 +932,8 @@ export function DiffViewer({
         <div className="flex shrink-0 items-center justify-between border-t border-warning-border bg-warning-soft px-3 py-1.5 font-sans text-xs text-warning-text">
           <span>
             {history
-              ? "Historical diff is truncated at the configured safety limit."
-              : "Output truncated at 20,000 lines for responsiveness."}
+              ? t("diff.truncatedHistory")
+              : t("diff.truncatedWorktree")}
           </span>
           <button
             type="button"
@@ -741,7 +941,7 @@ export function DiffViewer({
             disabled={history?.forceLarge}
             className="rounded border border-warning-border bg-surface px-2 py-0.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {history?.forceLarge ? "Loaded" : "Load Full Diff"}
+            {history?.forceLarge ? t("diff.loaded") : t("diff.loadFull")}
           </button>
         </div>
       )}

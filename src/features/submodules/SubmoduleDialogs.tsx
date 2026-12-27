@@ -9,6 +9,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { redactSensitiveText } from "@/lib/proxyModel";
 import {
@@ -48,6 +49,7 @@ function ModalFrame({
   widthClass?: string;
   children: React.ReactNode;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -80,7 +82,7 @@ function ModalFrame({
           <button
             type="button"
             disabled={busy}
-            aria-label="Close dialog"
+            aria-label={t("common.closeDialog")}
             onClick={onClose}
             className="shrink-0 rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
           >
@@ -107,6 +109,7 @@ export function AddSubmoduleDialog({
   onClose: () => void;
   onAdded: (outcome: SubmoduleAddOutcome) => void;
 }) {
+  const { t } = useI18n();
   const [url, setUrl] = useState("");
   const [path, setPath] = useState("");
   const [pathTouched, setPathTouched] = useState(false);
@@ -140,7 +143,7 @@ export function AddSubmoduleDialog({
       repoId,
       path: path.trim(),
       stage: "add",
-      message: "Preparing submodule clone…",
+      message: t("submodules.add.preparing"),
       percent: null,
       completed: 0,
       total: 1,
@@ -185,7 +188,7 @@ export function AddSubmoduleDialog({
 
   return (
     <ModalFrame
-      title="Add Submodule"
+      title={t("submodules.dialog.addTitle")}
       busy={busy}
       onClose={onClose}
       footer={
@@ -197,7 +200,7 @@ export function AddSubmoduleDialog({
               onClick={() => void cancel()}
               className="mr-auto rounded-md border border-danger-border bg-danger-soft px-3 py-1.5 text-xs text-danger-text hover:bg-hover disabled:opacity-50"
             >
-              {stopping ? "Cancelling…" : "Cancel Operation"}
+              {stopping ? t("common.cancelling") : t("submodules.add.cancelOperation")}
             </button>
           ) : null}
           <button
@@ -206,7 +209,7 @@ export function AddSubmoduleDialog({
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover disabled:opacity-40"
           >
-            Close
+            {t("common.close")}
           </button>
           <button
             type="button"
@@ -215,19 +218,25 @@ export function AddSubmoduleDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Add Submodule
+            {t("submodules.dialog.addTitle")}
           </button>
         </>
       }
     >
       <p className="rounded-md border border-border bg-surface px-3 py-2 text-caption text-text-secondary">
-        Runs <code className="font-mono text-info-text">git submodule add</code>. The new{" "}
-        <code className="font-mono text-text-strong">.gitmodules</code> entry and gitlink will be{" "}
-        <strong>staged in the parent repository</strong> (never auto-committed).
+        {t("submodules.add.introPrefix")}{" "}
+        <code className="font-mono text-info-text">git submodule add</code>
+        {t("submodules.add.introMiddle")}{" "}
+        <code className="font-mono text-text-strong">.gitmodules</code>{" "}
+        {t("submodules.add.introAfterFile")}{" "}
+        <strong>{t("submodules.add.introStrong")}</strong>{" "}
+        {t("submodules.add.introSuffix")}
       </p>
 
       <label className="block">
-        <span className="text-caption font-medium text-text-secondary">Repository URL *</span>
+        <span className="text-caption font-medium text-text-secondary">
+          {t("submodules.add.urlLabel")}
+        </span>
         <input
           type="text"
           value={url}
@@ -235,7 +244,7 @@ export function AddSubmoduleDialog({
           autoFocus
           spellCheck={false}
           autoComplete="off"
-          placeholder="https://example.com/org/lib.git or git@github.com:org/lib.git"
+          placeholder={t("submodules.add.urlPlaceholder")}
           onChange={(e) => {
             const next = e.target.value;
             setUrl(next);
@@ -252,14 +261,16 @@ export function AddSubmoduleDialog({
       </label>
 
       <label className="block">
-        <span className="text-caption font-medium text-text-secondary">Relative Path *</span>
+        <span className="text-caption font-medium text-text-secondary">
+          {t("submodules.add.pathLabel")}
+        </span>
         <input
           type="text"
           value={path}
           disabled={busy}
           spellCheck={false}
           autoComplete="off"
-          placeholder="libs/example"
+          placeholder={t("submodules.add.pathPlaceholder")}
           onChange={(e) => {
             setPathTouched(true);
             setPath(e.target.value);
@@ -274,7 +285,7 @@ export function AddSubmoduleDialog({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
           <span className="text-caption font-medium text-text-secondary">
-            Module Name (optional)
+            {t("submodules.add.nameLabel")}
           </span>
           <input
             type="text"
@@ -282,7 +293,7 @@ export function AddSubmoduleDialog({
             disabled={busy}
             spellCheck={false}
             autoComplete="off"
-            placeholder="Defaults to relative path"
+            placeholder={t("submodules.add.namePlaceholder")}
             onChange={(e) => setName(e.target.value)}
             className={fieldClass}
           />
@@ -293,7 +304,7 @@ export function AddSubmoduleDialog({
 
         <label className="block">
           <span className="text-caption font-medium text-text-secondary">
-            Tracking Branch (optional)
+            {t("submodules.add.branchLabel")}
           </span>
           <input
             type="text"
@@ -301,7 +312,7 @@ export function AddSubmoduleDialog({
             disabled={busy}
             spellCheck={false}
             autoComplete="off"
-            placeholder="e.g. main"
+            placeholder={t("submodules.add.branchPlaceholder")}
             onChange={(e) => setBranch(e.target.value)}
             className={fieldClass}
           />
@@ -312,15 +323,16 @@ export function AddSubmoduleDialog({
       </div>
 
       <p className="text-micro text-text-faint">
-        HTTP/HTTPS credentials embedded in URLs are rejected. SSH usernames (such as git@host:org/repo.git) are allowed.
-        Network requests reuse the repository&apos;s HTTP/HTTPS proxy configuration.
+        {t("submodules.add.securityNote")}
       </p>
 
       {busy && progress && (
         <div className="rounded-md border border-border-strong bg-surface px-3 py-2 text-caption">
           <div className="flex items-center gap-2 text-text">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-icon" />
-            <span className="truncate">{stopping ? "Cancelling…" : redactSensitiveText(progress.message)}</span>
+            <span className="truncate">
+              {stopping ? t("common.cancelling") : redactSensitiveText(progress.message)}
+            </span>
           </div>
           {progress.percent !== null && (
             <div className="mt-1.5 h-1 rounded bg-surface-subtle">
@@ -339,7 +351,8 @@ export function AddSubmoduleDialog({
           className="space-y-1.5 rounded-md border border-danger-border bg-danger-soft p-3 text-caption text-danger-text"
         >
           <p className="font-semibold">
-            {rawError ?? redactSensitiveText(outcomeError?.message ?? "Failed to add submodule.")}
+            {rawError ??
+              redactSensitiveText(outcomeError?.message ?? t("submodules.add.failedDefault"))}
           </p>
           {outcomeError?.recoveryHints.map((hint) => (
             <p key={hint} className="opacity-90">
@@ -367,6 +380,7 @@ export function SyncSubmoduleDialog({
   onConfirm: (recursive: boolean, snapshots: string[]) => void;
   busy: boolean;
 }) {
+  const { t } = useI18n();
   const [recursive, setRecursive] = useState(false);
   const [items, setItems] = useState<SubmoduleSyncPreviewItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -394,8 +408,12 @@ export function SyncSubmoduleDialog({
 
   return (
     <ModalFrame
-      title={targetPath ? "Sync Submodule URL" : "Sync All Submodule URLs"}
-      subtitle={targetPath ? [...parentChain, targetPath].join("/") : "All submodules declared in .gitmodules"}
+      title={targetPath ? t("submodules.sync.titleSingle") : t("submodules.sync.titleAll")}
+      subtitle={
+        targetPath
+          ? [...parentChain, targetPath].join("/")
+          : t("submodules.sync.subtitleAll")
+      }
       busy={busy}
       onClose={onClose}
       footer={
@@ -406,7 +424,7 @@ export function SyncSubmoduleDialog({
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover disabled:opacity-40"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -415,14 +433,13 @@ export function SyncSubmoduleDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            Sync URL
+            {t("submodules.sync.submit")}
           </button>
         </>
       }
     >
       <p className="text-caption text-text-secondary">
-        Updates local Git configuration (<code className="font-mono">submodule.&lt;name&gt;.url</code> and submodule remote URL) from{" "}
-        <code className="font-mono">.gitmodules</code>. Proxy settings are never modified.
+        {t("submodules.sync.description")}
       </p>
 
       <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-text select-none">
@@ -433,20 +450,20 @@ export function SyncSubmoduleDialog({
           onChange={(e) => setRecursive(e.target.checked)}
           className="h-3.5 w-3.5 accent-accent"
         />
-        Recursively sync initialized nested submodules
+        {t("submodules.sync.recursiveLabel")}
       </label>
 
       {loading ? (
         <div className="flex items-center gap-2 py-4 text-text-muted">
           <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-          Computing URL changes…
+          {t("submodules.sync.computing")}
         </div>
       ) : error ? (
         <div className="rounded border border-danger-border bg-danger-soft p-2.5 text-caption text-danger-text">
           {redactSensitiveText(error)}
         </div>
       ) : items.length === 0 ? (
-        <p className="py-3 text-caption text-text-faint italic">No submodules to sync.</p>
+        <p className="py-3 text-caption text-text-faint italic">{t("submodules.sync.empty")}</p>
       ) : (
         <ul className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
           {items.map((item) => (
@@ -468,14 +485,26 @@ export function SyncSubmoduleDialog({
                         : "bg-surface-subtle text-text-muted"
                   }`}
                 >
-                  {item.blockedReason ? "Blocked" : item.willChange ? "Will update" : "Unchanged"}
+                  {item.blockedReason
+                    ? t("submodules.sync.badgeBlocked")
+                    : item.willChange
+                      ? t("submodules.sync.badgeWillUpdate")
+                      : t("submodules.sync.badgeUnchanged")}
                 </span>
               </div>
               <p className="mt-1 break-all font-mono text-micro text-text-muted">
-                Current: {item.currentUrlDisplay ? redactSubmoduleUrl(item.currentUrlDisplay) : "(not registered)"}
+                {t("submodules.sync.currentUrl", {
+                  url: item.currentUrlDisplay
+                    ? redactSubmoduleUrl(item.currentUrlDisplay)
+                    : t("submodules.sync.notRegistered"),
+                })}
               </p>
               <p className="break-all font-mono text-micro text-info-text">
-                Target: {item.targetUrlDisplay ? redactSubmoduleUrl(item.targetUrlDisplay) : "(unavailable)"}
+                {t("submodules.sync.targetUrl", {
+                  url: item.targetUrlDisplay
+                    ? redactSubmoduleUrl(item.targetUrlDisplay)
+                    : t("submodules.sync.unavailable"),
+                })}
               </p>
               {item.blockedReason && (
                 <p className="mt-1 text-micro text-danger-text">{item.blockedReason}</p>
@@ -503,15 +532,23 @@ export function UpdateSubmoduleDialog({
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useI18n();
   const isRemote = mode === "remote";
+  const remoteName = detail.resolvedRemoteName ?? "origin";
+  const remoteTarget = detail.resolvedRemoteBranch
+    ? `${remoteName}/${detail.resolvedRemoteBranch}`
+    : "origin/HEAD";
+  const indexOidText = detail.entry.indexOid
+    ? formatSubmoduleOid(detail.entry.indexOid)
+    : t("common.none");
   return (
     <ModalFrame
       title={
         isRemote
-          ? "Update Submodule to Remote Branch"
+          ? t("submodules.update.titleRemote")
           : init
-            ? "Initialize & Update Submodule"
-            : "Update Submodule to Recorded Commit"
+            ? t("submodules.update.titleInit")
+            : t("submodules.update.titleRecorded")
       }
       subtitle={`${detail.entry.name} (${detail.entry.path})`}
       busy={busy}
@@ -524,7 +561,7 @@ export function UpdateSubmoduleDialog({
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover disabled:opacity-40"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -537,7 +574,11 @@ export function UpdateSubmoduleDialog({
             }`}
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {isRemote ? "Fetch & Update to Remote" : init ? "Init & Checkout" : "Update to Recorded"}
+            {isRemote
+              ? t("submodules.update.confirmRemote")
+              : init
+                ? t("submodules.update.confirmInit")
+                : t("submodules.update.confirmRecorded")}
           </button>
         </>
       }
@@ -545,14 +586,10 @@ export function UpdateSubmoduleDialog({
       {isRemote ? (
         <div className="space-y-2 text-caption text-text-secondary">
           <p>
-            Fetches from <strong className="text-text-strong">{detail.resolvedRemoteName ?? "origin"}</strong>{" "}
-            and checks out{" "}
-            <strong className="font-mono text-info-text">
-              {detail.resolvedRemoteBranch
-                ? `${detail.resolvedRemoteName ?? "origin"}/${detail.resolvedRemoteBranch}`
-                : "origin/HEAD"}
-            </strong>{" "}
-            (detached HEAD).
+            {t("submodules.update.remoteSummary", {
+              remote: remoteName,
+              target: remoteTarget,
+            })}
           </p>
           {detail.remoteTargetNote && (
             <p className="rounded border border-info-border bg-info-soft px-2.5 py-1.5 text-info-text">
@@ -560,24 +597,17 @@ export function UpdateSubmoduleDialog({
             </p>
           )}
           <p className="text-warning-text">
-            Unlike normal Update, this moves the submodule to the latest remote commit. If it differs from the parent index gitlink, Local Changes will show an unstaged gitlink update (never auto-committed).
+            {t("submodules.update.remoteWarning")}
           </p>
         </div>
       ) : (
         <div className="space-y-2 text-caption text-text-secondary">
           <p>
             {init
-              ? "Registers configuration (if needed), clones if missing, and checks out "
-              : "Checks out "}
-            the commit recorded in the parent repository <strong>index</strong>:{" "}
-            <code className="font-mono text-accent-text">
-              {formatSubmoduleOid(detail.entry.indexOid)}
-            </code>{" "}
-            (detached HEAD).
+              ? t("submodules.update.initSummary", { oid: indexOidText })
+              : t("submodules.update.recordedSummary", { oid: indexOidText })}
           </p>
-          <p className="text-text-muted">
-            Uses explicit safe checkout mode without <code className="font-mono">--force</code>. Any dirty files, untracked content, conflicts, or unreferenced local commits will block the update.
-          </p>
+          <p className="text-text-muted">{t("submodules.update.safeNote")}</p>
         </div>
       )}
     </ModalFrame>
@@ -595,14 +625,15 @@ export function BatchUpdateDialog({
   onClose: () => void;
   onConfirm: (mode: SubmoduleUpdateMode, init: boolean, recursive: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<SubmoduleUpdateMode>("checkoutRecorded");
   const [init, setInit] = useState(true);
   const [recursive, setRecursive] = useState(false);
 
   return (
     <ModalFrame
-      title="Batch Initialize & Update Submodules"
-      subtitle={`${entries.length} level-1 submodule(s)`}
+      title={t("submodules.batch.title")}
+      subtitle={t("submodules.batch.subtitle", { count: entries.length })}
       busy={busy}
       onClose={onClose}
       footer={
@@ -613,7 +644,7 @@ export function BatchUpdateDialog({
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover disabled:opacity-40"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -622,13 +653,13 @@ export function BatchUpdateDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:opacity-50"
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Run Batch Update
+            {t("submodules.batch.submit")}
           </button>
         </>
       }
     >
       <p className="text-caption text-text-secondary">
-        Processes each submodule individually so every module retains its own dirty-state safety checks and HTTP/HTTPS proxy isolation. Partial failures are never rolled back blindly.
+        {t("submodules.batch.description")}
       </p>
 
       <div className="space-y-1.5">
@@ -641,9 +672,11 @@ export function BatchUpdateDialog({
             className="mt-0.5 accent-accent"
           />
           <div>
-            <p className="font-medium text-text-strong">Update to recorded commit (Index)</p>
+            <p className="font-medium text-text-strong">
+              {t("submodules.batch.modeRecordedTitle")}
+            </p>
             <p className="text-micro text-text-muted">
-              Checks out the exact gitlink commit recorded in each parent index.
+              {t("submodules.batch.modeRecordedDesc")}
             </p>
           </div>
         </label>
@@ -656,9 +689,11 @@ export function BatchUpdateDialog({
             className="mt-0.5 accent-accent"
           />
           <div>
-            <p className="font-medium text-text-strong">Update to remote tracking branch</p>
+            <p className="font-medium text-text-strong">
+              {t("submodules.batch.modeRemoteTitle")}
+            </p>
             <p className="text-micro text-text-muted">
-              Fetches and updates each submodule to its configured tracking branch (or origin/HEAD).
+              {t("submodules.batch.modeRemoteDesc")}
             </p>
           </div>
         </label>
@@ -672,7 +707,7 @@ export function BatchUpdateDialog({
             onChange={(e) => setInit(e.target.checked)}
             className="h-3.5 w-3.5 accent-accent"
           />
-          Initialize uninitialized submodules first
+          {t("submodules.batch.initCheckbox")}
         </label>
         <label className="inline-flex cursor-pointer items-center gap-2 select-none">
           <input
@@ -681,7 +716,7 @@ export function BatchUpdateDialog({
             onChange={(e) => setRecursive(e.target.checked)}
             className="h-3.5 w-3.5 accent-accent"
           />
-          Discover and process nested submodules step by step
+          {t("submodules.batch.recursiveCheckbox")}
         </label>
       </div>
     </ModalFrame>
@@ -701,13 +736,14 @@ export function DangerSubmoduleDialog({
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useI18n();
   const isRemove = action === "remove";
   const Icon = isRemove ? Trash2 : Unplug;
   const blocked = isRemove ? detail.entry.actions.remove : detail.entry.actions.deinit;
 
   return (
     <ModalFrame
-      title={isRemove ? "Remove Submodule" : "Deinitialize Submodule"}
+      title={isRemove ? t("submodules.dialog.removeTitle") : t("submodules.dialog.deinitTitle")}
       subtitle={`${detail.entry.name} (${detail.entry.path})`}
       busy={busy}
       onClose={onClose}
@@ -719,7 +755,7 @@ export function DangerSubmoduleDialog({
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-xs text-text-secondary hover:bg-hover disabled:opacity-40"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -732,7 +768,7 @@ export function DangerSubmoduleDialog({
             }`}
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
-            {isRemove ? "Remove Submodule" : "Deinitialize Submodule"}
+            {isRemove ? t("submodules.dialog.removeTitle") : t("submodules.dialog.deinitTitle")}
           </button>
         </>
       }
@@ -742,15 +778,15 @@ export function DangerSubmoduleDialog({
           <p className="flex items-start gap-2 rounded border border-danger-border bg-danger-soft p-2.5 text-danger-text">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-icon" />
             <span>
-              Removes submodule <strong className="font-mono">{detail.entry.path}</strong> from the parent repository index and deletes its section from <code className="font-mono">.gitmodules</code>. Changes are staged, <strong>not committed</strong>.
+              {t("submodules.danger.removeWarning", { path: detail.entry.path })}
             </span>
           </p>
           <ul className="space-y-1 text-text-secondary">
-            <li>• Affected path: <span className="font-mono text-text-strong">{detail.entry.path}</span></li>
-            <li>• Unrelated edits in <code className="font-mono">.gitmodules</code> are protected.</li>
-            <li>• Repository data under <code className="font-mono">.git/modules/{detail.entry.name}</code> is <strong>NOT</strong> deleted automatically.</li>
-            <li>• Any open tab for this submodule must be closed before removal.</li>
-            <li>• Dirty working trees and unpushed local commits will block removal.</li>
+            <li>• {t("submodules.danger.removeBulletPath", { path: detail.entry.path })}</li>
+            <li>• {t("submodules.danger.removeBulletProtect")}</li>
+            <li>• {t("submodules.danger.removeBulletModules", { name: detail.entry.name })}</li>
+            <li>• {t("submodules.danger.removeBulletCloseTab")}</li>
+            <li>• {t("submodules.danger.removeBulletDirty")}</li>
           </ul>
         </div>
       ) : (
@@ -758,25 +794,65 @@ export function DangerSubmoduleDialog({
           <p className="flex items-start gap-2 rounded border border-warning-border bg-warning-soft p-2.5 text-warning-text">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-icon" />
             <span>
-              Unregisters <strong className="font-mono">{detail.entry.name}</strong> and clears the checked-out files in{" "}
-              <strong className="font-mono">{detail.entry.path}</strong>.
+              {t("submodules.danger.deinitWarning", {
+                name: detail.entry.name,
+                path: detail.entry.path,
+              })}
             </span>
           </p>
           <ul className="space-y-1 text-text-secondary">
-            <li>• The <code className="font-mono">.gitmodules</code> entry and parent gitlink <strong>remain intact</strong>.</li>
-            <li>• You can re-initialize this submodule later.</li>
-            <li>• Runs without <code className="font-mono">--force</code>; dirty files, untracked content, or conflicts block deinit.</li>
+            <li>• {t("submodules.danger.deinitBulletIntact")}</li>
+            <li>• {t("submodules.danger.deinitBulletReinit")}</li>
+            <li>• {t("submodules.danger.deinitBulletSafe")}</li>
           </ul>
         </div>
       )}
 
       {!blocked.enabled && blocked.reason && (
         <p className="rounded border border-danger-border bg-danger-soft px-2.5 py-2 text-caption text-danger-text">
-          Blocked: {blocked.reason}
+          {t("submodules.danger.blocked", { reason: blocked.reason })}
         </p>
       )}
     </ModalFrame>
   );
+}
+
+function localizedBatchHeadline(
+  result: SubmoduleBatchResult,
+  t: TranslateFn,
+): string {
+  if (result.items.length === 0) {
+    return t("submodules.batchResult.empty");
+  }
+  if (result.allSucceeded && result.failed === 0 && result.cancelled === 0) {
+    return result.skipped > 0
+      ? t("submodules.batchResult.succeededSkipped", {
+          succeeded: result.succeeded,
+          skipped: result.skipped,
+        })
+      : t("submodules.batchResult.allSucceeded", { count: result.succeeded });
+  }
+  if (result.succeeded === 0 && result.failed > 0) {
+    return t("submodules.batchResult.failedSummary", { summary: result.summary });
+  }
+  return t("submodules.batchResult.partialSummary", { summary: result.summary });
+}
+
+function localizedBatchItemStatus(status: string, t: TranslateFn): string {
+  switch (status) {
+    case "succeeded":
+      return t("submodules.batchResult.status.succeeded");
+    case "failed":
+      return t("submodules.batchResult.status.failed");
+    case "skipped":
+      return t("submodules.batchResult.status.skipped");
+    case "blocked":
+      return t("submodules.batchResult.status.blocked");
+    case "cancelled":
+      return t("submodules.batchResult.status.cancelled");
+    default:
+      return status;
+  }
 }
 
 export function BatchResultDialog({
@@ -786,11 +862,13 @@ export function BatchResultDialog({
   result: SubmoduleBatchResult;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const summary = summarizeBatchOutcome(result);
+  const headline = localizedBatchHeadline(result, t);
   return (
     <ModalFrame
-      title={`Submodule ${result.operation} Result`}
-      subtitle={summary.headline}
+      title={t("submodules.batchResult.title", { operation: result.operation })}
+      subtitle={headline}
       onClose={onClose}
       footer={
         <button
@@ -798,7 +876,7 @@ export function BatchResultDialog({
           onClick={onClose}
           className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
         >
-          Close
+          {t("common.close")}
         </button>
       }
     >
@@ -811,7 +889,7 @@ export function BatchResultDialog({
               : "border-warning-border bg-warning-soft text-warning-text"
         }`}
       >
-        {summary.headline}
+        {headline}
       </div>
 
       <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
@@ -833,7 +911,7 @@ export function BatchResultDialog({
                 {item.path}
               </span>
               <span className="shrink-0 rounded bg-surface-subtle px-1.5 py-0.5 text-micro text-text-secondary uppercase">
-                {item.status}
+                {localizedBatchItemStatus(item.status, t)}
               </span>
             </div>
             <p className="mt-1 break-words text-micro text-text-muted">

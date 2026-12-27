@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { useCommandHandlers } from "@/commands/commandRegistry";
+import { t as translateGlobal, useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { formatCommitTime } from "@/lib/format";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
@@ -11,14 +12,33 @@ import { useUiStore } from "@/stores/uiStore";
 import { ActionDialog, field } from "./ActionDialog";
 
 type Choice = { kind: "save" } | { kind: "apply" | "pop" | "drop"; entry: StashEntry };
-const labels = { save: "Save stash", apply: "Apply", pop: "Pop", drop: "Drop" };
-const hints = {
-  apply: "Apply these changes to the working tree and keep this stash.",
-  pop: "Apply these changes and remove this stash only if Git succeeds.",
-  drop: "Permanently remove this stash without applying its changes.",
-};
+
+function stashLabel(kind: Choice["kind"], translate: TranslateFn): string {
+  switch (kind) {
+    case "save":
+      return translate("stash.save");
+    case "apply":
+      return translate("stash.apply");
+    case "pop":
+      return translate("stash.pop");
+    case "drop":
+      return translate("stash.drop");
+  }
+}
+
+function stashHint(kind: "apply" | "pop" | "drop", translate: TranslateFn): string {
+  switch (kind) {
+    case "apply":
+      return translate("stash.hintApply");
+    case "pop":
+      return translate("stash.hintPop");
+    case "drop":
+      return translate("stash.hintDrop");
+  }
+}
 
 export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boolean }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const workspace = useUiStore(
     (s) => s.workspaces[repoId] ?? getWorkspaceOrDefault(s.workspaces, repoId),
@@ -35,10 +55,10 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
     "repo.saveStash": {
       getAvailability: () => {
         if (!canSave) {
-          return { enabled: false, reason: "Create an initial commit before stashing." };
+          return { enabled: false, reason: translateGlobal("stash.needInitialCommit") };
         }
         if (busy) {
-          return { enabled: false, reason: "A stash operation is already in progress." };
+          return { enabled: false, reason: translateGlobal("stash.busy") };
         }
         return { enabled: true, reason: null };
       },
@@ -92,14 +112,15 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
           onClick={() => setOpen(!open)}
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}Stashes
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {t("stash.title")}
           <span className="ml-auto mr-2 text-micro font-normal text-text-faint">
             {entries.length}
           </span>
         </button>
         <button
-          aria-label="Save stash"
-          title={canSave ? "Save stash" : "Create an initial commit first"}
+          aria-label={t("stash.save")}
+          title={canSave ? t("stash.save") : t("stash.needInitialCommitShort")}
           disabled={!canSave}
           onClick={() => {
             setOpen(true);
@@ -114,7 +135,7 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
         <ul className="space-y-1 px-1.5">
           {!entries.length && (
             <li className="px-3 py-1 text-caption text-text-faint italic">
-              {error ? "Unable to load stashes" : "None"}
+              {error ? t("stash.loadError") : t("common.none")}
             </li>
           )}
           {entries.map((entry) => (
@@ -130,17 +151,23 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
                 <span className="mr-auto truncate text-text-faint">
                   #{entry.index} · {formatCommitTime(entry.timestamp)}
                 </span>
-                {(["apply", "pop", "drop"] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    title={hints[kind]}
-                    aria-label={labels[kind] + " stash " + entry.index}
-                    onClick={() => setChoice({ kind, entry })}
-                    className={`rounded px-1 py-0.5 hover:bg-active ${kind === "drop" ? "text-danger-text" : "text-text-secondary"}`}
-                  >
-                    {labels[kind]}
-                  </button>
-                ))}
+                {(["apply", "pop", "drop"] as const).map((kind) => {
+                  const actionLabel = stashLabel(kind, t);
+                  return (
+                    <button
+                      key={kind}
+                      title={stashHint(kind, t)}
+                      aria-label={t("stash.actionAria", {
+                        action: actionLabel,
+                        index: entry.index,
+                      })}
+                      onClick={() => setChoice({ kind, entry })}
+                      className={`rounded px-1 py-0.5 hover:bg-active ${kind === "drop" ? "text-danger-text" : "text-text-secondary"}`}
+                    >
+                      {actionLabel}
+                    </button>
+                  );
+                })}
               </div>
             </li>
           ))}
@@ -150,11 +177,14 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
         <ActionDialog
           title={
             choice.kind === "save"
-              ? "Save stash"
-              : labels[choice.kind] + " stash #" + choice.entry.index
+              ? t("stash.save")
+              : t("stash.dialogTitleAction", {
+                  action: stashLabel(choice.kind, t),
+                  index: choice.entry.index,
+                })
           }
           onClose={() => setChoice(null)}
-          submit={labels[choice.kind]}
+          submit={stashLabel(choice.kind, t)}
           pending={busy}
           danger={choice.kind === "drop"}
           onSubmit={(form) => void submit(form)}
@@ -162,27 +192,27 @@ export function StashGroup({ repoId, canSave }: { repoId: string; canSave: boole
           {choice.kind === "save" ? (
             <>
               <label className="block">
-                Message (optional)
+                {t("stash.messageLabel")}
                 <input
                   type="text"
                   name="message"
                   className={field}
-                  placeholder="Work in progress"
+                  placeholder={t("stash.messagePlaceholder")}
                 />
               </label>
               <label className="flex items-center gap-2">
                 <input type="checkbox" name="untracked" className="accent-accent" />
-                Include untracked files
+                {t("stash.includeUntracked")}
               </label>
               <label className="flex items-center gap-2">
                 <input type="checkbox" name="keepIndex" className="accent-accent" />
-                Keep staged changes in the index
+                {t("stash.keepIndex")}
               </label>
             </>
           ) : (
             <>
               <p className="break-all rounded border border-border bg-surface-subtle p-3 font-mono text-text-strong">{choice.entry.subject}</p>
-              <p className="text-text-muted">{hints[choice.kind]}</p>
+              <p className="text-text-muted">{stashHint(choice.kind, t)}</p>
             </>
           )}
         </ActionDialog>

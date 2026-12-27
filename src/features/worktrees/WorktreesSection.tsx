@@ -16,21 +16,21 @@ import {
   Unlock,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type {
   OpenedRepo,
+  RepoOperationKind,
   WorktreeDetail,
   WorktreeEntry,
 } from "@/lib/types";
 import {
-  buildWorktreeTooltip,
   countPrunableOrMissing,
   formatWorktreeOid,
   resolveWorktreeOpenTab,
   worktreeDetailQueryKey,
   worktreeFolderName,
-  worktreePrimaryLabel,
 } from "@/lib/worktreeModel";
 import { useCommandShortcutLabel } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -72,29 +72,142 @@ const PruneWorktreesDialog = lazy(() =>
   })),
 );
 
+function localizedOperationLabel(kind: RepoOperationKind, t: TranslateFn): string {
+  switch (kind) {
+    case "rebase":
+      return t("rebase.op.rebase");
+    case "merge":
+      return t("rebase.op.merge");
+    case "cherryPick":
+      return t("rebase.op.cherryPick");
+    case "revert":
+      return t("rebase.op.revert");
+  }
+}
+
+function localizedPrimaryLabel(entry: WorktreeEntry, t: TranslateFn): string {
+  if (entry.isBare) return t("worktrees.primary.bare");
+  if (entry.headBranch) return entry.headBranch;
+  if (entry.isUnborn) return t("common.unborn");
+  if (entry.isDetached) {
+    return t("worktrees.detail.detachedAt", {
+      oid: entry.headOid ? formatWorktreeOid(entry.headOid) : t("common.none"),
+    });
+  }
+  return worktreeFolderName(entry.path);
+}
+
+function localizedTooltip(entry: WorktreeEntry, t: TranslateFn): string {
+  const parts = [entry.path];
+  if (entry.isMain) parts.push(t("worktrees.tooltip.main"));
+  if (entry.isCurrent) parts.push(t("worktrees.tooltip.currentTab"));
+  else if (entry.isOpenInTine) parts.push(t("worktrees.tooltip.openOtherTab"));
+  if (entry.isBare) parts.push(t("worktrees.tooltip.bareRepo"));
+  else if (entry.headBranch) {
+    parts.push(t("worktrees.tooltip.branch", { branch: entry.headBranch }));
+  } else if (entry.isDetached) {
+    parts.push(
+      t("worktrees.detail.detachedAt", {
+        oid: entry.headOid ? formatWorktreeOid(entry.headOid) : t("common.none"),
+      }),
+    );
+  } else if (entry.isUnborn) {
+    parts.push(t("worktrees.tooltip.unborn"));
+  }
+  if (entry.isLocked) {
+    parts.push(
+      entry.lockReason
+        ? t("worktrees.tooltip.lockedReason", { reason: entry.lockReason })
+        : t("worktrees.badge.locked"),
+    );
+  }
+  if (entry.isMissing) parts.push(t("worktrees.tooltip.missingDir"));
+  if (entry.isPrunable) {
+    parts.push(
+      entry.pruneReason
+        ? t("worktrees.tooltip.prunableReason", { reason: entry.pruneReason })
+        : t("worktrees.badge.prunable"),
+    );
+  }
+  if (entry.isInaccessible) parts.push(t("worktrees.badge.inaccessible"));
+  if (entry.isCorrupt) parts.push(t("worktrees.tooltip.corrupt"));
+  if (entry.isDirty) {
+    const counts = [
+      entry.stagedCount
+        ? t("worktrees.tooltip.stagedCount", { count: entry.stagedCount })
+        : null,
+      entry.unstagedCount
+        ? t("worktrees.tooltip.unstagedCount", { count: entry.unstagedCount })
+        : null,
+      entry.untrackedCount
+        ? t("worktrees.tooltip.untrackedCount", { count: entry.untrackedCount })
+        : null,
+      entry.conflictCount
+        ? t("worktrees.tooltip.conflictCount", { count: entry.conflictCount })
+        : null,
+    ].filter(Boolean);
+    if (counts.length > 0) parts.push(counts.join(", "));
+  }
+  if (entry.operationInProgress) {
+    parts.push(
+      t("worktrees.tooltip.operation", {
+        operation: localizedOperationLabel(entry.operationInProgress, t),
+      }),
+    );
+  }
+  if (entry.unavailableReason) parts.push(entry.unavailableReason);
+  return parts.join("\n");
+}
+
 function WorktreeStatusDot({ entry }: { entry: WorktreeEntry }) {
+  const { t } = useI18n();
   if (entry.isCorrupt || entry.isMissing || entry.isPrunable || entry.isInaccessible) {
     return (
       <AlertTriangle
         size={12}
         className="shrink-0 text-danger-icon"
-        aria-label="Worktree issue"
+        aria-label={t("worktrees.status.issueAria")}
       />
     );
   }
   if (entry.hasConflicts) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-danger-solid" title="Conflicts" />;
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-danger-solid"
+        title={t("worktrees.status.conflicts")}
+      />
+    );
   }
   if (entry.isDirty || entry.operationInProgress) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-warning-solid" title="Uncommitted changes" />;
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-warning-solid"
+        title={t("worktrees.status.dirty")}
+      />
+    );
   }
   if (entry.isBare) {
-    return <span className="h-2 w-2 shrink-0 rounded-full border border-info-icon" title="Bare" />;
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full border border-info-icon"
+        title={t("worktrees.badge.bare")}
+      />
+    );
   }
   if (entry.isCurrent) {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-success-solid" title="Current worktree" />;
+    return (
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-success-solid"
+        title={t("worktrees.status.current")}
+      />
+    );
   }
-  return <span className="h-2 w-2 shrink-0 rounded-full bg-info-solid/80" title="Clean" />;
+  return (
+    <span
+      className="h-2 w-2 shrink-0 rounded-full bg-info-solid/80"
+      title={t("worktrees.badge.clean")}
+    />
+  );
 }
 
 const MENU_MARGIN = 8;
@@ -128,6 +241,7 @@ function WorktreeContextMenu({
   onCopyPath: () => void;
   onReveal: () => void;
 }) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -212,14 +326,14 @@ function WorktreeContextMenu({
     <div
       ref={menuRef}
       role="menu"
-      aria-label={`Worktree ${worktreeFolderName(entry.path)} actions`}
+      aria-label={t("worktrees.menuAria", { name: worktreeFolderName(entry.path) })}
       style={{ left: pos.left, top: pos.top }}
       className="fixed z-[70] w-60 overflow-hidden rounded-lg border border-border-strong bg-popover py-1 text-xs text-text shadow-2xl"
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="border-b border-border px-3 py-1.5">
         <div className="truncate font-medium text-text-strong">
-          {worktreePrimaryLabel(entry)}
+          {localizedPrimaryLabel(entry, t)}
         </div>
         <div className="truncate font-mono text-micro text-text-faint" title={entry.path}>
           {entry.path}
@@ -227,7 +341,7 @@ function WorktreeContextMenu({
       </div>
       <button type="button" role="menuitem" onClick={() => run(onDetails)} className={itemClass}>
         <Info className="h-3.5 w-3.5 shrink-0 text-info-icon" />
-        View Details…
+        {t("worktrees.viewDetails")}
       </button>
       <button
         type="button"
@@ -238,7 +352,9 @@ function WorktreeContextMenu({
         className={itemClass}
       >
         <ExternalLink className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
-        {entry.isOpenInTine && !entry.isCurrent ? "Switch to Tab" : "Open in New Tab"}
+        {entry.isOpenInTine && !entry.isCurrent
+          ? t("common.switchToTab")
+          : t("common.openInNewTab")}
       </button>
       {entry.headOid && !entry.isCorrupt && (
         <button
@@ -248,7 +364,7 @@ function WorktreeContextMenu({
           className={itemClass}
         >
           <Plus className="h-3.5 w-3.5 shrink-0 text-info-icon" />
-          Create Worktree from HEAD…
+          {t("worktrees.createFromHead")}
         </button>
       )}
       <div className="my-1 border-t border-border" />
@@ -262,7 +378,7 @@ function WorktreeContextMenu({
           className={itemClass}
         >
           <Lock className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
-          Lock…
+          {t("worktrees.lock")}
         </button>
       ) : (
         <button
@@ -274,7 +390,7 @@ function WorktreeContextMenu({
           className={itemClass}
         >
           <Unlock className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
-          Unlock…
+          {t("worktrees.unlock")}
         </button>
       )}
       <button
@@ -286,7 +402,7 @@ function WorktreeContextMenu({
         className={itemClass}
       >
         <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-        Move…
+        {t("worktrees.move")}
       </button>
       <button
         type="button"
@@ -297,12 +413,12 @@ function WorktreeContextMenu({
         className={itemClass}
       >
         <Trash2 className="h-3.5 w-3.5 shrink-0 text-danger-icon" />
-        Remove…
+        {t("worktrees.remove")}
       </button>
       <div className="my-1 border-t border-border" />
       <button type="button" role="menuitem" onClick={() => run(onCopyPath)} className={itemClass}>
         <Copy className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-        Copy Path
+        {t("common.copyPath")}
       </button>
       <button
         type="button"
@@ -312,7 +428,7 @@ function WorktreeContextMenu({
         className={itemClass}
       >
         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-info-icon" />
-        Reveal in File Manager
+        {t("common.revealInFileManager")}
       </button>
     </div>
   );
@@ -349,6 +465,7 @@ export function WorktreesSection({
   externalCreateInitial,
   onClearExternalCreate,
 }: WorktreesSectionProps) {
+  const { t } = useI18n();
   const { repoId, refs } = repo;
   const queryClient = useQueryClient();
   const openRepos = useUiStore((s) => s.openRepos);
@@ -431,7 +548,7 @@ export function WorktreesSection({
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-caption font-semibold tracking-wider uppercase hover:text-text-strong"
         >
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="truncate">Worktrees</span>
+          <span className="truncate">{t("worktrees.title")}</span>
           <span className="ml-auto mr-1 text-micro font-normal text-text-faint">
             {worktrees.length}
           </span>
@@ -440,10 +557,10 @@ export function WorktreesSection({
           type="button"
           title={
             staleCount > 0
-              ? `Prune stale worktrees (${staleCount} issue(s))`
-              : "Prune stale worktree records"
+              ? t("worktrees.pruneStaleTooltip", { count: staleCount })
+              : t("worktrees.prune")
           }
-          aria-label="Prune stale worktrees"
+          aria-label={t("worktrees.pruneAria")}
           onClick={() => {
             onToggle(true);
             setShowPrune(true);
@@ -459,8 +576,8 @@ export function WorktreesSection({
         </button>
         <button
           type="button"
-          title="Refresh worktrees"
-          aria-label="Refresh worktrees"
+          title={t("worktrees.refresh")}
+          aria-label={t("worktrees.refresh")}
           onClick={onRefresh}
           className="rounded p-1 hover:bg-hover hover:text-text-strong"
         >
@@ -468,8 +585,8 @@ export function WorktreesSection({
         </button>
         <button
           type="button"
-          title="Create worktree"
-          aria-label="Create worktree"
+          title={t("worktrees.create")}
+          aria-label={t("worktrees.create")}
           onClick={() => {
             onToggle(true);
             setCreateInitial(null);
@@ -484,24 +601,24 @@ export function WorktreesSection({
       {expanded && (
         <ul className="space-y-0.5 px-1.5">
           {isLoading && worktrees.length === 0 ? (
-            <li className="px-3 py-1 text-caption text-text-faint">Loading worktrees…</li>
+            <li className="px-3 py-1 text-caption text-text-faint">{t("worktrees.loading")}</li>
           ) : error ? (
             <li className="px-3 py-1 text-caption text-danger-text">
               {refreshShortcut
-                ? `Unable to load worktrees. Press ${refreshShortcut} to retry.`
-                : "Unable to load worktrees. Refresh the repository to retry."}
+                ? t("worktrees.loadErrorShortcut", { shortcut: refreshShortcut })
+                : t("worktrees.loadError")}
             </li>
           ) : worktrees.length === 0 ? (
-            <li className="px-3 py-1 text-caption text-text-faint italic">None</li>
+            <li className="px-3 py-1 text-caption text-text-faint italic">{t("common.none")}</li>
           ) : (
             worktrees.map((entry) => {
-              const label = worktreePrimaryLabel(entry);
+              const label = localizedPrimaryLabel(entry, t);
               const folder = worktreeFolderName(entry.path);
               const sha = formatWorktreeOid(entry.headOid);
               return (
                 <li
                   key={entry.path}
-                  title={buildWorktreeTooltip(entry)}
+                  title={localizedTooltip(entry, t)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -525,16 +642,20 @@ export function WorktreesSection({
                     <div className="flex min-w-0 items-center gap-1">
                       <span className="truncate font-medium">{label}</span>
                       {entry.isLocked && (
-                        <Lock size={10} className="shrink-0 text-warning-icon" aria-label="Locked" />
+                        <Lock
+                          size={10}
+                          className="shrink-0 text-warning-icon"
+                          aria-label={t("worktrees.badge.locked")}
+                        />
                       )}
                       {entry.isMain && (
                         <span className="shrink-0 rounded bg-info-soft px-1 text-[8px] font-semibold text-info-text uppercase">
-                          Main
+                          {t("worktrees.badge.main")}
                         </span>
                       )}
                       {!entry.isCurrent && entry.isOpenInTine && (
                         <span className="shrink-0 rounded bg-accent-soft px-1 text-[8px] font-semibold text-accent-text uppercase">
-                          Open
+                          {t("worktrees.badge.open")}
                         </span>
                       )}
                     </div>
@@ -552,8 +673,12 @@ export function WorktreesSection({
                     {entry.actions.openInTab.enabled && (
                       <button
                         type="button"
-                        title={entry.isOpenInTine ? "Switch to tab" : "Open in new tab"}
-                        aria-label={`Open worktree ${folder}`}
+                        title={
+                          entry.isOpenInTine
+                            ? t("common.switchToTab")
+                            : t("common.openInNewTab")
+                        }
+                        aria-label={t("worktrees.openAria", { name: folder })}
                         onClick={() => void openWorktree(entry)}
                         className="rounded p-1 text-text-muted hover:bg-active hover:text-accent-text"
                       >
@@ -562,8 +687,8 @@ export function WorktreesSection({
                     )}
                     <button
                       type="button"
-                      title="Worktree details"
-                      aria-label={`Inspect worktree ${folder}`}
+                      title={t("worktrees.detailsTooltip")}
+                      aria-label={t("worktrees.inspectAria", { name: folder })}
                       onClick={() => setDetailPath(entry.path)}
                       className="rounded p-1 text-text-muted hover:bg-active hover:text-text-strong"
                     >

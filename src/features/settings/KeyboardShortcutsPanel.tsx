@@ -19,18 +19,20 @@ import {
 } from "react";
 import {
   acquireShortcutRecorderLock,
-  trapCommandDialogTab,
   findConflictsForCandidate,
-  formatContextList,
+  trapCommandDialogTab,
   validateShortcutForCommand,
   type ShortcutValidationResult,
 } from "@/commands/commandContext";
-import {
-  COMMAND_CATEGORY_META,
-  COMMAND_DEFINITION_MAP,
-  COMMAND_DEFINITIONS,
-} from "@/commands/commandDefinitions";
+import { COMMAND_DEFINITIONS } from "@/commands/commandDefinitions";
 import type { CommandDefinition, CommandId } from "@/commands/commandTypes";
+import {
+  formatContextListLocalized,
+  getCommandCategoryLabel,
+  getCommandTitle,
+  useI18n,
+  type SettingsTranslationKey,
+} from "@/i18n";
 import {
   isMacShortcutPlatform,
   MODIFIER_KEY_NAMES,
@@ -102,6 +104,7 @@ function ShortcutRecorderModal({
   onReset,
   onCancel,
 }: ShortcutRecorderModalProps) {
+  const { t, locale } = useI18n();
   const [listening, setListening] = useState(true);
   const [heldPreview, setHeldPreview] = useState<string | null>(null);
   const [modifierOnlyHint, setModifierOnlyHint] = useState(false);
@@ -109,6 +112,9 @@ function ShortcutRecorderModal({
   const modalRef = useRef<HTMLDivElement | null>(null);
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  const commandTitle = getCommandTitle(command.id, locale);
+  const categoryLabel = getCommandCategoryLabel(command.category, locale);
+  const contextLabel = formatContextListLocalized(command.contexts, locale);
   const currentFormatted = formatShortcut(currentShortcut, mac);
   const defaultFormatted = formatShortcut(command.defaultShortcut, mac);
   const isCustomized = currentShortcut !== command.defaultShortcut;
@@ -176,10 +182,11 @@ function ShortcutRecorderModal({
       if (!parsed) {
         setCaptured({
           canonical: "",
-          formatted: event.key || "Unsupported key",
+          formatted:
+            event.key || t("settings.shortcuts.recorder.invalidBinding"),
           validation: {
             status: "error",
-            message: "This key is not supported as a shortcut.",
+            message: t("settings.shortcuts.recorder.unsupportedKey"),
           },
           conflicts: [],
         });
@@ -223,7 +230,7 @@ function ShortcutRecorderModal({
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [command, effectiveShortcuts, listening, mac, onCancel]);
+  }, [command, effectiveShortcuts, listening, mac, onCancel, t]);
 
   useEffect(() => {
     if (!listening && captured && captured.validation.status !== "error") {
@@ -261,17 +268,23 @@ function ShortcutRecorderModal({
               className="flex items-center gap-2 text-sm font-semibold text-text-strong"
             >
               <Keyboard className="h-4 w-4 shrink-0 text-accent-icon" />
-              <span className="truncate">Edit Shortcut · {command.title}</span>
+              <span className="truncate">
+                {t("settings.shortcuts.recorder.title", {
+                  command: commandTitle,
+                })}
+              </span>
             </h3>
             <p className="mt-0.5 truncate text-caption text-text-muted">
-              {COMMAND_CATEGORY_META[command.category].label} · Context:{" "}
-              {formatContextList(command.contexts)}
+              {t("settings.shortcuts.recorder.meta", {
+                category: categoryLabel,
+                context: contextLabel,
+              })}
             </p>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            aria-label="Cancel shortcut recording"
+            aria-label={t("settings.shortcuts.recorder.cancelAria")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X className="h-4 w-4" />
@@ -281,23 +294,23 @@ function ShortcutRecorderModal({
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-text-muted">
             <span>
-              Current:{" "}
+              {t("settings.shortcuts.recorder.current")}{" "}
               {currentFormatted ? (
                 <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-text-strong">
                   {currentFormatted}
                 </kbd>
               ) : (
-                <span className="italic">Unbound</span>
+                <span className="italic">{t("settings.shortcuts.unbound")}</span>
               )}
             </span>
             <span>
-              Default:{" "}
+              {t("settings.shortcuts.recorder.default")}{" "}
               {defaultFormatted ? (
                 <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-text-secondary">
                   {defaultFormatted}
                 </kbd>
               ) : (
-                <span className="italic">Unbound</span>
+                <span className="italic">{t("settings.shortcuts.unbound")}</span>
               )}
             </span>
           </div>
@@ -318,12 +331,12 @@ function ShortcutRecorderModal({
             {listening ? (
               <>
                 <div className="font-mono text-base font-semibold text-text-strong">
-                  {heldPreview ?? "Press desired key combination…"}
+                  {heldPreview ?? t("settings.shortcuts.recorder.pressPrompt")}
                 </div>
                 <p className="mt-1 text-caption text-text-muted">
                   {modifierOnlyHint
-                    ? "Modifier-only keys cannot be saved. Press a non-modifier key to complete."
-                    : "Application shortcuts are paused while recording. Press Esc to cancel."}
+                    ? t("settings.shortcuts.recorder.modifierOnlyHint")
+                    : t("settings.shortcuts.recorder.pausedHint")}
                 </p>
               </>
             ) : captured ? (
@@ -331,8 +344,9 @@ function ShortcutRecorderModal({
                 <kbd className="rounded-md border border-border-strong bg-panel px-3 py-1 font-mono text-base font-semibold text-text-strong shadow-xs">
                   {captured.formatted}
                 </kbd>
-                <p className="mt-1.5 text-micro font-mono text-text-faint">
-                  {captured.canonical || "Invalid binding"}
+                <p className="mt-1.5 font-mono text-micro text-text-faint">
+                  {captured.canonical ||
+                    t("settings.shortcuts.recorder.invalidBinding")}
                 </p>
               </>
             ) : null}
@@ -366,13 +380,13 @@ function ShortcutRecorderModal({
               <div className="flex items-start gap-2 font-semibold">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-icon" />
                 <span>
-                  Conflicts with {captured.conflicts.length} existing{" "}
-                  {captured.conflicts.length === 1 ? "command" : "commands"}
+                  {t("settings.shortcuts.recorder.conflictsHeading", {
+                    count: captured.conflicts.length,
+                  })}
                 </span>
               </div>
               <p className="text-micro opacity-90">
-                Replacing this shortcut will unbind the following conflicting{" "}
-                {captured.conflicts.length === 1 ? "command" : "commands"}:
+                {t("settings.shortcuts.recorder.conflictsReplaceHint")}
               </p>
               <ul className="space-y-1 rounded border border-warning-border/60 bg-panel/70 p-2 text-text">
                 {captured.conflicts.map((conflict) => (
@@ -381,10 +395,10 @@ function ShortcutRecorderModal({
                     className="flex items-center justify-between gap-2 text-caption"
                   >
                     <span className="min-w-0 truncate font-medium text-text-strong">
-                      {conflict.title}
+                      {getCommandTitle(conflict.id, locale)}
                     </span>
                     <span className="shrink-0 text-micro text-text-muted">
-                      {formatContextList(conflict.contexts)}
+                      {formatContextListLocalized(conflict.contexts, locale)}
                     </span>
                   </li>
                 ))}
@@ -399,21 +413,21 @@ function ShortcutRecorderModal({
               type="button"
               onClick={onClear}
               disabled={currentShortcut === null}
-              title="Unbind this command"
+              title={t("settings.shortcuts.recorder.clearBindingTooltip")}
               className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Eraser className="h-3.5 w-3.5" />
-              Clear Binding
+              {t("settings.shortcuts.recorder.clearBinding")}
             </button>
             {isCustomized && (
               <button
                 type="button"
                 onClick={onReset}
-                title="Restore default shortcut"
+                title={t("settings.shortcuts.recorder.restoreDefaultTooltip")}
                 className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Default
+                {t("common.default")}
               </button>
             )}
           </div>
@@ -431,7 +445,7 @@ function ShortcutRecorderModal({
                 }}
                 className="rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption font-medium text-text-secondary hover:bg-control-hover hover:text-text-strong"
               >
-                Record Again
+                {t("settings.shortcuts.recorder.recordAgain")}
               </button>
             )}
             <button
@@ -439,7 +453,7 @@ function ShortcutRecorderModal({
               onClick={onCancel}
               className="rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption font-medium text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             {canSaveCaptured && captured && (
               <button
@@ -454,14 +468,14 @@ function ShortcutRecorderModal({
                 }
                 className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-caption font-semibold transition ${
                   captured.conflicts.length > 0
-                    ? "bg-warning-solid text-warning-fg hover:opacity-90"
+                    ? "bg-warning-solid text-text-strong hover:opacity-90"
                     : "bg-accent text-accent-fg hover:bg-accent-hover"
                 }`}
               >
                 <Check className="h-3.5 w-3.5" />
                 {captured.conflicts.length > 0
-                  ? "Replace & Unbind"
-                  : "Save Shortcut"}
+                  ? t("settings.shortcuts.recorder.replaceAndUnbind")
+                  : t("settings.shortcuts.recorder.saveShortcut")}
               </button>
             )}
           </div>
@@ -475,14 +489,20 @@ interface KeyboardShortcutsPanelProps {
   disabled: boolean;
 }
 
-const FILTER_OPTIONS: readonly { id: ShortcutFilterMode; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "customized", label: "Customized" },
-  { id: "unbound", label: "Unbound" },
-  { id: "conflicts", label: "Conflicts" },
+const FILTER_OPTIONS: readonly {
+  id: ShortcutFilterMode;
+  labelKey: SettingsTranslationKey;
+}[] = [
+  { id: "all", labelKey: "settings.shortcuts.filter.all" },
+  { id: "customized", labelKey: "settings.shortcuts.filter.customized" },
+  { id: "unbound", labelKey: "settings.shortcuts.filter.unbound" },
+  { id: "conflicts", labelKey: "settings.shortcuts.filter.conflicts" },
 ];
 
-export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps) {
+export function KeyboardShortcutsPanel({
+  disabled,
+}: KeyboardShortcutsPanelProps) {
+  const { t, locale } = useI18n();
   const effectiveShortcuts = useSettingsStore((s) => s.effectiveShortcuts);
   const setCommandShortcut = useSettingsStore((s) => s.setCommandShortcut);
   const clearCommandShortcut = useSettingsStore((s) => s.clearCommandShortcut);
@@ -509,8 +529,9 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
         query,
         filter,
         mac,
+        locale,
       ),
-    [effectiveShortcuts, filter, mac, query],
+    [effectiveShortcuts, filter, locale, mac, query],
   );
 
   useEffect(() => {
@@ -524,7 +545,12 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
     if (!commandId) return;
     window.requestAnimationFrame(() => {
       const btn = editButtonRefs.current[commandId];
-      if (btn?.isConnected && !document.querySelector("[data-shortcut-reset-confirm]")) btn.focus();
+      if (
+        btn?.isConnected &&
+        !document.querySelector("[data-shortcut-reset-confirm]")
+      ) {
+        btn.focus();
+      }
     });
   }, []);
 
@@ -564,7 +590,9 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
   };
 
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (filtered.rows.length === 0 || event.target !== event.currentTarget) return;
+    if (filtered.rows.length === 0 || event.target !== event.currentTarget) {
+      return;
+    }
     let next = -1;
     if (event.key === "ArrowDown") {
       next = Math.min(filtered.rows.length - 1, selectedIndex + 1);
@@ -595,10 +623,10 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="shrink-0">
         <h3 className="text-sm font-semibold text-text-strong">
-          Keyboard Shortcuts
+          {t("settings.shortcuts.title")}
         </h3>
         <p className="mt-0.5 text-caption text-text-muted">
-          Customize in-window keyboard shortcuts for Tine. Shortcuts adapt to active views, modals, and text inputs.
+          {t("settings.shortcuts.description")}
         </p>
       </div>
 
@@ -610,8 +638,9 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
           <span className="flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-icon" />
             <span>
-              {filtered.totalConflicts} commands currently have conflicting
-              shortcuts on this platform.
+              {t("settings.shortcuts.conflictsBanner", {
+                count: filtered.totalConflicts,
+              })}
             </span>
           </span>
           {filter !== "conflicts" && (
@@ -620,7 +649,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
               onClick={() => setFilter("conflicts")}
               className="rounded border border-warning-border bg-surface px-2 py-0.5 text-micro font-medium text-text hover:bg-control-hover"
             >
-              Show Conflicts
+              {t("settings.shortcuts.showConflicts")}
             </button>
           )}
         </div>
@@ -637,8 +666,8 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
               setQuery(event.target.value);
               setSelectedIndex(0);
             }}
-            placeholder="Search commands or shortcuts…"
-            aria-label="Search keyboard shortcuts"
+            placeholder={t("settings.shortcuts.searchPlaceholder")}
+            aria-label={t("settings.shortcuts.searchAria")}
             data-testid="shortcuts-search-input"
             className="w-full rounded-md border border-input-border bg-input-bg py-1.5 pr-7 pl-8 text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring focus:ring-1 focus:ring-focus-ring"
           />
@@ -646,7 +675,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
             <button
               type="button"
               onClick={() => setQuery("")}
-              aria-label="Clear shortcut search"
+              aria-label={t("settings.shortcuts.clearSearchAria")}
               className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-text-faint hover:text-text-strong"
             >
               <X className="h-3.5 w-3.5" />
@@ -656,7 +685,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
 
         <div
           role="group"
-          aria-label="Filter keyboard shortcuts"
+          aria-label={t("settings.shortcuts.filterAria")}
           className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-surface-subtle p-0.5"
         >
           {FILTER_OPTIONS.map((option) => {
@@ -678,7 +707,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                     : "text-text-muted hover:text-text-strong"
                 }`}
               >
-                <span>{option.label}</span>
+                <span>{t(option.labelKey)}</span>
                 <span
                   className={`font-mono text-micro ${
                     option.id === "conflicts" && count > 0
@@ -699,32 +728,34 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
         ref={listRef}
         tabIndex={0}
         onKeyDown={handleListKeyDown}
-        aria-label="Keyboard shortcuts list"
+        aria-label={t("settings.shortcuts.listAria")}
         className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-surface outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
       >
         <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1.65fr)_minmax(108px,0.75fr)_116px] items-center gap-2 border-b border-border bg-chrome px-3 py-1.5 text-micro font-semibold tracking-wide text-text-muted uppercase lg:grid-cols-[minmax(0,1.65fr)_minmax(108px,0.75fr)_minmax(100px,0.75fr)_116px]">
-          <span>Command</span>
-          <span>Shortcut</span>
-          <span className="hidden lg:inline">Context</span>
-          <span className="text-right">Actions</span>
+          <span>{t("settings.shortcuts.colCommand")}</span>
+          <span>{t("settings.shortcuts.colShortcut")}</span>
+          <span className="hidden lg:inline">
+            {t("settings.shortcuts.colContext")}
+          </span>
+          <span className="text-right">
+            {t("settings.shortcuts.colActions")}
+          </span>
         </div>
 
         {filtered.rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center text-text-faint">
             <Keyboard className="h-7 w-7 text-text-disabled" />
             <p className="font-medium text-text-secondary">
-              No matching commands
+              {t("settings.shortcuts.emptyTitle")}
             </p>
-            <p className="text-caption">
-              Try a different keyword or switch back to the All filter.
-            </p>
+            <p className="text-caption">{t("settings.shortcuts.emptyHint")}</p>
           </div>
         ) : (
           <ul className="divide-y divide-border-subtle">
             {filtered.rows.map((row, index) => {
               const selected = index === selectedIndex;
               const conflictTitles = row.conflictingIds
-                .map((id) => COMMAND_DEFINITION_MAP.get(id)?.title ?? id)
+                .map((id) => getCommandTitle(id, locale))
                 .join(", ");
               return (
                 <li
@@ -740,22 +771,22 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                   <div className="min-w-0">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span className="truncate font-medium text-text-strong">
-                        {row.definition.title}
+                        {row.title}
                       </span>
                       <span className="shrink-0 rounded border border-border bg-surface-subtle px-1 py-0.2 text-micro text-text-faint">
                         {row.categoryLabel}
                       </span>
                       {row.isCustomized && (
                         <span className="shrink-0 rounded border border-accent-border bg-accent-soft px-1 py-0.2 text-micro font-medium text-accent-text">
-                          Custom
+                          {t("settings.shortcuts.customBadge")}
                         </span>
                       )}
                     </div>
                     <p
                       className="mt-0.5 truncate text-micro text-text-muted"
-                      title={`${row.definition.description} (${row.definition.id})`}
+                      title={`${row.description} (${row.definition.id})`}
                     >
-                      {row.definition.description}
+                      {row.description}
                     </p>
                   </div>
 
@@ -771,7 +802,9 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                         }`}
                         title={
                           row.conflictingIds.length > 0
-                            ? `Conflicts with: ${conflictTitles}`
+                            ? t("settings.shortcuts.conflictsWith", {
+                                titles: conflictTitles,
+                              })
                             : (row.effectiveShortcut ?? undefined)
                         }
                       >
@@ -782,13 +815,17 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                         data-testid={`shortcut-badge-${row.definition.id}`}
                         className="text-micro text-text-faint italic"
                       >
-                        Unbound
+                        {t("settings.shortcuts.unbound")}
                       </span>
                     )}
                     {row.conflictingIds.length > 0 && (
                       <span
-                        title={`Conflicts with: ${conflictTitles}`}
-                        aria-label={`Conflicts with ${conflictTitles}`}
+                        title={t("settings.shortcuts.conflictsWith", {
+                          titles: conflictTitles,
+                        })}
+                        aria-label={t("settings.shortcuts.conflictsWith", {
+                          titles: conflictTitles,
+                        })}
                         className="shrink-0 text-warning-icon"
                       >
                         <AlertTriangle className="h-3.5 w-3.5" />
@@ -817,12 +854,16 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                         event.stopPropagation();
                         beginRecording(row.definition);
                       }}
-                      title={`Record shortcut for ${row.definition.title}`}
-                      aria-label={`Edit shortcut for ${row.definition.title}`}
+                      title={t("settings.shortcuts.recordTooltip", {
+                        title: row.title,
+                      })}
+                      aria-label={t("settings.shortcuts.editAria", {
+                        title: row.title,
+                      })}
                       className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-micro font-medium text-text-secondary hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Pencil className="h-3 w-3" />
-                      <span>Edit</span>
+                      <span>{t("common.edit")}</span>
                     </button>
                     <button
                       type="button"
@@ -831,8 +872,10 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                         event.stopPropagation();
                         clearCommandShortcut(row.definition.id);
                       }}
-                      title="Unbind shortcut"
-                      aria-label={`Clear shortcut for ${row.definition.title}`}
+                      title={t("settings.shortcuts.clearTooltip")}
+                      aria-label={t("settings.shortcuts.clearAria", {
+                        title: row.title,
+                      })}
                       className="rounded border border-transparent p-1 text-text-muted hover:border-border hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <Eraser className="h-3.5 w-3.5" />
@@ -846,10 +889,14 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                       }}
                       title={
                         row.formattedDefault
-                          ? `Reset to default (${row.formattedDefault})`
-                          : "Reset to default (Unbound)"
+                          ? t("settings.shortcuts.resetTooltip", {
+                              shortcut: row.formattedDefault,
+                            })
+                          : t("settings.shortcuts.resetUnboundTooltip")
                       }
-                      aria-label={`Reset shortcut for ${row.definition.title}`}
+                      aria-label={t("settings.shortcuts.resetAria", {
+                        title: row.title,
+                      })}
                       className="rounded border border-transparent p-1 text-text-muted hover:border-border hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
@@ -905,45 +952,41 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
             aria-modal="true"
             data-shortcut-reset-confirm=""
             onKeyDown={(event) => {
-              if (event.key !== "Escape" || isImeEvent(event.nativeEvent)) return;
+              if (event.key !== "Escape" || isImeEvent(event.nativeEvent)) {
+                return;
+              }
               event.preventDefault();
               event.stopPropagation();
               setPendingResetConflict(null);
               restoreEditFocus(returnFocusCommandRef.current);
             }}
-            aria-label="Resolve shortcut conflict on reset"
+            aria-label={t("settings.shortcuts.resetConflict.aria")}
             className="w-full max-w-md rounded-xl border border-warning-border bg-panel text-xs text-text shadow-2xl"
           >
             <header className="flex items-center gap-2 border-b border-border bg-chrome px-4 py-3 text-sm font-semibold text-text-strong">
               <AlertTriangle className="h-4 w-4 text-warning-icon" />
-              <span>Restore default shortcut?</span>
+              <span>{t("settings.shortcuts.resetConflict.title")}</span>
             </header>
             <div className="space-y-2.5 p-4 text-text-secondary">
               <p>
-                Restoring{" "}
-                <strong className="text-text-strong">
-                  {pendingResetConflict.command.title}
-                </strong>{" "}
-                to{" "}
-                <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-text-strong">
-                  {pendingResetConflict.defaultFormatted}
-                </kbd>{" "}
-                conflicts with:
+                {t("settings.shortcuts.resetConflict.body", {
+                  command: getCommandTitle(
+                    pendingResetConflict.command.id,
+                    locale,
+                  ),
+                  shortcut: pendingResetConflict.defaultFormatted,
+                })}
               </p>
               <ul className="space-y-1 rounded border border-warning-border bg-warning-soft p-2 text-caption text-warning-text">
                 {pendingResetConflict.conflicts.map((conflict) => (
                   <li key={conflict.id} className="font-medium">
-                    {conflict.title} ({formatContextList(conflict.contexts)})
+                    {getCommandTitle(conflict.id, locale)} (
+                    {formatContextListLocalized(conflict.contexts, locale)})
                   </li>
                 ))}
               </ul>
               <p className="text-caption text-text-muted">
-                Confirming will restore the default shortcut and unbind the
-                conflicting{" "}
-                {pendingResetConflict.conflicts.length === 1
-                  ? "command"
-                  : "commands"}
-                .
+                {t("settings.shortcuts.resetConflict.note")}
               </p>
             </div>
             <footer className="flex justify-end gap-2 border-t border-border bg-chrome px-4 py-2.5">
@@ -957,7 +1000,7 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                 }}
                 className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-caption font-medium text-text-secondary hover:bg-control-hover"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -969,9 +1012,9 @@ export function KeyboardShortcutsPanel({ disabled }: KeyboardShortcutsPanelProps
                   });
                   restoreEditFocus(target.command.id);
                 }}
-                className="rounded-md bg-warning-solid px-3 py-1.5 text-caption font-semibold text-warning-fg hover:opacity-90"
+                className="rounded-md bg-warning-solid px-3 py-1.5 text-caption font-semibold text-text-strong hover:opacity-90"
               >
-                Restore &amp; Unbind Conflicting
+                {t("settings.shortcuts.resetConflict.confirm")}
               </button>
             </footer>
           </div>

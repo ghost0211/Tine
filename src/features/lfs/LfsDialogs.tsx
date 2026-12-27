@@ -1,20 +1,45 @@
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
   COMMON_LFS_EXTENSIONS,
   formatLfsBytes,
-  lfsHookStateLabel,
   redactLfsDiagnostic,
   validateTrackPatternInput,
 } from "@/lib/lfsModel";
 import type {
+  LfsHookState,
   LfsInitPreview,
   LfsPullPreview,
   LfsRenormalizePreview,
   LfsRulePreview,
   RemoteInfo,
 } from "@/lib/types";
+
+function localizedHookLabel(state: LfsHookState, t: TranslateFn): string {
+  switch (state) {
+    case "lfsManaged":
+      return t("lfs.hook.lfsManaged");
+    case "missing":
+      return t("lfs.hook.missing");
+    case "customHook":
+      return t("lfs.hook.customHook");
+    case "sharedHooksDir":
+      return t("lfs.hook.sharedHooksDir");
+    case "unreadable":
+      return t("lfs.hook.unreadable");
+    case "notApplicable":
+      return t("lfs.hook.notApplicable");
+  }
+}
+
+function localizedBytes(bytes: number | null | undefined, t: TranslateFn): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
+    return t("common.unknown");
+  }
+  return formatLfsBytes(bytes);
+}
 
 function ModalFrame({
   title,
@@ -29,6 +54,7 @@ function ModalFrame({
   footer: React.ReactNode;
   maxWidth?: string;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -52,7 +78,7 @@ function ModalFrame({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close dialog"
+            aria-label={t("common.closeDialog")}
             className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong"
           >
             <X size={15} />
@@ -78,6 +104,7 @@ export function InitLfsDialog({
   onClose: () => void;
   onSuccess: (message: string, partial: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [skipHooks, setSkipHooks] = useState(initialSkipHooks);
   const [preview, setPreview] = useState<LfsInitPreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,7 +155,7 @@ export function InitLfsDialog({
 
   return (
     <ModalFrame
-      title="Initialize Git LFS (Repository Local)"
+      title={t("lfs.init.title")}
       onClose={onClose}
       footer={
         <>
@@ -137,7 +164,7 @@ export function InitLfsDialog({
             onClick={onClose}
             className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -146,15 +173,14 @@ export function InitLfsDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
-            Initialize Locally
+            {t("lfs.action.initLocal")}
           </button>
         </>
       }
     >
       <div className="space-y-3">
         <p className="text-text-secondary">
-          Tine only configures repository-local Git settings and never modifies your global Git
-          configuration or overwrites custom hooks.
+          {t("lfs.init.description")}
         </p>
 
         <label className="flex items-start gap-2 rounded border border-border bg-surface p-2.5 text-text">
@@ -165,9 +191,9 @@ export function InitLfsDialog({
             className="mt-0.5 accent-accent"
           />
           <span>
-            <span className="font-medium">Configure filters only (--skip-repo)</span>
+            <span className="font-medium">{t("lfs.init.skipHooksLabel")}</span>
             <span className="mt-0.5 block text-caption text-text-muted">
-              Skip installing pre-push hooks (recommended when you maintain custom or shared hooks).
+              {t("lfs.init.skipHooksHint")}
             </span>
           </span>
         </label>
@@ -175,7 +201,7 @@ export function InitLfsDialog({
         {loading && (
           <div className="flex items-center gap-2 py-3 text-text-muted">
             <Loader2 size={14} className="animate-spin text-accent-icon" />
-            Inspecting repository configuration and hooks…
+            {t("lfs.init.inspecting")}
           </div>
         )}
 
@@ -191,15 +217,15 @@ export function InitLfsDialog({
               {preview.commandPreview}
             </div>
             <dl className="grid grid-cols-[120px_1fr] gap-x-2 gap-y-1.5 text-caption">
-              <dt className="text-text-faint">Config scope</dt>
+              <dt className="text-text-faint">{t("lfs.init.configScope")}</dt>
               <dd className="text-text">{preview.configScopeDescription}</dd>
-              <dt className="text-text-faint">Config file</dt>
+              <dt className="text-text-faint">{t("lfs.init.configFile")}</dt>
               <dd className="break-all font-mono text-text-secondary">
                 {preview.configFilePath ?? "—"}
               </dd>
-              <dt className="text-text-faint">Hook state</dt>
-              <dd className="text-text">{lfsHookStateLabel(preview.hookState)}</dd>
-              <dt className="text-text-faint">pre-push path</dt>
+              <dt className="text-text-faint">{t("lfs.manager.hookState")}</dt>
+              <dd className="text-text">{localizedHookLabel(preview.hookState, t)}</dd>
+              <dt className="text-text-faint">{t("lfs.manager.prePushPath")}</dt>
               <dd className="break-all font-mono text-text-secondary">
                 {preview.prePushHookPath ?? "—"}
               </dd>
@@ -208,7 +234,7 @@ export function InitLfsDialog({
             {preview.existingFilterSummary.length > 0 && (
               <div className="rounded border border-border bg-surface p-2">
                 <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
-                  Existing filter configuration
+                  {t("lfs.init.existingFilters")}
                 </p>
                 {preview.existingFilterSummary.map((line) => (
                   <p key={line} className="break-all font-mono text-micro text-text-secondary">
@@ -238,7 +264,7 @@ export function InitLfsDialog({
             {preview.manualInstructions && (
               <div className="rounded border border-border-strong bg-surface p-2.5">
                 <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
-                  Manual pre-push hook integration
+                  {t("lfs.init.manualHookHeading")}
                 </p>
                 <pre className="whitespace-pre-wrap break-all font-mono text-micro text-text-secondary">
                   {preview.manualInstructions}
@@ -265,6 +291,7 @@ export function TrackPatternDialog({
   onClose: () => void;
   onTracked: (affectedTrackedFiles: string[]) => void;
 }) {
+  const { t } = useI18n();
   const [pattern, setPattern] = useState(initialPattern);
   const [literal, setLiteral] = useState(initialLiteral);
   const [lockable, setLockable] = useState(false);
@@ -325,7 +352,7 @@ export function TrackPatternDialog({
 
   return (
     <ModalFrame
-      title="Track Pattern with Git LFS"
+      title={t("lfs.dialog.trackTitle")}
       onClose={onClose}
       footer={
         <>
@@ -334,7 +361,7 @@ export function TrackPatternDialog({
             onClick={onClose}
             className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -343,7 +370,7 @@ export function TrackPatternDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
-            Add Tracking Rule
+            {t("lfs.track.submit")}
           </button>
         </>
       }
@@ -351,14 +378,16 @@ export function TrackPatternDialog({
       <div className="space-y-3">
         <div>
           <label className="mb-1 block text-caption font-medium text-text-secondary">
-            {literal ? "Literal repository-relative file path" : "Glob pattern"}
+            {literal ? t("lfs.track.literalLabel") : t("lfs.track.globLabel")}
           </label>
           <input
             type="text"
             autoFocus
             value={pattern}
             onChange={(e) => setPattern(e.target.value)}
-            placeholder={literal ? "assets/file [1].psd" : "*.psd or assets/**/*.bin"}
+            placeholder={
+              literal ? t("lfs.track.literalPlaceholder") : t("lfs.track.globPlaceholder")
+            }
             className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
           />
           {!literal && (
@@ -385,7 +414,7 @@ export function TrackPatternDialog({
               onChange={(e) => setLiteral(e.target.checked)}
               className="accent-accent"
             />
-            Literal filename (--filename)
+            {t("lfs.track.literalCheckbox")}
           </label>
           <label className="inline-flex items-center gap-1.5 text-text">
             <input
@@ -394,7 +423,7 @@ export function TrackPatternDialog({
               onChange={(e) => setLockable(e.target.checked)}
               className="accent-accent"
             />
-            Mark lockable
+            {t("lfs.track.lockableCheckbox")}
           </label>
         </div>
 
@@ -409,7 +438,7 @@ export function TrackPatternDialog({
         {loading && (
           <div className="flex items-center gap-2 text-text-muted">
             <Loader2 size={13} className="animate-spin text-accent-icon" />
-            Computing .gitattributes preview…
+            {t("lfs.track.computingPreview")}
           </div>
         )}
 
@@ -426,7 +455,7 @@ export function TrackPatternDialog({
             {preview.diffPreview && (
               <div>
                 <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
-                  Change to {preview.targetFile}
+                  {t("lfs.track.changeToFile", { file: preview.targetFile })}
                 </p>
                 <pre className="overflow-x-auto rounded border border-border bg-surface p-2 font-mono text-caption text-success-text">
                   {preview.diffPreview}
@@ -444,7 +473,7 @@ export function TrackPatternDialog({
             ))}
             {preview.affectedTrackedCount > 0 && (
               <p className="text-caption text-text-muted">
-                Matching already-tracked files: {preview.affectedTrackedCount}
+                {t("lfs.track.affectedTracked", { count: preview.affectedTrackedCount })}
               </p>
             )}
           </div>
@@ -465,6 +494,7 @@ export function UntrackPatternDialog({
   onClose: () => void;
   onUntracked: () => void;
 }) {
+  const { t } = useI18n();
   const [preview, setPreview] = useState<LfsRulePreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -505,7 +535,7 @@ export function UntrackPatternDialog({
 
   return (
     <ModalFrame
-      title={`Untrack "${pattern}"`}
+      title={t("lfs.untrack.title", { pattern })}
       onClose={onClose}
       footer={
         <>
@@ -514,7 +544,7 @@ export function UntrackPatternDialog({
             onClick={onClose}
             className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -523,7 +553,7 @@ export function UntrackPatternDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-danger-solid px-3 py-1.5 text-xs font-semibold text-danger-fg hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
-            Remove LFS Rule
+            {t("lfs.untrack.submit")}
           </button>
         </>
       }
@@ -532,7 +562,7 @@ export function UntrackPatternDialog({
         {loading && (
           <div className="flex items-center gap-2 text-text-muted">
             <Loader2 size={13} className="animate-spin text-accent-icon" />
-            Checking affected attributes…
+            {t("lfs.untrack.checking")}
           </div>
         )}
         {error && (
@@ -566,7 +596,9 @@ export function UntrackPatternDialog({
             ))}
             {preview.otherCoveringRules.length > 0 && (
               <div className="rounded border border-border bg-surface p-2 text-caption">
-                <p className="mb-1 font-semibold text-text-secondary">Other LFS rules present:</p>
+                <p className="mb-1 font-semibold text-text-secondary">
+                  {t("lfs.untrack.otherRules")}
+                </p>
                 <ul className="space-y-0.5 font-mono text-micro text-text-muted">
                   {preview.otherCoveringRules.slice(0, 8).map((r) => (
                     <li key={r} className="truncate">
@@ -594,6 +626,7 @@ export function RenormalizeDialog({
   onClose: () => void;
   onDone: (message: string, ok: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<string[]>(paths);
   const [preview, setPreview] = useState<LfsRenormalizePreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -642,7 +675,7 @@ export function RenormalizeDialog({
 
   return (
     <ModalFrame
-      title="Renormalize Tracked Files into Git LFS"
+      title={t("lfs.renormalize.title")}
       maxWidth="max-w-xl"
       onClose={onClose}
       footer={
@@ -652,7 +685,7 @@ export function RenormalizeDialog({
             onClick={onClose}
             className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -661,21 +694,19 @@ export function RenormalizeDialog({
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
             {submitting && <Loader2 size={13} className="animate-spin" />}
-            Renormalize {preview?.eligibleCount ?? 0} File(s)
+            {t("lfs.renormalize.submit", { count: preview?.eligibleCount ?? 0 })}
           </button>
         </>
       }
     >
       <div className="space-y-3">
         <p className="text-text-secondary">
-          Runs <code className="rounded bg-surface-subtle px-1 font-mono text-accent-text">git add --renormalize -- &lt;paths&gt;</code>{" "}
-          only for the selected files. It stages LFS pointers in the index without auto-committing
-          or rewriting history.
+          {t("lfs.renormalize.description")}
         </p>
         {loading && (
           <div className="flex items-center gap-2 text-text-muted">
             <Loader2 size={13} className="animate-spin text-accent-icon" />
-            Inspecting selected files and index staging state…
+            {t("lfs.renormalize.inspecting")}
           </div>
         )}
         {error && (
@@ -713,7 +744,7 @@ export function RenormalizeDialog({
                     <div className="flex items-center gap-2">
                       <span className="truncate font-mono text-text">{file.path}</span>
                       <span className="shrink-0 text-micro text-text-faint">
-                        {formatLfsBytes(file.worktreeSize)}
+                        {localizedBytes(file.worktreeSize, t)}
                       </span>
                       {file.eligible ? (
                         <CheckCircle2 size={12} className="shrink-0 text-success-icon" />
@@ -748,12 +779,13 @@ export function LfsFetchDialog({
   onClose: () => void;
   onConfirm: (remote: string, reference: string | null) => void;
 }) {
+  const { t } = useI18n();
   const [remote, setRemote] = useState(defaultRemote);
   const [reference, setReference] = useState(defaultRef ?? "");
 
   return (
     <ModalFrame
-      title="Git LFS Fetch"
+      title={t("lfs.fetch.title")}
       onClose={onClose}
       footer={
         <>
@@ -762,7 +794,7 @@ export function LfsFetchDialog({
             onClick={onClose}
             className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -770,23 +802,23 @@ export function LfsFetchDialog({
             onClick={() => onConfirm(remote, reference.trim() || null)}
             className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:bg-surface-subtle disabled:text-text-disabled"
           >
-            Fetch Objects
+            {t("lfs.fetch.submit")}
           </button>
         </>
       }
     >
       <div className="space-y-3">
         <p className="text-text-secondary">
-          Downloads Git LFS objects into the local cache only. The working tree is not modified.
+          {t("lfs.fetch.description")}
         </p>
         <div>
-          <label className="mb-1 block text-caption text-text-muted">Remote</label>
+          <label className="mb-1 block text-caption text-text-muted">{t("sync.remote")}</label>
           <select
             value={remote}
             onChange={(e) => setRemote(e.target.value)}
             className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 text-xs text-text"
           >
-            {remotes.length === 0 && <option value="">No remotes configured</option>}
+            {remotes.length === 0 && <option value="">{t("lfs.fetch.noRemotes")}</option>}
             {remotes.map((r) => (
               <option key={r.name} value={r.name}>
                 {r.name}
@@ -796,13 +828,13 @@ export function LfsFetchDialog({
         </div>
         <div>
           <label className="mb-1 block text-caption text-text-muted">
-            Branch / ref (optional — defaults to current HEAD)
+            {t("lfs.fetch.refLabel")}
           </label>
           <input
             type="text"
             value={reference}
             onChange={(e) => setReference(e.target.value)}
-            placeholder="HEAD or branch name"
+            placeholder={t("lfs.fetch.refPlaceholder")}
             className="w-full rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 font-mono text-xs text-text"
           />
         </div>
@@ -824,6 +856,7 @@ export function LfsPullDialog({
   onClose: () => void;
   onConfirm: (remote: string, snapshotId: string) => void;
 }) {
+  const { t } = useI18n();
   const [remote, setRemote] = useState(defaultRemote);
   const [preview, setPreview] = useState<LfsPullPreview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -852,7 +885,7 @@ export function LfsPullDialog({
 
   return (
     <ModalFrame
-      title="Git LFS Pull (Fetch & Checkout)"
+      title={t("lfs.pull.title")}
       onClose={onClose}
       footer={
         <>
@@ -861,7 +894,7 @@ export function LfsPullDialog({
             onClick={onClose}
             className="rounded-md border border-border-strong bg-control-bg px-3 py-1.5 text-xs text-text hover:bg-control-hover"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -869,19 +902,17 @@ export function LfsPullDialog({
             onClick={() => preview && onConfirm(remote, preview.snapshotId)}
             className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
           >
-            Pull LFS Objects
+            {t("lfs.action.pull")}
           </button>
         </>
       }
     >
       <div className="space-y-3">
         <p className="text-text-secondary">
-          Fetches missing Git LFS objects for the current HEAD and checks out safe pointer files
-          without running <code className="font-mono text-text">git pull</code> or moving HEAD.
-          Modified and deleted files are protected.
+          {t("lfs.pull.description")}
         </p>
         <div>
-          <label className="mb-1 block text-caption text-text-muted">Remote</label>
+          <label className="mb-1 block text-caption text-text-muted">{t("sync.remote")}</label>
           <select
             value={remote}
             onChange={(e) => setRemote(e.target.value)}
@@ -897,7 +928,7 @@ export function LfsPullDialog({
         {loading && (
           <div className="flex items-center gap-2 text-text-muted">
             <Loader2 size={13} className="animate-spin text-accent-icon" />
-            Checking working tree safety and missing objects…
+            {t("lfs.pull.checking")}
           </div>
         )}
         {error && (
@@ -908,19 +939,19 @@ export function LfsPullDialog({
         {preview && !loading && (
           <div className="space-y-2 text-caption">
             <dl className="grid grid-cols-[140px_1fr] gap-y-1">
-              <dt className="text-text-faint">Endpoint</dt>
+              <dt className="text-text-faint">{t("lfs.manager.endpoint")}</dt>
               <dd className="break-all font-mono text-text">
                 {preview.endpointDisplay ?? "—"}
               </dd>
-              <dt className="text-text-faint">Proxy policy</dt>
+              <dt className="text-text-faint">{t("lfs.pull.proxyPolicy")}</dt>
               <dd className="text-text">{preview.proxyInfo.source}</dd>
-              <dt className="text-text-faint">Eligible pointer files</dt>
+              <dt className="text-text-faint">{t("lfs.pull.eligiblePointers")}</dt>
               <dd className="text-success-text">{preview.eligiblePaths.length}</dd>
-              <dt className="text-text-faint">Missing from cache</dt>
+              <dt className="text-text-faint">{t("lfs.pull.missingCache")}</dt>
               <dd className="text-warning-text">{preview.missingCachePaths.length}</dd>
-              <dt className="text-text-faint">Protected (modified)</dt>
+              <dt className="text-text-faint">{t("lfs.pull.protectedModified")}</dt>
               <dd className="text-text-secondary">{preview.protectedModifiedPaths.length}</dd>
-              <dt className="text-text-faint">Protected (deleted)</dt>
+              <dt className="text-text-faint">{t("lfs.pull.protectedDeleted")}</dt>
               <dd className="text-text-secondary">{preview.protectedDeletedPaths.length}</dd>
             </dl>
             {preview.blockReason && (

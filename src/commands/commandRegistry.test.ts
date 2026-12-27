@@ -114,6 +114,23 @@ describe("commandRegistry and contextual dispatcher", () => {
     const ids = COMMAND_DEFINITIONS.map((def) => def.id);
     expect(new Set(ids).size).toBe(ids.length);
 
+    // Verify all 7 M3 Parts 8–10 settings/language/git/diagnostics/updates palette commands exist
+    for (const id of [
+      "app.openLanguageSettings",
+      "app.languageSystem",
+      "app.languageEnglish",
+      "app.languageZhCn",
+      "app.openGitSettings",
+      "app.openDiagnostics",
+      "app.checkForUpdates",
+    ] as const) {
+      const def = COMMAND_DEFINITIONS.find((item) => item.id === id);
+      expect(def, `missing definition for ${id}`).toBeDefined();
+      expect(def?.defaultShortcut).toBeNull();
+      expect(def?.showInPalette).toBe(true);
+      expect(def?.contexts).toEqual(["global"]);
+    }
+
     const defaults = computeEffectiveShortcuts(defaultShortcutSettings());
     expect(detectAllBindingConflicts(COMMAND_DEFINITIONS, defaults, false).size).toBe(0);
     expect(detectAllBindingConflicts(COMMAND_DEFINITIONS, defaults, true).size).toBe(0);

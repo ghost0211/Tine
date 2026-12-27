@@ -7,6 +7,7 @@ import {
   Minus,
   Plus,
 } from "lucide-react";
+import { useI18n } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import {
   formatSubmoduleOid,
@@ -32,6 +33,7 @@ export function SubmoduleChangeView({
   onUnstage: () => void;
   onOpenRepoPath?: (path: string) => void;
 }) {
+  const { t } = useI18n();
   const {
     data: detail,
     isLoading,
@@ -72,10 +74,10 @@ export function SubmoduleChangeView({
         <div className="flex min-w-0 items-center gap-2">
           <FolderGit2 className="h-4 w-4 shrink-0 text-info-icon" />
           <span className="truncate font-mono font-semibold text-text-strong" title={entry.path}>
-            Submodule: {entry.path}
+            {t("changes.submodule.title", { path: entry.path })}
           </span>
           <span className="shrink-0 rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-micro text-info-text">
-            gitlink 160000
+            {t("changes.submodule.gitlinkBadge")}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -84,13 +86,13 @@ export function SubmoduleChangeView({
             disabled={!sub?.actions.openInTab.enabled || !onOpenRepoPath}
             title={
               sub?.actions.openInTab.reason ??
-              "Open submodule in a new repository tab"
+              t("changes.submodule.openInTabTooltip")
             }
             onClick={() => void openSubmoduleTab()}
             className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1 text-caption text-text-strong hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ExternalLink className="h-3 w-3" />
-            Open in New Tab
+            {t("common.openInNewTab")}
           </button>
           {section === "staged" ? (
             <button
@@ -100,7 +102,7 @@ export function SubmoduleChangeView({
               className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2.5 py-1 text-caption text-text-strong hover:bg-control-hover disabled:opacity-40"
             >
               <Minus className="h-3 w-3" />
-              Unstage Pointer
+              {t("changes.submodule.unstagePointer")}
             </button>
           ) : (
             <button
@@ -110,7 +112,7 @@ export function SubmoduleChangeView({
               className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-2.5 py-1 text-caption font-medium text-accent-text hover:opacity-90 disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
-              Stage Pointer
+              {t("changes.submodule.stagePointer")}
             </button>
           )}
         </div>
@@ -120,7 +122,7 @@ export function SubmoduleChangeView({
         {isLoading && (
           <div className="flex items-center gap-2 text-text-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent-icon" />
-            Loading submodule pointer summary…
+            {t("changes.submodule.loading")}
           </div>
         )}
         {error && (
@@ -133,23 +135,23 @@ export function SubmoduleChangeView({
         <section className="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-lg border border-border bg-panel p-3">
             <p className="text-micro font-medium text-text-muted uppercase">
-              Recorded (HEAD)
+              {t("changes.submodule.recordedHead")}
             </p>
-            <p className="mt-1 font-mono text-sm text-text-strong" title={recordedOid ?? "None"}>
+            <p className="mt-1 font-mono text-sm text-text-strong" title={recordedOid ?? t("common.none")}>
               {formatSubmoduleOid(recordedOid)}
             </p>
           </div>
           <div className="rounded-lg border border-border bg-panel p-3">
             <p className="text-micro font-medium text-text-muted uppercase">
-              Staged (Index)
+              {t("changes.submodule.stagedIndex")}
             </p>
-            <p className="mt-1 font-mono text-sm text-accent-text" title={stagedOid ?? "None"}>
+            <p className="mt-1 font-mono text-sm text-accent-text" title={stagedOid ?? t("common.none")}>
               {formatSubmoduleOid(stagedOid)}
             </p>
           </div>
           <div className="rounded-lg border border-border bg-panel p-3">
             <p className="text-micro font-medium text-text-muted uppercase">
-              Current (Submodule HEAD)
+              {t("changes.submodule.currentHead")}
             </p>
             <p
               className={`mt-1 font-mono text-sm ${
@@ -157,7 +159,7 @@ export function SubmoduleChangeView({
                   ? "text-warning-text"
                   : "text-text-strong"
               }`}
-              title={currentOid ?? "None"}
+              title={currentOid ?? t("common.none")}
             >
               {formatSubmoduleOid(currentOid)}
             </p>
@@ -167,26 +169,26 @@ export function SubmoduleChangeView({
         <section className="max-w-2xl space-y-1.5 rounded-lg border border-border bg-panel p-4">
           <div className="grid grid-cols-2 gap-y-1.5 sm:grid-cols-3">
             <div>
-              <span className="text-text-muted">Commit changed:</span>{" "}
+              <span className="text-text-muted">{t("changes.submodule.commitChanged")}</span>{" "}
               <strong className={commitChanged ? "text-warning-text" : "text-text-strong"}>
-                {commitChanged ? "Yes" : "No"}
+                {commitChanged ? t("common.yes") : t("common.no")}
               </strong>
             </div>
             <div>
-              <span className="text-text-muted">Modified content:</span>{" "}
+              <span className="text-text-muted">{t("changes.submodule.modifiedContent")}</span>{" "}
               <strong className={modifiedContent ? "text-warning-text" : "text-text-strong"}>
-                {modifiedContent ? "Yes" : "No"}
+                {modifiedContent ? t("common.yes") : t("common.no")}
               </strong>
             </div>
             <div>
-              <span className="text-text-muted">Untracked content:</span>{" "}
+              <span className="text-text-muted">{t("changes.submodule.untrackedContent")}</span>{" "}
               <strong className={untrackedContent ? "text-warning-text" : "text-text-strong"}>
-                {untrackedContent ? "Yes" : "No"}
+                {untrackedContent ? t("common.yes") : t("common.no")}
               </strong>
             </div>
           </div>
           <p className="pt-2 text-caption leading-5 text-text-muted">
-            Submodule entries track a single commit pointer (gitlink). Staging or unstaging updates only the pointer in the parent repository — it never stages or commits files inside the submodule. Line/hunk staging and ordinary file discard are disabled to protect submodule data.
+            {t("changes.submodule.explanation")}
           </p>
         </section>
       </div>

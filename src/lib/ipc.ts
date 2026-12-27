@@ -1,10 +1,24 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
   AppSettingsState,
   AppearanceSettings,
+  DiagnosticsInfo,
+  DiffSettings,
+  ExportDiagnosticBundleResult,
+  GeneralSettings,
+  GitPathValidation,
+  GitSettings,
+  GlobalGitIdentity,
+  LanguageSettings,
   ShortcutSettings,
+  UpdateChannel,
+  UpdateCheckResult,
+  UpdateInstallResult,
+  UpdateProgressEvent,
+  UpdaterConfigStatus,
+  UpdateSettings,
   BlameRequest,
   BlameResult,
   CommandLogEntry,
@@ -169,8 +183,50 @@ export const ipc = {
     return typeof selected === "string" ? selected : null;
   },
 
-  detectGitEnv: (customPath?: string): Promise<GitEnvironment> =>
+  pickFile: async (options?: {
+    title?: string;
+    defaultPath?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }): Promise<string | null> => {
+    ensureTauriRuntime();
+    const selected = await openDialog({
+      directory: false,
+      multiple: false,
+      title: options?.title,
+      defaultPath: options?.defaultPath,
+      filters: options?.filters,
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  saveFile: async (options?: {
+    title?: string;
+    defaultPath?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }): Promise<string | null> => {
+    ensureTauriRuntime();
+    const selected = await saveDialog({
+      title: options?.title,
+      defaultPath: options?.defaultPath,
+      filters: options?.filters,
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  detectGitEnv: (customPath?: string | null): Promise<GitEnvironment> =>
     call<GitEnvironment>("detect_git_env", { customPath: customPath ?? null }),
+
+  validateGitPath: (path: string): Promise<GitPathValidation> =>
+    call<GitPathValidation>("validate_git_path", { path }),
+
+  getGlobalGitIdentity: (): Promise<GlobalGitIdentity> =>
+    call<GlobalGitIdentity>("get_global_git_identity"),
+
+  setGlobalGitIdentity: (
+    name: string,
+    email: string,
+  ): Promise<GlobalGitIdentity> =>
+    call<GlobalGitIdentity>("set_global_git_identity", { name, email }),
 
   openRepo: (path: string): Promise<OpenedRepo> =>
     call<OpenedRepo>("open_repo", { path }),
@@ -248,8 +304,18 @@ export const ipc = {
     repoId: string,
     target: DiffTarget,
     forceLarge = false,
+    options?: {
+      contextLines?: number | null;
+      ignoreWhitespace?: boolean | null;
+    },
   ): Promise<FileDiff> =>
-    call<FileDiff>("get_file_diff", { repoId, target, forceLarge }),
+    call<FileDiff>("get_file_diff", {
+      repoId,
+      target,
+      forceLarge,
+      contextLines: options?.contextLines ?? null,
+      ignoreWhitespace: options?.ignoreWhitespace ?? null,
+    }),
 
   getCommitDetail: (repoId: string, oid: string): Promise<CommitDetail> =>
     call<CommitDetail>("get_commit_detail", { repoId, oid }),
@@ -317,14 +383,36 @@ export const ipc = {
       snapshotId,
     }),
 
-  stageFiles: (repoId: string, paths: string[], expectedPatchId?: string | null, untracked = false): Promise<void> =>
-    call<void>("stage_files", { repoId, paths, expectedPatchId, untracked }),
+  stageFiles: (
+    repoId: string,
+    paths: string[],
+    expectedPatchId?: string | null,
+    untracked = false,
+    contextLines?: number | null,
+  ): Promise<void> =>
+    call<void>("stage_files", {
+      repoId,
+      paths,
+      expectedPatchId,
+      untracked,
+      contextLines: contextLines ?? null,
+    }),
 
   stageAll: (repoId: string): Promise<void> =>
     call<void>("stage_all", { repoId }),
 
-  unstageFiles: (repoId: string, paths: string[], expectedPatchId?: string | null): Promise<void> =>
-    call<void>("unstage_files", { repoId, paths, expectedPatchId }),
+  unstageFiles: (
+    repoId: string,
+    paths: string[],
+    expectedPatchId?: string | null,
+    contextLines?: number | null,
+  ): Promise<void> =>
+    call<void>("unstage_files", {
+      repoId,
+      paths,
+      expectedPatchId,
+      contextLines: contextLines ?? null,
+    }),
 
   unstageAll: (repoId: string): Promise<void> =>
     call<void>("unstage_all", { repoId }),
@@ -998,6 +1086,116 @@ export const ipc = {
       clientSeq: clientSeq ?? null,
     }),
 
+  updateLanguageSettings: (
+    language: Pick<LanguageSettings, "locale">,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_language_settings", {
+      language: { locale: language.locale },
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetLanguageSettings: (clientSeq?: number): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_language_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
+  updateGeneralSettings: (
+    general: Pick<GeneralSettings, "confirmBeforeDiscard">,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_general_settings", {
+      general: { confirmBeforeDiscard: general.confirmBeforeDiscard },
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetGeneralSettings: (clientSeq?: number): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_general_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
+  updateGitSettings: (
+    git: Pick<GitSettings, "customGitPath">,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_git_settings", {
+      git: { customGitPath: git.customGitPath },
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetGitSettings: (clientSeq?: number): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_git_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
+  updateDiffSettings: (
+    diff: Pick<DiffSettings, "contextLines" | "ignoreWhitespace" | "wordWrap">,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_diff_settings", {
+      diff: {
+        contextLines: diff.contextLines,
+        ignoreWhitespace: diff.ignoreWhitespace,
+        wordWrap: diff.wordWrap,
+      },
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetDiffSettings: (clientSeq?: number): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_diff_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
+  updateUpdatesSettings: (
+    updates: Pick<UpdateSettings, "autoCheck" | "channel" | "skippedVersion">,
+    clientSeq?: number,
+  ): Promise<AppSettingsState> =>
+    call<AppSettingsState>("update_updates_settings", {
+      updates: {
+        autoCheck: updates.autoCheck,
+        channel: updates.channel,
+        skippedVersion: updates.skippedVersion,
+      },
+      clientSeq: clientSeq ?? null,
+    }),
+
+  resetUpdatesSettings: (clientSeq?: number): Promise<AppSettingsState> =>
+    call<AppSettingsState>("reset_updates_settings", {
+      clientSeq: clientSeq ?? null,
+    }),
+
   syncWindowTheme: (theme: ThemeMode): Promise<WindowThemeSyncResult> =>
     call<WindowThemeSyncResult>("sync_window_theme", { theme }),
+
+  getDiagnosticsInfo: (): Promise<DiagnosticsInfo> =>
+    call<DiagnosticsInfo>("get_diagnostics_info"),
+
+  openLogDirectory: (): Promise<void> => call<void>("open_log_directory"),
+
+  exportDiagnosticBundle: (
+    destinationPath: string,
+  ): Promise<ExportDiagnosticBundleResult> =>
+    call<ExportDiagnosticBundleResult>("export_diagnostic_bundle", {
+      destinationPath,
+    }),
+
+  getUpdaterConfigStatus: (): Promise<UpdaterConfigStatus> =>
+    call<UpdaterConfigStatus>("get_updater_config_status"),
+
+  checkForUpdates: (
+    channel?: UpdateChannel | null,
+  ): Promise<UpdateCheckResult> =>
+    call<UpdateCheckResult>("check_for_updates", {
+      channel: channel ?? null,
+    }),
+
+  downloadAndInstallUpdate: (
+    onProgress: (event: UpdateProgressEvent) => void,
+  ): Promise<UpdateInstallResult> => {
+    const channel = new Channel<UpdateProgressEvent>();
+    channel.onmessage = onProgress;
+    return call<UpdateInstallResult>("download_and_install_update", {
+      onProgress: channel,
+    });
+  },
 };

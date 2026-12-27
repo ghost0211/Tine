@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n, type TranslateFn } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import { lfsFileRowHeight } from "@/lib/layoutMetrics";
 import {
@@ -30,10 +31,7 @@ import {
   lfsDetailQueryKey,
   lfsEnvQueryKey,
   lfsFilesQueryKey,
-  lfsHookStateLabel,
-  lfsRuleSourceLabel,
   lfsRulesQueryKey,
-  lfsScopeLabel,
   lfsStatusMeta,
   redactLfsDiagnostic,
   type LfsFileFilter,
@@ -41,7 +39,11 @@ import {
 import { refreshRelatedWorktrees } from "@/lib/repoRefresh";
 import type {
   LfsCheckoutMode,
+  LfsConfigScope,
+  LfsFileStatus,
+  LfsHookState,
   LfsProgress,
+  LfsRuleSource,
   LfsTransferOutcome,
   OpenedRepo,
 } from "@/lib/types";
@@ -57,6 +59,89 @@ import {
 } from "./LfsDialogs";
 
 type LfsTab = "overview" | "files" | "rules" | "activity";
+
+function localizedBytes(bytes: number | null | undefined, t: TranslateFn): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
+    return t("common.unknown");
+  }
+  return formatLfsBytes(bytes);
+}
+
+function localizedStatusLabel(status: LfsFileStatus, t: TranslateFn): string {
+  switch (status) {
+    case "checkedOut":
+      return t("lfs.status.checkedOut");
+    case "pointerOnly":
+      return t("lfs.status.pointerOnly");
+    case "missingObject":
+      return t("lfs.status.missingObject");
+    case "modified":
+      return t("lfs.status.modified");
+    case "deleted":
+      return t("lfs.status.deleted");
+    case "stagedNew":
+      return t("lfs.status.stagedNew");
+    case "untrackedNew":
+      return t("lfs.status.untrackedNew");
+    case "conflicted":
+      return t("lfs.status.conflicted");
+    case "invalidPointer":
+      return t("lfs.status.invalidPointer");
+    default:
+      return t("lfs.status.unknown");
+  }
+}
+
+function localizedScopeLabel(scope: LfsConfigScope, t: TranslateFn): string {
+  switch (scope) {
+    case "local":
+      return t("lfs.scope.local");
+    case "worktree":
+      return t("lfs.scope.worktree");
+    case "global":
+      return t("lfs.scope.global");
+    case "system":
+      return t("lfs.scope.system");
+    case "mixed":
+      return t("lfs.scope.mixed");
+    case "none":
+      return t("lfs.scope.none");
+    default:
+      return t("lfs.scope.unknown");
+  }
+}
+
+function localizedHookLabel(state: LfsHookState, t: TranslateFn): string {
+  switch (state) {
+    case "lfsManaged":
+      return t("lfs.hook.lfsManaged");
+    case "missing":
+      return t("lfs.hook.missing");
+    case "customHook":
+      return t("lfs.hook.customHook");
+    case "sharedHooksDir":
+      return t("lfs.hook.sharedHooksDir");
+    case "unreadable":
+      return t("lfs.hook.unreadable");
+    case "notApplicable":
+      return t("lfs.hook.notApplicable");
+  }
+}
+
+function localizedRuleSourceLabel(source: LfsRuleSource, t: TranslateFn): string {
+  switch (source) {
+    case "rootGitattributes":
+      return t("lfs.ruleSource.rootGitattributes");
+    case "subdirGitattributes":
+      return t("lfs.ruleSource.subdirGitattributes");
+    case "infoAttributes":
+      return t("lfs.ruleSource.infoAttributes");
+    case "globalAttributes":
+      return t("lfs.ruleSource.globalAttributes");
+    case "systemAttributes":
+      return t("lfs.ruleSource.systemAttributes");
+  }
+}
 
 interface ActiveTask {
   id: string;
@@ -89,6 +174,7 @@ export function LfsManagerDialog({
   onClose,
   onNotice,
 }: LfsManagerDialogProps) {
+  const { t } = useI18n();
   const { repoId, info } = repo;
   const queryClient = useQueryClient();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -196,8 +282,10 @@ export function LfsManagerDialog({
       await refreshAll();
       setLocalNotice({
         text: fresh.installed
-          ? `Detected Git LFS ${fresh.major ?? "?"}.${fresh.minor ?? "?"}.${fresh.patch ?? "?"}.`
-          : "Git LFS is not installed or unavailable on PATH.",
+          ? t("lfs.manager.detectedVersionNotice", {
+              version: `${fresh.major ?? "?"}.${fresh.minor ?? "?"}.${fresh.patch ?? "?"}`,
+            })
+          : t("lfs.manager.notFoundPathNotice"),
         tone: fresh.installed ? "success" : "warning",
       });
     } catch (err) {
@@ -221,7 +309,7 @@ export function LfsManagerDialog({
       progress: {
         taskId,
         stage: "preparing",
-        message: "Preparing Git LFS operation…",
+        message: t("lfs.manager.preparingOp"),
         filesDone: null,
         filesTotal: null,
         bytesDone: null,
@@ -292,7 +380,7 @@ export function LfsManagerDialog({
     if (paths.length === 0 || task) return;
     const remote = defaultRemote || null;
     if (mode === "fetchAndCheckout" && !remote) {
-      setLocalNotice({ text: "No remote configured for downloading LFS objects.", tone: "error" });
+      setLocalNotice({ text: t("lfs.manager.noRemoteError"), tone: "error" });
       return;
     }
     try {
@@ -305,15 +393,15 @@ export function LfsManagerDialog({
       );
       if (!preview.allowed) {
         setLocalNotice({
-          text: preview.blockReason ?? "Checkout cannot proceed safely.",
+          text: preview.blockReason ?? t("lfs.manager.checkoutBlocked"),
           tone: "error",
         });
         return;
       }
       await runTransfer(
         mode === "localOnly"
-          ? `Checkout local (${paths.length})`
-          : `Fetch & Checkout (${paths.length})`,
+          ? t("lfs.manager.checkoutLocalLabel", { count: paths.length })
+          : t("lfs.manager.fetchCheckoutLabel", { count: paths.length }),
         (taskId, onProgress) =>
           ipc.lfsCheckout(
             repoId,
@@ -337,7 +425,9 @@ export function LfsManagerDialog({
   const copyText = (text: string, label: string) => {
     void ipc
       .copyText(text)
-      .then(() => setLocalNotice({ text: `Copied ${label}.`, tone: "success" }))
+      .then(() =>
+        setLocalNotice({ text: t("lfs.manager.copiedNotice", { label }), tone: "success" }),
+      )
       .catch(() => {});
   };
 
@@ -366,7 +456,9 @@ export function LfsManagerDialog({
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <HardDrive size={16} className="shrink-0 text-accent-icon" />
-            <h2 className="truncate text-sm font-semibold text-text-strong">Git LFS — {info.name}</h2>
+            <h2 className="truncate text-sm font-semibold text-text-strong">
+              {t("lfs.manager.titleWithRepo", { name: info.name })}
+            </h2>
             {env?.versionRaw && (
               <span className="hidden rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-micro text-text-muted sm:inline">
                 {env.major}.{env.minor}.{env.patch}
@@ -380,13 +472,13 @@ export function LfsManagerDialog({
               className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text-secondary hover:bg-control-hover hover:text-text-strong"
             >
               <RefreshCw size={12} className={envQuery.isFetching ? "animate-spin text-accent-icon" : ""} />
-              Re-detect
+              {t("lfs.manager.redetectButton")}
             </button>
             <button
               type="button"
               disabled={Boolean(task)}
               onClick={onClose}
-              aria-label="Close Git LFS manager"
+              aria-label={t("lfs.manager.closeAria")}
               className="rounded p-1 text-text-muted hover:bg-hover hover:text-text-strong disabled:opacity-40"
             >
               <X size={16} />
@@ -398,10 +490,18 @@ export function LfsManagerDialog({
         <nav className="flex shrink-0 items-center gap-1 border-b border-border bg-chrome px-3 pt-1.5">
           {(
             [
-              ["overview", "Overview"],
-              ["files", `Files (${filesQuery.data?.totalCount ?? "…"})`],
-              ["rules", `Tracking Rules (${rulesQuery.data?.rules.length ?? "…"})`],
-              ["activity", `Activity${task ? " •" : ""}`],
+              ["overview", t("lfs.tab.overview")],
+              [
+                "files",
+                t("lfs.manager.tabFilesCount", { count: filesQuery.data?.totalCount ?? "…" }),
+              ],
+              [
+                "rules",
+                t("lfs.manager.tabRulesCount", {
+                  count: rulesQuery.data?.rules.length ?? "…",
+                }),
+              ],
+              ["activity", task ? t("lfs.manager.tabActivityActive") : t("lfs.tab.activity")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -432,7 +532,7 @@ export function LfsManagerDialog({
                 </span>
               </div>
               <p className="truncate text-caption text-text-secondary">
-                {task.stopping ? "Cancelling transfer…" : task.progress.message}
+                {task.stopping ? t("lfs.manager.cancellingTransfer") : task.progress.message}
               </p>
               {task.progress.percent !== null && (
                 <div className="mt-1 h-1 w-full overflow-hidden rounded bg-surface-subtle">
@@ -449,7 +549,7 @@ export function LfsManagerDialog({
               onClick={() => void cancelTask()}
               className="rounded border border-danger-border bg-danger-soft px-2.5 py-1 text-caption text-danger-text hover:bg-hover disabled:opacity-40"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         )}
@@ -471,7 +571,7 @@ export function LfsManagerDialog({
               onClick={() => setLocalNotice(null)}
               className="shrink-0 text-text-secondary hover:text-text-strong"
             >
-              Dismiss
+              {t("common.dismiss")}
             </button>
           </div>
         )}
@@ -483,7 +583,7 @@ export function LfsManagerDialog({
               {!env ? (
                 <div className="flex items-center gap-2 text-text-muted">
                   <Loader2 size={14} className="animate-spin text-accent-icon" />
-                  Inspecting Git LFS environment…
+                  {t("lfs.manager.inspectingEnv")}
                 </div>
               ) : (
                 <>
@@ -498,16 +598,16 @@ export function LfsManagerDialog({
                         )}
                         <h3 className="text-sm font-semibold text-text-strong">
                           {!env.installed
-                            ? "Git LFS is not installed"
+                            ? t("lfs.notInstalled")
                             : !env.supported
-                              ? "Git LFS version is unsupported"
+                              ? t("lfs.manager.statusUnsupported")
                               : env.configuredOk
-                                ? "Git LFS is configured and ready"
-                                : "Git LFS needs local setup"}
+                                ? t("lfs.manager.statusReady")
+                                : t("lfs.manager.statusNeedsSetup")}
                         </h3>
                       </div>
                       <p className="text-caption text-text-muted">
-                        {env.versionRaw ?? "git-lfs was not found on Git's PATH."}
+                        {env.versionRaw ?? t("lfs.manager.notFoundPathDesc")}
                       </p>
                       {env.autoInitBlockReason && env.installed && (
                         <p className="text-caption text-warning-text">{env.autoInitBlockReason}</p>
@@ -527,7 +627,9 @@ export function LfsManagerDialog({
                               : "rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:bg-accent-hover"
                           }
                         >
-                          {env.configuredOk ? "Re-run Local Setup…" : "Initialize Locally…"}
+                          {env.configuredOk
+                            ? t("lfs.manager.rerunSetup")
+                            : t("lfs.manager.initLocally")}
                         </button>
                       )}
                       {env.installed && env.canInitConfigOnly && !env.canAutoInitLocal && (
@@ -539,7 +641,7 @@ export function LfsManagerDialog({
                           }}
                           className="rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs text-warning-text hover:bg-hover"
                         >
-                          Configure Filters Only…
+                          {t("lfs.manager.configFiltersOnly")}
                         </button>
                       )}
                     </div>
@@ -549,8 +651,7 @@ export function LfsManagerDialog({
                   {!env.installed && (
                     <div className="space-y-2 rounded-lg border border-warning-border bg-warning-soft p-3.5 text-caption">
                       <p className="font-semibold text-warning-text">
-                        Git LFS is an optional external dependency. Regular Git workflows remain
-                        available without it.
+                        {t("lfs.manager.optionalNote")}
                       </p>
                       <dl className="grid grid-cols-[72px_1fr] gap-y-1 text-text-secondary">
                         <dt className="text-text-muted">Windows</dt>
@@ -568,14 +669,21 @@ export function LfsManagerDialog({
                           className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-2 py-1 text-info-text hover:bg-control-hover"
                         >
                           <ExternalLink size={12} />
-                          Official page ({env.installGuidance.officialUrl})
+                          {t("lfs.manager.officialPage", {
+                            url: env.installGuidance.officialUrl,
+                          })}
                         </a>
                         <button
                           type="button"
-                          onClick={() => copyText(env.installGuidance.officialUrl, "official URL")}
+                          onClick={() =>
+                            copyText(
+                              env.installGuidance.officialUrl,
+                              t("lfs.manager.copyLabelOfficialUrl"),
+                            )
+                          }
                           className="rounded border border-border-strong bg-control-bg px-2 py-1 text-text-secondary hover:bg-control-hover hover:text-text-strong"
                         >
-                          Copy URL
+                          {t("lfs.manager.copyUrl")}
                         </button>
                       </div>
                     </div>
@@ -585,22 +693,22 @@ export function LfsManagerDialog({
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
                       <h4 className="text-caption font-semibold uppercase tracking-wide text-text-muted">
-                        Filters & Hooks
+                        {t("lfs.manager.filtersHooksHeading")}
                       </h4>
                       <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5 text-caption">
-                        <dt className="text-text-faint">Filter scope</dt>
-                        <dd className="text-text">{lfsScopeLabel(env.filterScope)}</dd>
-                        <dt className="text-text-faint">Filter clean</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.filterScope")}</dt>
+                        <dd className="text-text">{localizedScopeLabel(env.filterScope, t)}</dd>
+                        <dt className="text-text-faint">{t("lfs.manager.filterClean")}</dt>
                         <dd className="break-all font-mono text-text-secondary">
                           {env.filterClean ?? "—"}
                         </dd>
-                        <dt className="text-text-faint">Filter smudge</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.filterSmudge")}</dt>
                         <dd className="break-all font-mono text-text-secondary">
                           {env.filterSmudge ?? "—"}
                         </dd>
-                        <dt className="text-text-faint">Hook state</dt>
-                        <dd className="text-text">{lfsHookStateLabel(env.hookState)}</dd>
-                        <dt className="text-text-faint">pre-push path</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.hookState")}</dt>
+                        <dd className="text-text">{localizedHookLabel(env.hookState, t)}</dd>
+                        <dt className="text-text-faint">{t("lfs.manager.prePushPath")}</dt>
                         <dd className="break-all font-mono text-text-secondary">
                           {env.prePushHookPath ?? "—"}
                         </dd>
@@ -609,31 +717,33 @@ export function LfsManagerDialog({
 
                     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
                       <h4 className="text-caption font-semibold uppercase tracking-wide text-text-muted">
-                        Storage & Endpoint
+                        {t("lfs.manager.storageEndpointHeading")}
                       </h4>
                       <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5 text-caption">
-                        <dt className="text-text-faint">Endpoint</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.endpoint")}</dt>
                         <dd className="break-all font-mono text-text">
                           {env.defaultEndpoint?.endpointDisplay ?? "—"}
                         </dd>
-                        <dt className="text-text-faint">LFS storage</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.lfsStorage")}</dt>
                         <dd className="break-all font-mono text-text-secondary">
                           {env.lfsStorageDir ?? "—"}
                           {env.customStorageConfigured && (
                             <span className="ml-1 rounded border border-info-border bg-info-soft px-1 text-micro text-info-text">
-                              custom
+                              {t("lfs.manager.customBadge")}
                             </span>
                           )}
                         </dd>
-                        <dt className="text-text-faint">Objects dir</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.objectsDir")}</dt>
                         <dd className="break-all font-mono text-text-secondary">
                           {env.localMediaDir ?? "—"}
                         </dd>
-                        <dt className="text-text-faint">Tracking rules</dt>
-                        <dd className="text-text">{env.hasTrackRules ? "Present" : "None"}</dd>
-                        <dt className="text-text-faint">LFS pointers</dt>
+                        <dt className="text-text-faint">{t("lfs.manager.trackingRules")}</dt>
                         <dd className="text-text">
-                          {env.hasLfsPointers ? "Detected" : "None"}
+                          {env.hasTrackRules ? t("lfs.manager.present") : t("common.none")}
+                        </dd>
+                        <dt className="text-text-faint">{t("lfs.manager.lfsPointers")}</dt>
+                        <dd className="text-text">
+                          {env.hasLfsPointers ? t("lfs.manager.detected") : t("common.none")}
                         </dd>
                       </dl>
                     </div>
@@ -671,7 +781,7 @@ export function LfsManagerDialog({
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Filter by path or OID…"
+                      placeholder={t("lfs.manager.searchPlaceholder")}
                       className="w-full rounded border border-input-border bg-input-bg py-1 pr-2 pl-7 text-caption text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
                     />
                   </div>
@@ -680,44 +790,52 @@ export function LfsManagerDialog({
                     onChange={(e) => setFilter(e.target.value as LfsFileFilter)}
                     className="rounded border border-input-border bg-input-bg px-2 py-1 text-caption text-text"
                   >
-                    <option value="all">All ({allFiles.length})</option>
-                    <option value="checkedOut">Checked out</option>
-                    <option value="pointerOnly">Pointer (cached)</option>
-                    <option value="missingObject">Missing object</option>
-                    <option value="modified">Modified / New</option>
-                    <option value="deleted">Deleted</option>
-                    <option value="invalid">Invalid / Conflict</option>
+                    <option value="all">
+                      {t("lfs.manager.filterAll", { count: allFiles.length })}
+                    </option>
+                    <option value="checkedOut">{t("lfs.status.checkedOut")}</option>
+                    <option value="pointerOnly">{t("lfs.status.pointerOnly")}</option>
+                    <option value="missingObject">{t("lfs.status.missingObject")}</option>
+                    <option value="modified">{t("lfs.manager.filterModifiedNew")}</option>
+                    <option value="deleted">{t("lfs.status.deleted")}</option>
+                    <option value="invalid">{t("lfs.manager.filterInvalidConflict")}</option>
                   </select>
                   <button
                     type="button"
                     disabled={actionDisabled || !remotes.length}
                     onClick={() => setFetchOpen(true)}
-                    title={!env?.installed ? "Git LFS is not installed" : "Fetch LFS objects"}
+                    title={
+                      !env?.installed ? t("lfs.notInstalled") : t("lfs.manager.fetchTooltip")
+                    }
                     className="rounded border border-border-strong bg-control-bg px-2 py-1 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    Fetch…
+                    {t("lfs.manager.fetchButton")}
                   </button>
                   <button
                     type="button"
                     disabled={actionDisabled || !remotes.length || info.isBare}
                     onClick={() => setPullOpen(true)}
-                    title={!env?.installed ? "Git LFS is not installed" : "Pull LFS objects"}
+                    title={
+                      !env?.installed ? t("lfs.notInstalled") : t("lfs.manager.pullTooltip")
+                    }
                     className="rounded border border-accent-border bg-accent-soft px-2 py-1 text-caption text-accent-text hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    Pull…
+                    {t("lfs.manager.pullButton")}
                   </button>
                 </div>
 
                 {checkedPaths.length > 0 && (
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-info-border bg-info-soft px-2 py-1.5 text-caption">
-                    <span className="text-info-text">{checkedPaths.length} selected</span>
+                    <span className="text-info-text">
+                      {t("lfs.manager.selectedCount", { count: checkedPaths.length })}
+                    </span>
                     <button
                       type="button"
                       disabled={actionDisabled}
                       onClick={() => void runSelectedCheckout(checkedPaths, "localOnly")}
                       className="rounded border border-border-strong bg-control-bg px-2 py-0.5 text-text hover:bg-control-hover disabled:opacity-40"
                     >
-                      Checkout Local
+                      {t("lfs.manager.checkoutLocalButton")}
                     </button>
                     <button
                       type="button"
@@ -725,14 +843,14 @@ export function LfsManagerDialog({
                       onClick={() => void runSelectedCheckout(checkedPaths, "fetchAndCheckout")}
                       className="rounded border border-accent-border bg-accent-soft px-2 py-0.5 text-accent-text hover:bg-hover disabled:opacity-40"
                     >
-                      Fetch & Checkout
+                      {t("lfs.manager.fetchCheckoutButton")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setCheckedPaths([])}
                       className="ml-auto text-text-muted hover:text-text-strong"
                     >
-                      Clear
+                      {t("common.clear")}
                     </button>
                   </div>
                 )}
@@ -741,15 +859,15 @@ export function LfsManagerDialog({
                   {filesQuery.isLoading ? (
                     <div className="flex items-center justify-center gap-2 py-12 text-xs text-text-muted">
                       <Loader2 size={14} className="animate-spin text-accent-icon" />
-                      Loading LFS files…
+                      {t("lfs.manager.loadingFiles")}
                     </div>
                   ) : filteredFiles.length === 0 ? (
                     <div className="flex flex-col items-center justify-center gap-2 py-12 text-xs text-text-faint">
                       <HardDrive size={24} className="text-text-disabled" />
                       <p>
                         {allFiles.length === 0
-                          ? "No Git LFS files found in this repository."
-                          : "No LFS files match the current search or filter."}
+                          ? t("lfs.manager.noFilesRepo")
+                          : t("lfs.manager.noFilesMatch")}
                       </p>
                     </div>
                   ) : (
@@ -791,7 +909,7 @@ export function LfsManagerDialog({
                             />
                             <span
                               className={`shrink-0 rounded border px-1 py-0.5 font-mono text-micro font-bold ${meta.className}`}
-                              title={file.statusReason ?? meta.label}
+                              title={file.statusReason ?? localizedStatusLabel(file.status, t)}
                             >
                               {meta.shortLabel}
                             </span>
@@ -800,11 +918,11 @@ export function LfsManagerDialog({
                                 {file.path}
                               </p>
                               <p className="truncate font-mono text-micro text-text-faint">
-                                {formatShortLfsOid(file.oid)} · {formatLfsBytes(file.size)}
+                                {formatShortLfsOid(file.oid)} · {localizedBytes(file.size, t)}
                                 {file.downloaded === true
-                                  ? " · cached"
+                                  ? t("lfs.manager.cachedSuffix")
                                   : file.downloaded === false
-                                    ? " · not cached"
+                                    ? t("lfs.manager.notCachedSuffix")
                                     : ""}
                               </p>
                             </div>
@@ -821,15 +939,15 @@ export function LfsManagerDialog({
                 {!selectedPath ? (
                   <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-xs text-text-faint">
                     <Info size={20} className="text-text-disabled" />
-                    <p>Select an LFS file to inspect pointer metadata, cache state, and proxy info.</p>
+                    <p>{t("lfs.manager.selectFilePrompt")}</p>
                   </div>
                 ) : detailQuery.isLoading ? (
                   <div className="flex items-center gap-2 py-8 text-xs text-text-muted">
                     <Loader2 size={14} className="animate-spin text-accent-icon" />
-                    Loading details…
+                    {t("lfs.manager.loadingDetails")}
                   </div>
                 ) : !detail ? (
-                  <p className="text-xs text-danger-text">Could not load file details.</p>
+                  <p className="text-xs text-danger-text">{t("lfs.manager.detailLoadError")}</p>
                 ) : (
                   <div className="space-y-3 text-caption">
                     <div>
@@ -839,60 +957,68 @@ export function LfsManagerDialog({
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         <button
                           type="button"
-                          onClick={() => copyText(detail.entry.path, "path")}
+                          onClick={() =>
+                            copyText(detail.entry.path, t("lfs.manager.copyLabelPath"))
+                          }
                           className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
                         >
                           <Copy size={10} />
-                          Copy Path
+                          {t("common.copyPath")}
                         </button>
                         {detail.entry.oid && (
                           <button
                             type="button"
-                            onClick={() => copyText(detail.entry.oid!, "OID")}
+                            onClick={() =>
+                              copyText(detail.entry.oid!, t("lfs.manager.copyLabelOid"))
+                            }
                             className="inline-flex items-center gap-1 rounded border border-border-strong bg-control-bg px-1.5 py-0.5 text-micro text-text-secondary hover:bg-control-hover hover:text-text-strong"
                           >
                             <Copy size={10} />
-                            Copy OID
+                            {t("lfs.manager.copyOid")}
                           </button>
                         )}
                       </div>
                     </div>
 
                     <dl className="grid grid-cols-[90px_1fr] gap-x-2 gap-y-1">
-                      <dt className="text-text-faint">Status</dt>
-                      <dd className="text-text">{lfsStatusMeta(detail.entry.status).label}</dd>
-                      <dt className="text-text-faint">OID</dt>
+                      <dt className="text-text-faint">{t("lfs.manager.detailStatus")}</dt>
+                      <dd className="text-text">
+                        {localizedStatusLabel(detail.entry.status, t)}
+                      </dd>
+                      <dt className="text-text-faint">{t("lfs.manager.detailOid")}</dt>
                       <dd className="break-all font-mono text-micro text-text-secondary">
                         {detail.entry.oid ?? "—"}
                       </dd>
-                      <dt className="text-text-faint">Object size</dt>
-                      <dd className="text-text">{formatLfsBytes(detail.entry.size)}</dd>
-                      <dt className="text-text-faint">Local cache</dt>
+                      <dt className="text-text-faint">{t("lfs.manager.detailObjectSize")}</dt>
+                      <dd className="text-text">{localizedBytes(detail.entry.size, t)}</dd>
+                      <dt className="text-text-faint">{t("lfs.manager.detailLocalCache")}</dt>
                       <dd className={detail.localCachePresent ? "text-success-text" : "text-warning-text"}>
                         {detail.localCachePresent
-                          ? `Present (${formatLfsBytes(detail.localCacheSize)})`
-                          : "Missing"}
+                          ? t("lfs.manager.detailCachePresent", {
+                              size: localizedBytes(detail.localCacheSize, t),
+                            })
+                          : t("common.missing")}
                       </dd>
-                      <dt className="text-text-faint">HEAD / Index</dt>
+                      <dt className="text-text-faint">{t("lfs.manager.detailHeadIndex")}</dt>
                       <dd className="text-text-secondary">
                         {detail.headState.kind} / {detail.indexState.kind}
                       </dd>
-                      <dt className="text-text-faint">Worktree</dt>
+                      <dt className="text-text-faint">{t("lfs.manager.detailWorktree")}</dt>
                       <dd className="text-text-secondary">
-                        {detail.worktreeState.kind} ({formatLfsBytes(detail.worktreeState.size)})
+                        {detail.worktreeState.kind} ({localizedBytes(detail.worktreeState.size, t)})
                       </dd>
-                      <dt className="text-text-faint">Endpoint</dt>
+                      <dt className="text-text-faint">{t("lfs.manager.endpoint")}</dt>
                       <dd className="break-all font-mono text-micro text-text-secondary">
                         {detail.endpointDisplay ?? "—"}
                       </dd>
-                      <dt className="text-text-faint">Proxy</dt>
+                      <dt className="text-text-faint">{t("lfs.manager.detailProxy")}</dt>
                       <dd className="text-text-secondary">{detail.proxyInfo.source}</dd>
                     </dl>
 
                     {detail.effectiveAttributes.length > 0 && (
                       <div className="rounded border border-border bg-surface p-2">
                         <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
-                          Effective Attributes
+                          {t("lfs.manager.effectiveAttributes")}
                         </p>
                         <div className="flex flex-wrap gap-1 font-mono text-micro">
                           {detail.effectiveAttributes
@@ -912,7 +1038,7 @@ export function LfsManagerDialog({
                     {detail.rawPointer && (
                       <div>
                         <p className="mb-1 text-micro font-semibold uppercase text-text-muted">
-                          Pointer Content
+                          {t("lfs.manager.pointerContent")}
                         </p>
                         <pre className="max-h-32 overflow-auto rounded border border-border bg-surface p-2 font-mono text-micro text-info-text">
                           {detail.rawPointer}
@@ -926,13 +1052,13 @@ export function LfsManagerDialog({
                         disabled={!detail.entry.canCheckout || !detail.localCachePresent || Boolean(task)}
                         title={
                           detail.entry.checkoutDisabledReason ??
-                          (!detail.localCachePresent ? "Object missing from local cache" : "")
+                          (!detail.localCachePresent ? t("lfs.manager.objectMissingCache") : "")
                         }
                         onClick={() => void runSelectedCheckout([detail.entry.path], "localOnly")}
                         className="inline-flex items-center justify-center gap-1.5 rounded border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <FolderOpen size={12} />
-                        Checkout Local Object
+                        {t("lfs.manager.checkoutLocalObject")}
                       </button>
                       <button
                         type="button"
@@ -941,7 +1067,7 @@ export function LfsManagerDialog({
                         }
                         title={
                           detail.entry.checkoutDisabledReason ??
-                          (!defaultRemote ? "No remote configured" : "")
+                          (!defaultRemote ? t("lfs.manager.noRemoteConfigured") : "")
                         }
                         onClick={() =>
                           void runSelectedCheckout([detail.entry.path], "fetchAndCheckout")
@@ -949,7 +1075,7 @@ export function LfsManagerDialog({
                         className="inline-flex items-center justify-center gap-1.5 rounded bg-accent px-2.5 py-1.5 text-caption font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
                       >
                         <Download size={12} />
-                        Fetch & Checkout
+                        {t("lfs.manager.fetchCheckoutButton")}
                       </button>
                       <button
                         type="button"
@@ -963,7 +1089,7 @@ export function LfsManagerDialog({
                         className="inline-flex items-center justify-center gap-1.5 rounded border border-border-strong bg-control-bg px-2.5 py-1 text-caption text-text-secondary hover:bg-control-hover"
                       >
                         <History size={12} />
-                        Locate in Local Changes
+                        {t("lfs.manager.locateInChanges")}
                       </button>
                     </div>
                   </div>
@@ -976,9 +1102,7 @@ export function LfsManagerDialog({
             <div className="flex h-full flex-col overflow-hidden p-4 text-xs">
               <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
                 <p className="text-caption text-text-muted">
-                  Automatic edits apply only to root <code className="font-mono">.gitattributes</code>.
-                  Subdirectory, <code className="font-mono">info/attributes</code>, and global rules
-                  are shown read-only.
+                  {t("lfs.manager.rulesNote")}
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -988,7 +1112,7 @@ export function LfsManagerDialog({
                     className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-accent-fg hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled"
                   >
                     <Plus size={13} />
-                    Track Pattern…
+                    {t("lfs.manager.trackPatternButton")}
                   </button>
                 </div>
               </div>
@@ -996,7 +1120,7 @@ export function LfsManagerDialog({
               <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-surface">
                 {!rulesQuery.data || rulesQuery.data.rules.length === 0 ? (
                   <div className="py-12 text-center text-xs text-text-faint">
-                    No Git LFS tracking rules found in this repository.
+                    {t("lfs.manager.noRules")}
                   </div>
                 ) : (
                   <ul className="divide-y divide-border-subtle">
@@ -1010,26 +1134,29 @@ export function LfsManagerDialog({
                             <span className="font-mono text-xs text-text-strong">{rule.pattern}</span>
                             {rule.lockable && (
                               <span className="rounded border border-info-border bg-info-soft px-1 text-micro text-info-text">
-                                lockable
+                                {t("lfs.manager.badgeLockable")}
                               </span>
                             )}
                             {rule.isExcluded && (
                               <span className="rounded border border-warning-border bg-warning-soft px-1 text-micro text-warning-text">
-                                excluded
+                                {t("lfs.manager.badgeExcluded")}
                               </span>
                             )}
                             {!rule.editable && (
                               <span
                                 className="rounded border border-border-strong bg-surface-subtle px-1 text-micro text-text-muted"
-                                title={rule.readOnlyReason ?? "Read-only"}
+                                title={rule.readOnlyReason ?? t("common.readOnly")}
                               >
-                                read-only
+                                {t("lfs.manager.badgeReadOnly")}
                               </span>
                             )}
                           </div>
                           <p className="mt-0.5 truncate text-micro text-text-faint">
-                            {lfsRuleSourceLabel(rule.source)} · {rule.sourcePath}:{rule.lineNumber}
-                            {rule.parseError ? ` · Error: ${rule.parseError}` : ""}
+                            {localizedRuleSourceLabel(rule.source, t)} · {rule.sourcePath}:
+                            {rule.lineNumber}
+                            {rule.parseError
+                              ? t("lfs.manager.parseErrorSuffix", { error: rule.parseError })
+                              : ""}
                           </p>
                         </div>
                         <button
@@ -1037,7 +1164,9 @@ export function LfsManagerDialog({
                           disabled={!rule.editable || actionDisabled || rule.isExcluded}
                           title={
                             rule.readOnlyReason ??
-                            (!env?.installed ? "Git LFS is not installed" : "Remove tracking rule")
+                            (!env?.installed
+                              ? t("lfs.notInstalled")
+                              : t("lfs.manager.removeRuleTooltip"))
                           }
                           onClick={() => setUntrackPattern(rule.rawPattern)}
                           className="rounded border border-border-strong bg-control-bg p-1 text-text-muted hover:border-danger-border hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-35"
@@ -1057,7 +1186,7 @@ export function LfsManagerDialog({
               {activityLog.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-12 text-text-faint">
                   <Activity size={24} className="text-text-disabled" />
-                  <p>No Git LFS transfers run during this dialog session.</p>
+                  <p>{t("lfs.manager.noActivity")}</p>
                 </div>
               ) : (
                 activityLog.map((item) => (
@@ -1077,12 +1206,12 @@ export function LfsManagerDialog({
                         }`}
                       >
                         {item.outcome.succeeded
-                          ? "Succeeded"
+                          ? t("lfs.manager.activitySucceeded")
                           : item.outcome.cancelled
-                            ? "Cancelled"
+                            ? t("lfs.manager.activityCancelled")
                             : item.outcome.partial
-                              ? "Partial"
-                              : "Failed"}
+                              ? t("lfs.manager.activityPartial")
+                              : t("lfs.manager.activityFailed")}
                       </span>
                     </div>
                     <p className="mt-1 text-caption text-text-secondary">
@@ -1126,8 +1255,8 @@ export function LfsManagerDialog({
             setLocalNotice({
               text:
                 affected.length > 0
-                  ? `Rule added. ${affected.length} existing tracked file(s) can now be renormalized.`
-                  : "Git LFS tracking rule added to .gitattributes.",
+                  ? t("lfs.manager.ruleAddedRenormalize", { count: affected.length })
+                  : t("lfs.manager.ruleAddedNotice"),
               tone: "success",
             });
             if (affected.length > 0) {
@@ -1145,7 +1274,7 @@ export function LfsManagerDialog({
           onUntracked={() => {
             void refreshAll();
             setLocalNotice({
-              text: "Removed Git LFS tracking rule from root .gitattributes.",
+              text: t("lfs.manager.ruleRemovedNotice"),
               tone: "success",
             });
           }}
@@ -1173,8 +1302,11 @@ export function LfsManagerDialog({
           onConfirm={(remote, reference) => {
             setFetchOpen(false);
             setTab("activity");
-            void runTransfer(`Fetch (${remote}${reference ? ` · ${reference}` : ""})`, (id, cb) =>
-              ipc.lfsFetch(repoId, id, remote, reference, null, cb),
+            void runTransfer(
+              t("lfs.manager.fetchActivityLabel", {
+                target: `${remote}${reference ? ` · ${reference}` : ""}`,
+              }),
+              (id, cb) => ipc.lfsFetch(repoId, id, remote, reference, null, cb),
             );
           }}
         />
@@ -1189,8 +1321,9 @@ export function LfsManagerDialog({
           onConfirm={(remote, snapshotId) => {
             setPullOpen(false);
             setTab("activity");
-            void runTransfer(`Pull (${remote})`, (id, cb) =>
-              ipc.lfsPull(repoId, id, remote, null, null, snapshotId, cb),
+            void runTransfer(
+              t("lfs.manager.pullActivityLabel", { remote }),
+              (id, cb) => ipc.lfsPull(repoId, id, remote, null, null, snapshotId, cb),
             );
           }}
         />
