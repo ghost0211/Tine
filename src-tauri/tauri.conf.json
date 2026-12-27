@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Tine",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "io.github.ghost0211.tine",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -28,12 +28,63 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": false,
+    "publisher": "ghost0211",
+    "homepage": "https://github.com/ghost0211/Tine",
+    "category": "DeveloperTool",
+    "shortDescription": "Fast, lightweight, cross-platform Git desktop client",
+    "longDescription": "Tine is an open-source, cross-platform Git desktop client powered by Tauri 2, Rust (gix + git CLI), and React. Built for high-performance commit graphs, hunk/line-level staging, interactive rebase, 3-way conflict resolution, multi-repo workspaces, per-repo proxy, submodules, worktrees, and Git LFS.",
+    "copyright": "Copyright © 2026 ghost0211",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico",
       "icons/icon.png"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "priority": "optional",
+        "recommends": ["git", "git-lfs"]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "allowDowngrades": true,
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false,
+        "compression": "lzma",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      },
+      "wix": {
+        "upgradeCode": "e669d0a4-424b-506e-a6d3-58878cdbdd85",
+        "language": "en-US"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "hardenedRuntime": true
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/ghost0211/Tine/releases/latest/download/latest.json"
+      ],
+      "pubkey": ""
+    }
   }
 }

@@ -262,6 +262,10 @@ pub struct AppState {
     cancel_tasks: Mutex<HashMap<String, CancelTaskEntry>>,
     log_store: Arc<CommandLogStore>,
     git_executable: RwLock<PathBuf>,
+    config_dir: RwLock<Option<PathBuf>>,
+    log_dir: RwLock<Option<PathBuf>>,
+    file_logging_active: AtomicBool,
+    pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
     config_store: RwLock<Option<SharedConfigStore>>,
     settings_store: RwLock<Option<SharedSettingsStore>>,
     initial_os_theme: RwLock<Option<String>>,
@@ -377,6 +381,10 @@ impl AppState {
             cancel_tasks: Mutex::new(HashMap::new()),
             log_store: Arc::new(CommandLogStore::new()),
             git_executable: RwLock::new(PathBuf::from("git")),
+            config_dir: RwLock::new(None),
+            log_dir: RwLock::new(None),
+            file_logging_active: AtomicBool::new(false),
+            pending_update: Mutex::new(None),
             config_store: RwLock::new(None),
             settings_store: RwLock::new(None),
             initial_os_theme: RwLock::new(None),
@@ -385,8 +393,7 @@ impl AppState {
 
     pub fn with_config_dir(dir: PathBuf) -> Self {
         let state = Self::new();
-        state.set_config_store(Arc::new(ConfigStore::new(dir.clone())));
-        state.set_settings_store(Arc::new(SettingsStore::new(dir)));
+        state.init_config_store(dir);
         state
     }
 
@@ -397,8 +404,73 @@ impl AppState {
     }
 
     pub fn init_config_store(&self, dir: PathBuf) {
+        if let Ok(mut slot) = self.config_dir.write() {
+            *slot = Some(dir.clone());
+        }
         self.set_config_store(Arc::new(ConfigStore::new(dir.clone())));
         self.set_settings_store(Arc::new(SettingsStore::new(dir)));
+    }
+
+    pub fn config_dir(&self) -> Option<PathBuf> {
+        self.config_dir.read().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn set_log_state(&self, log_dir: Option<PathBuf>, active: bool) {
+        if let Ok(mut slot) = self.log_dir.write() {
+            *slot = log_dir;
+        }
+        self.file_logging_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn log_dir(&self) -> Option<PathBuf> {
+        self.log_dir.read().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn is_file_logging_active(&self) -> bool {
+        self.file_logging_active.load(Ordering::SeqCst)
+    }
+
+    pub fn open_repo_count(&self) -> usize {
+        self.repos
+            .read()
+            .map(|repos| repos.values().filter(|ctx| !ctx.is_closed()).count())
+            .unwrap_or(0)
+    }
+
+    pub fn set_pending_update(&self, update: tauri_plugin_updater::Update) {
+        if let Ok(mut slot) = self.pending_update.lock() {
+            *slot = Some(update);
+        }
+    }
+
+    pub fn take_pending_update(&self) -> Option<tauri_plugin_updater::Update> {
+        self.pending_update
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    pub fn clear_pending_update(&self) {
+        if let Ok(mut slot) = self.pending_update.lock() {
+            slot.take();
+        }
+    }
+
+    /// Detects Git honoring `custom_path` (if configured) and updates the active executable
+    /// in `AppState` whenever a supported Git binary is found.
+    pub async fn apply_configured_git_path(
+        &self,
+        custom_path: Option<&str>,
+    ) -> Result<tine_git::types::GitEnvironment> {
+        let custom_pb = custom_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let env = tine_git::cli::detect_git(custom_pb.as_deref()).await?;
+        if env.supported {
+            self.set_git_executable(PathBuf::from(&env.executable));
+        }
+        Ok(env)
     }
 
     pub fn set_settings_store(&self, store: SharedSettingsStore) {
@@ -2249,5 +2321,72 @@ mod tests {
         assert!(state.cancel_task_for_repo(&open_main.repo_id, "lfs-t1"));
         assert!(*rx_main.borrow());
         state.finish_task("lfs-t1");
+    }
+
+    #[tokio::test]
+    async fn app_state_applies_custom_git_path_live_and_tracks_diagnostics_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_dir = tmp.path().join("cfg");
+        let log_dir = tmp.path().join("logs");
+        let state = AppState::with_config_dir(cfg_dir.clone());
+        assert_eq!(state.config_dir().as_deref(), Some(cfg_dir.as_path()));
+        assert_eq!(state.open_repo_count(), 0);
+        assert!(!state.is_file_logging_active());
+
+        state.set_log_state(Some(log_dir.clone()), true);
+        assert_eq!(state.log_dir().as_deref(), Some(log_dir.as_path()));
+        assert!(state.is_file_logging_active());
+
+        // Auto-detect via PATH
+        let auto = state.apply_configured_git_path(None).await.unwrap();
+        assert!(auto.supported);
+        assert_eq!(auto.source, tine_git::types::GitExecutableSource::Path);
+        assert_eq!(state.runner().executable(), Path::new(&auto.executable));
+
+        // Live switch to a valid custom Git executable
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let custom_git = tmp.path().join("custom-git");
+            std::fs::write(&custom_git, "#!/bin/sh\necho 'git version 2.46.0'\n").unwrap();
+            let mut perms = std::fs::metadata(&custom_git).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&custom_git, perms).unwrap();
+
+            let custom_env = state
+                .apply_configured_git_path(Some(custom_git.to_str().unwrap()))
+                .await
+                .unwrap();
+            assert_eq!(
+                custom_env.source,
+                tine_git::types::GitExecutableSource::Custom
+            );
+            assert!(custom_env.supported);
+            assert!(custom_env.custom_path_error.is_none());
+            assert_eq!(
+                state.runner().executable(),
+                Path::new(&custom_env.executable)
+            );
+
+            // Reset to None switches back to system PATH live
+            let reset_env = state.apply_configured_git_path(None).await.unwrap();
+            assert_eq!(reset_env.source, tine_git::types::GitExecutableSource::Path);
+            assert_eq!(
+                state.runner().executable(),
+                Path::new(&reset_env.executable)
+            );
+
+            // Invalid custom path falls back gracefully to PATH and reports custom_path_error
+            let fallback_env = state
+                .apply_configured_git_path(Some(tmp.path().join("missing-git").to_str().unwrap()))
+                .await
+                .unwrap();
+            assert_eq!(
+                fallback_env.source,
+                tine_git::types::GitExecutableSource::Path
+            );
+            assert!(fallback_env.supported);
+            assert!(fallback_env.custom_path_error.is_some());
+        }
     }
 }

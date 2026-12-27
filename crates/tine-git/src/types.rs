@@ -4,6 +4,15 @@ pub const MIN_GIT_MAJOR: u32 = 2;
 pub const MIN_GIT_MINOR: u32 = 30;
 pub const MIN_GIT_VERSION_STR: &str = "2.30.0";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GitExecutableSource {
+    Custom,
+    #[default]
+    Path,
+    WindowsDefault,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitEnvironment {
@@ -14,6 +23,71 @@ pub struct GitEnvironment {
     pub patch: u32,
     pub supported: bool,
     pub min_supported: String,
+    #[serde(default)]
+    pub source: GitExecutableSource,
+    #[serde(default)]
+    pub custom_path: Option<String>,
+    #[serde(default)]
+    pub custom_path_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPathValidation {
+    pub valid: bool,
+    pub supported: bool,
+    pub input_path: String,
+    pub resolved_path: Option<String>,
+    pub version_raw: Option<String>,
+    pub major: Option<u32>,
+    pub minor: Option<u32>,
+    pub patch: Option<u32>,
+    pub min_supported: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalGitIdentity {
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
+pub const DEFAULT_DIFF_CONTEXT_LINES: u8 = 3;
+pub const MIN_DIFF_CONTEXT_LINES: u8 = 1;
+pub const MAX_DIFF_CONTEXT_LINES: u8 = 20;
+
+fn default_diff_context_lines() -> u8 {
+    DEFAULT_DIFF_CONTEXT_LINES
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffOptions {
+    #[serde(default = "default_diff_context_lines")]
+    pub context_lines: u8,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+}
+
+impl Default for DiffOptions {
+    fn default() -> Self {
+        Self {
+            context_lines: DEFAULT_DIFF_CONTEXT_LINES,
+            ignore_whitespace: false,
+        }
+    }
+}
+
+impl DiffOptions {
+    pub fn sanitized(context_lines: Option<u8>, ignore_whitespace: Option<bool>) -> Self {
+        Self {
+            context_lines: context_lines
+                .unwrap_or(DEFAULT_DIFF_CONTEXT_LINES)
+                .clamp(MIN_DIFF_CONTEXT_LINES, MAX_DIFF_CONTEXT_LINES),
+            ignore_whitespace: ignore_whitespace.unwrap_or(false),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +373,8 @@ pub struct FileDiff {
     pub raw_headers: Vec<String>,
     #[serde(default)]
     pub lfs_diff: Option<crate::lfs::types::LfsDiffMetadata>,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

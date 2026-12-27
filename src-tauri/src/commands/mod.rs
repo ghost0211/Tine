@@ -1,20 +1,26 @@
 pub mod commit_operation;
 pub mod config;
 pub mod conflict;
+pub mod diagnostics;
 pub mod history;
 pub mod lfs;
 pub mod rebase;
 pub mod settings;
 pub mod submodule;
+pub mod updater;
 pub mod worktree;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::State;
-use tine_git::cli::detect_git;
 use tine_git::cli::diff::{
-    get_commit_detail as cli_get_commit_detail, get_file_diff as cli_get_file_diff,
+    get_commit_detail as cli_get_commit_detail,
+    get_file_diff_with_options as cli_get_file_diff_with_options,
+};
+use tine_git::cli::identity::{
+    get_global_git_identity as cli_get_global_git_identity,
+    set_global_git_identity as cli_set_global_git_identity,
 };
 use tine_git::cli::refs::{self, RefAction, RemoteInfo};
 use tine_git::cli::status::get_status as cli_get_status;
@@ -23,10 +29,11 @@ use tine_git::cli::write::{
     stage_all as cli_stage_all, stage_files as cli_stage_files, unstage_all as cli_unstage_all,
     unstage_files as cli_unstage_files,
 };
+use tine_git::cli::{detect_git, validate_git_path as cli_validate_git_path};
 use tine_git::error::{GitError, SerializableError};
 use tine_git::types::{
-    CommandLogEntry, CommitDetail, CommitResult, DiffTarget, FileDiff, GitEnvironment, GraphPage,
-    GraphQuery, StatusSummary,
+    CommandLogEntry, CommitDetail, CommitResult, DiffOptions, DiffTarget, FileDiff, GitEnvironment,
+    GitPathValidation, GlobalGitIdentity, GraphPage, GraphQuery, StatusSummary,
 };
 
 use crate::state::{AppState, OpenedRepo};
@@ -38,18 +45,50 @@ pub async fn detect_git_env(
     state: State<'_, Arc<AppState>>,
     custom_path: Option<String>,
 ) -> Result<GitEnvironment, SerializableError> {
-    let custom_pb = custom_path
+    let effective_custom = match custom_path
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let env = detect_git(custom_pb.as_deref())
+    {
+        Some(explicit) => Some(PathBuf::from(explicit)),
+        None => state
+            .settings_store()
+            .ok()
+            .and_then(|store| store.get_or_load().settings.git.custom_git_path)
+            .map(PathBuf::from),
+    };
+    let env = detect_git(effective_custom.as_deref())
         .await
         .map_err(|e| e.to_serializable())?;
     if env.supported {
         state.set_git_executable(PathBuf::from(&env.executable));
     }
     Ok(env)
+}
+
+#[tauri::command]
+pub async fn validate_git_path(path: String) -> Result<GitPathValidation, SerializableError> {
+    Ok(cli_validate_git_path(&path).await)
+}
+
+#[tauri::command]
+pub async fn get_global_git_identity(
+    state: State<'_, Arc<AppState>>,
+) -> Result<GlobalGitIdentity, SerializableError> {
+    cli_get_global_git_identity(&state.runner())
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
+pub async fn set_global_git_identity(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    email: String,
+) -> Result<GlobalGitIdentity, SerializableError> {
+    cli_set_global_git_identity(&state.runner(), &name, &email)
+        .await
+        .map_err(|e| e.to_serializable())
 }
 
 #[tauri::command]
@@ -258,17 +297,21 @@ pub async fn get_file_diff(
     repo_id: String,
     target: DiffTarget,
     force_large: Option<bool>,
+    context_lines: Option<u8>,
+    ignore_whitespace: Option<bool>,
 ) -> Result<FileDiff, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
     let workdir = ctx.handle.workdir().map(PathBuf::from);
     let runner = state.runner();
-    let mut diff = cli_get_file_diff(
+    let options = DiffOptions::sanitized(context_lines, ignore_whitespace);
+    let mut diff = cli_get_file_diff_with_options(
         &runner,
         &repo_path,
         workdir.as_deref(),
         &target,
         force_large.unwrap_or(false),
+        options,
     )
     .await
     .map_err(|e| e.to_serializable())?;
@@ -332,18 +375,40 @@ async fn check_selected_patch(
     workdir: &std::path::Path,
     target: DiffTarget,
     expected: &str,
+    context_lines: Option<u8>,
+    configured_context_lines: Option<u8>,
 ) -> Result<(), SerializableError> {
-    let live = cli_get_file_diff(runner, workdir, Some(workdir), &target, false)
+    let primary = DiffOptions::sanitized(context_lines, Some(false));
+    let live =
+        cli_get_file_diff_with_options(runner, workdir, Some(workdir), &target, false, primary)
+            .await
+            .map_err(|e| e.to_serializable())?;
+    if live.patch_id.as_deref() == Some(expected) {
+        return Ok(());
+    }
+    if context_lines.is_none()
+        && let Some(cfg_lines) = configured_context_lines
+        && cfg_lines != primary.context_lines
+    {
+        let secondary = DiffOptions::sanitized(Some(cfg_lines), Some(false));
+        let alt = cli_get_file_diff_with_options(
+            runner,
+            workdir,
+            Some(workdir),
+            &target,
+            false,
+            secondary,
+        )
         .await
         .map_err(|e| e.to_serializable())?;
-    if live.patch_id.as_deref() != Some(expected) {
-        return Err(GitError::StaleSnapshot {
-            message: "The selected file changed. Refresh and review the diff before retrying."
-                .into(),
+        if alt.patch_id.as_deref() == Some(expected) {
+            return Ok(());
         }
-        .to_serializable());
     }
-    Ok(())
+    Err(GitError::StaleSnapshot {
+        message: "The selected file changed. Refresh and review the diff before retrying.".into(),
+    }
+    .to_serializable())
 }
 
 #[tauri::command]
@@ -353,6 +418,7 @@ pub async fn stage_files(
     paths: Vec<String>,
     expected_patch_id: Option<String>,
     untracked: Option<bool>,
+    context_lines: Option<u8>,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
@@ -370,7 +436,19 @@ pub async fn stage_files(
         } else {
             DiffTarget::WorktreeUnstaged { path }
         };
-        check_selected_patch(&runner, &workdir, target, &expected).await?;
+        let configured_ctx = state
+            .settings_store()
+            .ok()
+            .map(|store| store.get_or_load().settings.diff.context_lines);
+        check_selected_patch(
+            &runner,
+            &workdir,
+            target,
+            &expected,
+            context_lines,
+            configured_ctx,
+        )
+        .await?;
     }
     cli_stage_files(&runner, &workdir, &paths)
         .await
@@ -397,6 +475,7 @@ pub async fn unstage_files(
     repo_id: String,
     paths: Vec<String>,
     expected_patch_id: Option<String>,
+    context_lines: Option<u8>,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
@@ -406,7 +485,19 @@ pub async fn unstage_files(
     if let (Some(expected), Some(path)) = (expected_patch_id, paths.last()) {
         let path = path.clone();
         let target = DiffTarget::WorktreeStaged { path };
-        check_selected_patch(&runner, &workdir, target, &expected).await?;
+        let configured_ctx = state
+            .settings_store()
+            .ok()
+            .map(|store| store.get_or_load().settings.diff.context_lines);
+        check_selected_patch(
+            &runner,
+            &workdir,
+            target,
+            &expected,
+            context_lines,
+            configured_ctx,
+        )
+        .await?;
     }
     cli_unstage_files(&runner, &workdir, &paths, has_head)
         .await
@@ -670,17 +761,24 @@ mod tests {
         let file = root.join(&path);
         std::fs::write(&file, "first\n").unwrap();
         let untracked = DiffTarget::Untracked { path: path.clone() };
-        let expected = cli_get_file_diff(&runner, root, Some(root), &untracked, false)
-            .await
-            .unwrap()
-            .patch_id
-            .unwrap();
-        check_selected_patch(&runner, root, untracked.clone(), &expected)
+        let expected = cli_get_file_diff_with_options(
+            &runner,
+            root,
+            Some(root),
+            &untracked,
+            false,
+            DiffOptions::default(),
+        )
+        .await
+        .unwrap()
+        .patch_id
+        .unwrap();
+        check_selected_patch(&runner, root, untracked.clone(), &expected, None, None)
             .await
             .unwrap();
         std::fs::write(&file, "other\n").unwrap();
         assert!(
-            check_selected_patch(&runner, root, untracked, &expected)
+            check_selected_patch(&runner, root, untracked, &expected, None, None)
                 .await
                 .is_err()
         );
@@ -689,18 +787,25 @@ mod tests {
             .await
             .unwrap();
         let staged = DiffTarget::WorktreeStaged { path: path.clone() };
-        let expected = cli_get_file_diff(&runner, root, Some(root), &staged, false)
-            .await
-            .unwrap()
-            .patch_id
-            .unwrap();
+        let expected = cli_get_file_diff_with_options(
+            &runner,
+            root,
+            Some(root),
+            &staged,
+            false,
+            DiffOptions::default(),
+        )
+        .await
+        .unwrap()
+        .patch_id
+        .unwrap();
         std::fs::write(&file, "third version\n").unwrap();
-        check_selected_patch(&runner, root, staged.clone(), &expected)
+        check_selected_patch(&runner, root, staged.clone(), &expected, None, None)
             .await
             .unwrap();
         cli_stage_files(&runner, root, &[path]).await.unwrap();
         assert!(
-            check_selected_patch(&runner, root, staged, &expected)
+            check_selected_patch(&runner, root, staged, &expected, None, None)
                 .await
                 .is_err()
         );

@@ -1,35 +1,48 @@
 pub mod commands;
 pub mod config;
+pub mod diagnostics;
+pub mod logging;
 pub mod settings;
 pub mod state;
+pub mod updater;
 mod watcher;
 
 use std::sync::Arc;
 
 use state::AppState;
 use tauri::Manager;
-use tracing_subscriber::EnvFilter;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
-
     let app_state = Arc::new(AppState::new());
     let exit_state = Arc::clone(&app_state);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
         .manage(watcher::ActiveWatch::default())
         .setup(|app| {
+            let state = app.state::<Arc<AppState>>();
+            let log_outcome = logging::init_logging(app.path().app_log_dir().ok());
+            state.set_log_state(log_outcome.log_dir, log_outcome.file_logging_active);
+
             match app.path().app_config_dir() {
                 Ok(dir) => {
-                    let state = app.state::<Arc<AppState>>();
                     state.init_config_store(dir);
                     if let Ok(settings_store) = state.settings_store() {
                         let loaded = settings_store.load();
+                        let startup_git_path = loaded.settings.git.custom_git_path.clone();
+                        let startup_state = Arc::clone(state.inner());
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(err) = startup_state
+                                .apply_configured_git_path(startup_git_path.as_deref())
+                                .await
+                            {
+                                tracing::warn!("Initial Git discovery failed: {err}");
+                            }
+                        });
                         if let Some(window) = app.get_webview_window("main") {
                             // Capture the real OS theme BEFORE applying any fixed window theme override,
                             // so switching from fixed Dark/Light back to System knows the un-overridden OS theme.
@@ -65,8 +78,27 @@ pub fn run() {
             commands::settings::reset_appearance_settings,
             commands::settings::update_shortcut_settings,
             commands::settings::reset_shortcut_settings,
+            commands::settings::update_language_settings,
+            commands::settings::reset_language_settings,
+            commands::settings::update_general_settings,
+            commands::settings::reset_general_settings,
+            commands::settings::update_git_settings,
+            commands::settings::reset_git_settings,
+            commands::settings::update_diff_settings,
+            commands::settings::reset_diff_settings,
+            commands::settings::update_updates_settings,
+            commands::settings::reset_updates_settings,
             commands::settings::sync_window_theme,
             commands::detect_git_env,
+            commands::validate_git_path,
+            commands::get_global_git_identity,
+            commands::set_global_git_identity,
+            commands::diagnostics::get_diagnostics_info,
+            commands::diagnostics::open_log_directory,
+            commands::diagnostics::export_diagnostic_bundle,
+            commands::updater::get_updater_config_status,
+            commands::updater::check_for_updates,
+            commands::updater::download_and_install_update,
             commands::reveal_repo_path,
             commands::open_repo,
             commands::close_repo,

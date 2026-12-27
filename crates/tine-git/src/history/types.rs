@@ -281,6 +281,10 @@ pub struct HistoricalFileDiffRequest {
     pub parent_index: Option<u32>,
     #[serde(default)]
     pub force_large: bool,
+    #[serde(default)]
+    pub context_lines: Option<u8>,
+    #[serde(default)]
+    pub ignore_whitespace: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

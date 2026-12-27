@@ -8,7 +8,7 @@ use crate::history::content::{short_oid, validate_full_commit_oid, validate_hist
 use crate::history::types::{HistoricalFileDiffRequest, HistoricalFileDiffResult};
 use crate::parse::diff::parse_unified_diff;
 use crate::read::GixRepoHandle;
-use crate::types::{FileChangeKind, FileDiff};
+use crate::types::{DiffOptions, FileChangeKind, FileDiff};
 
 const MAX_HISTORY_DIFF_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
@@ -68,6 +68,9 @@ pub async fn get_historical_file_diff(
         paths.push(request.path.as_str());
     }
 
+    let options = DiffOptions::sanitized(request.context_lines, request.ignore_whitespace);
+    let unified_arg = format!("-U{}", options.context_lines);
+
     let mut args: Vec<&str> = vec![
         "--literal-pathspecs",
         if base_oid.is_some() {
@@ -85,10 +88,13 @@ pub async fn get_historical_file_diff(
         "--no-ext-diff",
         "--no-textconv",
         "-M",
-        "-U3",
+        unified_arg.as_str(),
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ]);
+    if options.ignore_whitespace {
+        args.push("-w");
+    }
     if let Some(base) = base_oid.as_deref() {
         args.push(base);
     }
@@ -126,6 +132,7 @@ pub async fn get_historical_file_diff(
                     MAX_HISTORY_DIFF_OUTPUT_BYTES / (1024 * 1024)
                 )],
                 lfs_diff: None,
+                ignore_whitespace: options.ignore_whitespace,
             };
             return Ok(HistoricalFileDiffResult {
                 oid: metadata.oid.clone(),
@@ -145,12 +152,13 @@ pub async fn get_historical_file_diff(
         Err(err) => return Err(err),
     };
 
-    let diff = parse_unified_diff(
+    let mut diff = parse_unified_diff(
         &output.stdout,
         &request.path,
         FileChangeKind::Modified,
         request.force_large,
     );
+    diff.ignore_whitespace = options.ignore_whitespace;
     Ok(HistoricalFileDiffResult {
         oid: metadata.oid.clone(),
         short_oid: short_oid(&metadata.oid),

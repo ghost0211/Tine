@@ -1,4 +1,5 @@
 pub mod diff;
+pub mod identity;
 pub mod network;
 pub mod proxy;
 pub mod refs;
@@ -20,10 +21,13 @@ use tokio::time::timeout;
 
 use crate::error::{ErrorCode, GitError, Result};
 use crate::types::{
-    CommandLogEntry, GitEnvironment, MIN_GIT_MAJOR, MIN_GIT_MINOR, MIN_GIT_VERSION_STR,
+    CommandLogEntry, GitEnvironment, GitExecutableSource, GitPathValidation, MIN_GIT_MAJOR,
+    MIN_GIT_MINOR, MIN_GIT_VERSION_STR,
 };
 
 const MAX_COMMAND_LOG_ENTRIES: usize = 500;
+pub const MAX_CUSTOM_GIT_PATH_CHARS: usize = 1024;
+const GIT_DETECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_STREAM_STDERR_BYTES: usize = 1024 * 1024;
@@ -37,6 +41,10 @@ struct RunPolicy {
 const READ_POLICY: RunPolicy = RunPolicy {
     read_only: true,
     allow_failure: false,
+};
+const READ_CAPTURE_POLICY: RunPolicy = RunPolicy {
+    read_only: true,
+    allow_failure: true,
 };
 const WRITE_POLICY: RunPolicy = RunPolicy {
     read_only: false,
@@ -118,6 +126,14 @@ impl CommandLogStore {
         if let Ok(mut guard) = self.entries.lock() {
             guard.clear();
         }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.lock().map(|guard| guard.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -206,6 +222,42 @@ impl GitCommandRunner {
     ) -> Result<CommandOutput> {
         self.run_inner(
             repo_path,
+            args,
+            None,
+            DEFAULT_WRITE_TIMEOUT,
+            envs,
+            WRITE_CAPTURE_POLICY,
+        )
+        .await
+    }
+
+    /// Runs a global (non-repository) read-only git CLI command in a neutral working directory
+    /// and captures output regardless of exit code. Logged with `repo_path: None`.
+    pub async fn run_global_read_capture_with_env(
+        &self,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Result<CommandOutput> {
+        self.run_inner_opt_repo(
+            None,
+            args,
+            None,
+            DEFAULT_READ_TIMEOUT,
+            envs,
+            READ_CAPTURE_POLICY,
+        )
+        .await
+    }
+
+    /// Runs a global (non-repository) mutating git CLI command in a neutral working directory
+    /// and captures output regardless of exit code. Logged with `repo_path: None`.
+    pub async fn run_global_write_capture_with_env(
+        &self,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Result<CommandOutput> {
+        self.run_inner_opt_repo(
+            None,
             args,
             None,
             DEFAULT_WRITE_TIMEOUT,
@@ -402,8 +454,23 @@ impl GitCommandRunner {
         envs: &[(&str, &str)],
         policy: RunPolicy,
     ) -> Result<CommandOutput> {
+        self.run_inner_opt_repo(Some(repo_path), args, stdin_data, cmd_timeout, envs, policy)
+            .await
+    }
+
+    async fn run_inner_opt_repo(
+        &self,
+        repo_path: Option<&Path>,
+        args: &[&str],
+        stdin_data: Option<&[u8]>,
+        cmd_timeout: Duration,
+        envs: &[(&str, &str)],
+        policy: RunPolicy,
+    ) -> Result<CommandOutput> {
+        let neutral_dir = std::env::temp_dir();
+        let cwd = repo_path.unwrap_or(neutral_dir.as_path());
         let mut cmd = Command::new(&self.executable);
-        cmd.current_dir(repo_path)
+        cmd.current_dir(cwd)
             .arg("-c")
             .arg("core.quotepath=false")
             .args(args)
@@ -455,14 +522,8 @@ impl GitCommandRunner {
             Ok(Ok(out)) => out,
             Ok(Err(err)) => {
                 let err_str = err.to_string();
-                self.log_store.record(
-                    Some(repo_path),
-                    display_cmd,
-                    None,
-                    duration,
-                    &err_str,
-                    false,
-                );
+                self.log_store
+                    .record(repo_path, display_cmd, None, duration, &err_str, false);
                 if err.kind() == std::io::ErrorKind::NotFound {
                     return Err(GitError::GitNotFound { detail: err_str });
                 }
@@ -470,14 +531,8 @@ impl GitCommandRunner {
             }
             Err(_) => {
                 let msg = format!("Command timed out after {}s", cmd_timeout.as_secs());
-                self.log_store.record(
-                    Some(repo_path),
-                    display_cmd.clone(),
-                    None,
-                    duration,
-                    &msg,
-                    false,
-                );
+                self.log_store
+                    .record(repo_path, display_cmd.clone(), None, duration, &msg, false);
                 return Err(GitError::CommandFailed {
                     code: ErrorCode::CommandFailed,
                     message: msg,
@@ -496,7 +551,7 @@ impl GitCommandRunner {
             || (exit_code == Some(1) && args.starts_with(&["diff", "--no-index"]));
 
         self.log_store.record(
-            Some(repo_path),
+            repo_path,
             display_cmd.clone(),
             exit_code,
             duration,
@@ -639,15 +694,75 @@ pub fn validate_non_flag_arg(value: &str, field_name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Detects the git executable and validates minimum supported version (>= 2.30.0).
-pub async fn detect_git(custom_executable: Option<&Path>) -> Result<GitEnvironment> {
-    let candidate = custom_executable
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("git"));
+/// Validates a custom Git executable path string (non-empty trimmed, no control/NUL chars, <= 1024 chars).
+pub fn validate_git_path_input(raw: &str) -> std::result::Result<String, String> {
+    if raw.chars().any(|ch| ch.is_control() || ch == '\0') {
+        return Err("Custom Git path cannot contain control or NUL characters.".into());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Git executable path cannot be empty.".into());
+    }
+    if trimmed.chars().count() > MAX_CUSTOM_GIT_PATH_CHARS {
+        return Err(format!(
+            "Custom Git path exceeds maximum length of {MAX_CUSTOM_GIT_PATH_CHARS} characters."
+        ));
+    }
+    Ok(trimmed.to_string())
+}
 
-    let mut cmd = Command::new(&candidate);
+#[derive(Debug, Clone)]
+struct ProbedGit {
+    executable: String,
+    version_raw: String,
+    major: u32,
+    minor: u32,
+    patch: u32,
+    supported: bool,
+}
+
+fn is_bare_command_name(path: &Path) -> bool {
+    path.components().count() == 1
+        && matches!(
+            path.components().next(),
+            Some(std::path::Component::Normal(_))
+        )
+}
+
+async fn probe_git_executable(candidate: &Path) -> std::result::Result<ProbedGit, String> {
+    let resolved_path = if is_bare_command_name(candidate) {
+        candidate.to_path_buf()
+    } else {
+        match tokio::fs::metadata(candidate).await {
+            Ok(meta) => {
+                if meta.is_dir() {
+                    return Err(format!(
+                        "'{}' is a directory; select the git executable file instead.",
+                        candidate.display()
+                    ));
+                }
+                if !meta.is_file() {
+                    return Err(format!(
+                        "'{}' is not a regular executable file.",
+                        candidate.display()
+                    ));
+                }
+            }
+            Err(err) => {
+                return Err(format!(
+                    "Git executable not accessible at '{}': {err}",
+                    candidate.display()
+                ));
+            }
+        }
+        std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf())
+    };
+
+    let mut cmd = Command::new(&resolved_path);
     cmd.arg("--version")
         .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -659,33 +774,411 @@ pub async fn detect_git(custom_executable: Option<&Path>) -> Result<GitEnvironme
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = cmd.output().await.map_err(|err| GitError::GitNotFound {
-        detail: format!("{} ({err})", candidate.display()),
-    })?;
+    let output = match timeout(GIT_DETECT_TIMEOUT, cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(err)) => {
+            return Err(format!(
+                "Failed to execute '{}': {err}",
+                resolved_path.display()
+            ));
+        }
+        Err(_) => {
+            return Err(format!(
+                "Timed out running '{} --version' after {}s.",
+                resolved_path.display(),
+                GIT_DETECT_TIMEOUT.as_secs()
+            ));
+        }
+    };
 
     if !output.status.success() {
-        return Err(GitError::GitNotFound {
-            detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!(
+                "'{} --version' exited with status {:?}.",
+                resolved_path.display(),
+                output.status.code()
+            )
+        } else {
+            redact_text(&stderr)
         });
     }
 
     let version_raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let (major, minor, patch) =
-        parse_git_version(&version_raw).ok_or_else(|| GitError::GitNotFound {
-            detail: format!("could not parse git version from '{version_raw}'"),
-        })?;
+    let lower = version_raw.to_ascii_lowercase();
+    if !lower.starts_with("git version ") {
+        return Err(format!(
+            "'{}' does not appear to be a Git executable (unexpected output: '{}').",
+            resolved_path.display(),
+            redact_text(&version_raw.chars().take(120).collect::<String>())
+        ));
+    }
+
+    let (major, minor, patch) = parse_git_version(&version_raw).ok_or_else(|| {
+        format!(
+            "Could not parse Git version from '{}'.",
+            redact_text(&version_raw)
+        )
+    })?;
 
     let supported = (major, minor) >= (MIN_GIT_MAJOR, MIN_GIT_MINOR);
-
-    Ok(GitEnvironment {
-        executable: candidate.to_string_lossy().into_owned(),
+    Ok(ProbedGit {
+        executable: resolved_path.to_string_lossy().into_owned(),
         version_raw,
         major,
         minor,
         patch,
         supported,
-        min_supported: MIN_GIT_VERSION_STR.to_string(),
     })
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Collects all executable `git` candidates found across the given `PATH`-like string,
+/// preserving directory precedence and skipping non-executable entries.
+pub fn collect_git_in_path_env(path_var: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    let Some(path_var) = path_var else {
+        return Vec::new();
+    };
+    #[cfg(windows)]
+    let names: &[&str] = &["git.exe", "git.cmd", "git"];
+    #[cfg(not(windows))]
+    let names: &[&str] = &["git"];
+
+    let mut candidates = Vec::new();
+    for dir in std::env::split_paths(path_var) {
+        for name in names {
+            let candidate = dir.join(name);
+            if is_executable_file(&candidate) && !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    candidates
+}
+
+/// Resolves the first executable `git` found in the given `PATH`-like string.
+pub fn resolve_git_in_path_env(path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    collect_git_in_path_env(path_var).into_iter().next()
+}
+
+/// Builds common Windows Git for Windows executable paths from standard environment values.
+pub fn windows_default_git_candidates_from_env(
+    program_files: Option<&str>,
+    program_files_x86: Option<&str>,
+    local_app_data: Option<&str>,
+    user_profile: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    };
+
+    if let Some(pf) = program_files.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique(Path::new(pf).join("Git").join("cmd").join("git.exe"));
+        push_unique(Path::new(pf).join("Git").join("bin").join("git.exe"));
+    } else {
+        push_unique(PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"));
+        push_unique(PathBuf::from(r"C:\Program Files\Git\bin\git.exe"));
+    }
+
+    if let Some(pf86) = program_files_x86.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique(Path::new(pf86).join("Git").join("cmd").join("git.exe"));
+        push_unique(Path::new(pf86).join("Git").join("bin").join("git.exe"));
+    }
+
+    if let Some(local) = local_app_data.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique(
+            Path::new(local)
+                .join("Programs")
+                .join("Git")
+                .join("cmd")
+                .join("git.exe"),
+        );
+        push_unique(
+            Path::new(local)
+                .join("Programs")
+                .join("Git")
+                .join("bin")
+                .join("git.exe"),
+        );
+    }
+
+    if let Some(profile) = user_profile.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique(
+            Path::new(profile)
+                .join("scoop")
+                .join("shims")
+                .join("git.exe"),
+        );
+    }
+
+    candidates
+}
+
+#[cfg(windows)]
+fn platform_windows_default_candidates() -> Vec<PathBuf> {
+    windows_default_git_candidates_from_env(
+        std::env::var("ProgramFiles").ok().as_deref(),
+        std::env::var("ProgramFiles(x86)").ok().as_deref(),
+        std::env::var("LOCALAPPDATA").ok().as_deref(),
+        std::env::var("USERPROFILE").ok().as_deref(),
+    )
+}
+
+#[cfg(not(windows))]
+fn platform_windows_default_candidates() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Validates a user-provided Git executable path without mutating application state or settings.
+pub async fn validate_git_path(path: &str) -> GitPathValidation {
+    let trimmed = match validate_git_path_input(path) {
+        Ok(valid) => valid,
+        Err(error) => {
+            return GitPathValidation {
+                valid: false,
+                supported: false,
+                input_path: path.to_string(),
+                resolved_path: None,
+                version_raw: None,
+                major: None,
+                minor: None,
+                patch: None,
+                min_supported: MIN_GIT_VERSION_STR.to_string(),
+                error: Some(error),
+            };
+        }
+    };
+
+    match probe_git_executable(Path::new(&trimmed)).await {
+        Ok(probed) => {
+            let error = if probed.supported {
+                None
+            } else {
+                Some(format!(
+                    "Detected Git {}.{}.{}, which is older than minimum supported version {MIN_GIT_VERSION_STR}.",
+                    probed.major, probed.minor, probed.patch
+                ))
+            };
+            GitPathValidation {
+                valid: probed.supported,
+                supported: probed.supported,
+                input_path: trimmed,
+                resolved_path: Some(probed.executable),
+                version_raw: Some(probed.version_raw),
+                major: Some(probed.major),
+                minor: Some(probed.minor),
+                patch: Some(probed.patch),
+                min_supported: MIN_GIT_VERSION_STR.to_string(),
+                error,
+            }
+        }
+        Err(error) => GitPathValidation {
+            valid: false,
+            supported: false,
+            input_path: trimmed,
+            resolved_path: None,
+            version_raw: None,
+            major: None,
+            minor: None,
+            patch: None,
+            min_supported: MIN_GIT_VERSION_STR.to_string(),
+            error: Some(error),
+        },
+    }
+}
+
+async fn detect_git_with_candidates(
+    custom_executable: Option<&Path>,
+    path_candidates: &[PathBuf],
+    windows_candidates: &[PathBuf],
+) -> Result<GitEnvironment> {
+    let mut custom_path_str: Option<String> = None;
+    let mut custom_path_error: Option<String> = None;
+    let mut custom_unsupported: Option<GitEnvironment> = None;
+
+    if let Some(custom) = custom_executable {
+        let raw = custom.to_string_lossy().into_owned();
+        match validate_git_path_input(&raw) {
+            Ok(cleaned) => {
+                custom_path_str = Some(cleaned.clone());
+                match probe_git_executable(Path::new(&cleaned)).await {
+                    Ok(probed) if probed.supported => {
+                        return Ok(GitEnvironment {
+                            executable: probed.executable,
+                            version_raw: probed.version_raw,
+                            major: probed.major,
+                            minor: probed.minor,
+                            patch: probed.patch,
+                            supported: true,
+                            min_supported: MIN_GIT_VERSION_STR.to_string(),
+                            source: GitExecutableSource::Custom,
+                            custom_path: custom_path_str,
+                            custom_path_error: None,
+                        });
+                    }
+                    Ok(probed) => {
+                        let reason = format!(
+                            "Custom Git {}.{}.{} is older than minimum supported version {MIN_GIT_VERSION_STR}.",
+                            probed.major, probed.minor, probed.patch
+                        );
+                        custom_path_error = Some(reason.clone());
+                        custom_unsupported = Some(GitEnvironment {
+                            executable: probed.executable,
+                            version_raw: probed.version_raw,
+                            major: probed.major,
+                            minor: probed.minor,
+                            patch: probed.patch,
+                            supported: false,
+                            min_supported: MIN_GIT_VERSION_STR.to_string(),
+                            source: GitExecutableSource::Custom,
+                            custom_path: custom_path_str.clone(),
+                            custom_path_error: Some(reason),
+                        });
+                    }
+                    Err(err) => {
+                        custom_path_error = Some(err);
+                    }
+                }
+            }
+            Err(err) => {
+                custom_path_str = Some(raw);
+                custom_path_error = Some(err);
+            }
+        }
+    }
+
+    let mut fallback_unsupported: Option<GitEnvironment> = None;
+    let mut last_error: Option<String> = None;
+
+    for candidate in path_candidates {
+        match probe_git_executable(candidate).await {
+            Ok(probed) if probed.supported => {
+                return Ok(GitEnvironment {
+                    executable: probed.executable,
+                    version_raw: probed.version_raw,
+                    major: probed.major,
+                    minor: probed.minor,
+                    patch: probed.patch,
+                    supported: true,
+                    min_supported: MIN_GIT_VERSION_STR.to_string(),
+                    source: GitExecutableSource::Path,
+                    custom_path: custom_path_str,
+                    custom_path_error,
+                });
+            }
+            Ok(probed) => {
+                if fallback_unsupported.is_none() {
+                    fallback_unsupported = Some(GitEnvironment {
+                        executable: probed.executable,
+                        version_raw: probed.version_raw,
+                        major: probed.major,
+                        minor: probed.minor,
+                        patch: probed.patch,
+                        supported: false,
+                        min_supported: MIN_GIT_VERSION_STR.to_string(),
+                        source: GitExecutableSource::Path,
+                        custom_path: custom_path_str.clone(),
+                        custom_path_error: custom_path_error.clone(),
+                    });
+                }
+            }
+            Err(err) => {
+                last_error = Some(err);
+            }
+        }
+    }
+
+    for candidate in windows_candidates {
+        if !candidate.is_file() {
+            continue;
+        }
+        match probe_git_executable(candidate).await {
+            Ok(probed) if probed.supported => {
+                return Ok(GitEnvironment {
+                    executable: probed.executable,
+                    version_raw: probed.version_raw,
+                    major: probed.major,
+                    minor: probed.minor,
+                    patch: probed.patch,
+                    supported: true,
+                    min_supported: MIN_GIT_VERSION_STR.to_string(),
+                    source: GitExecutableSource::WindowsDefault,
+                    custom_path: custom_path_str,
+                    custom_path_error,
+                });
+            }
+            Ok(probed) => {
+                if fallback_unsupported.is_none() {
+                    fallback_unsupported = Some(GitEnvironment {
+                        executable: probed.executable,
+                        version_raw: probed.version_raw,
+                        major: probed.major,
+                        minor: probed.minor,
+                        patch: probed.patch,
+                        supported: false,
+                        min_supported: MIN_GIT_VERSION_STR.to_string(),
+                        source: GitExecutableSource::WindowsDefault,
+                        custom_path: custom_path_str.clone(),
+                        custom_path_error: custom_path_error.clone(),
+                    });
+                }
+            }
+            Err(err) => {
+                last_error = Some(err);
+            }
+        }
+    }
+
+    if let Some(env) = custom_unsupported {
+        return Ok(env);
+    }
+    if let Some(env) = fallback_unsupported {
+        return Ok(env);
+    }
+
+    let detail = match (custom_path_error, last_error) {
+        (Some(custom_err), Some(fallback_err)) => {
+            format!("{custom_err}; fallback Git detection failed: {fallback_err}")
+        }
+        (Some(custom_err), None) => custom_err,
+        (None, Some(fallback_err)) => fallback_err,
+        (None, None) => {
+            "git executable not found in PATH or standard installation directories.".to_string()
+        }
+    };
+    Err(GitError::GitNotFound { detail })
+}
+
+/// Detects the git executable in priority order:
+/// `custom_git_path > system PATH > Windows Git for Windows common paths`,
+/// verifying `git >= 2.30.0`.
+pub async fn detect_git(custom_executable: Option<&Path>) -> Result<GitEnvironment> {
+    let mut path_candidates = collect_git_in_path_env(std::env::var_os("PATH").as_deref());
+    if path_candidates.is_empty() {
+        path_candidates.push(PathBuf::from("git"));
+    }
+    let windows_candidates = platform_windows_default_candidates();
+    detect_git_with_candidates(custom_executable, &path_candidates, &windows_candidates).await
 }
 
 pub fn parse_git_version(raw: &str) -> Option<(u32, u32, u32)> {
@@ -802,5 +1295,150 @@ mod tests {
             .await
             .expect_err("output must be bounded");
         assert!(matches!(err, GitError::OutputLimitExceeded { limit: 4 }));
+    }
+
+    #[test]
+    fn windows_default_candidates_include_common_git_for_windows_paths() {
+        let candidates = windows_default_git_candidates_from_env(
+            Some(r"C:\Program Files"),
+            Some(r"C:\Program Files (x86)"),
+            Some(r"C:\Users\dev\AppData\Local"),
+            Some(r"C:\Users\dev"),
+        );
+        let strings: Vec<String> = candidates
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            strings
+                .iter()
+                .any(|s| s.contains("Program Files") && s.ends_with("git.exe"))
+        );
+        assert!(
+            strings
+                .iter()
+                .any(|s| s.contains("Programs") && s.ends_with("git.exe"))
+        );
+        assert!(
+            strings
+                .iter()
+                .any(|s| s.contains("scoop") && s.ends_with("git.exe"))
+        );
+    }
+
+    #[cfg(unix)]
+    fn write_fake_git_script(dir: &Path, name: &str, version_output: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        let script = format!("#!/bin/sh\necho '{version_output}'\n");
+        std::fs::write(&path, script).unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn git_discovery_prioritizes_custom_then_path_then_windows_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom_ok = write_fake_git_script(dir.path(), "git-custom", "git version 2.45.1");
+        let custom_old = write_fake_git_script(dir.path(), "git-old", "git version 2.25.0");
+        let path_ok = write_fake_git_script(dir.path(), "git-path", "git version 2.40.0");
+        let win_ok = write_fake_git_script(dir.path(), "git-win", "git version 2.41.0");
+        let not_git = write_fake_git_script(dir.path(), "not-git", "rustc 1.98.0");
+
+        // 1. Custom wins over PATH and Windows default
+        let env = detect_git_with_candidates(
+            Some(&custom_ok),
+            std::slice::from_ref(&path_ok),
+            std::slice::from_ref(&win_ok),
+        )
+        .await
+        .unwrap();
+        assert_eq!(env.source, GitExecutableSource::Custom);
+        assert_eq!((env.major, env.minor, env.patch), (2, 45, 1));
+        assert!(env.supported);
+        assert!(env.custom_path_error.is_none());
+
+        // 2. Broken custom falls back to PATH and records custom_path_error
+        let missing = dir.path().join("does-not-exist-git");
+        let env_fb = detect_git_with_candidates(
+            Some(&missing),
+            std::slice::from_ref(&path_ok),
+            std::slice::from_ref(&win_ok),
+        )
+        .await
+        .unwrap();
+        assert_eq!(env_fb.source, GitExecutableSource::Path);
+        assert!(env_fb.supported);
+        assert_eq!(env_fb.major, 2);
+        assert_eq!(env_fb.minor, 40);
+        assert!(env_fb.custom_path_error.is_some());
+
+        // 3. Unsupported custom falls back to Windows default when PATH fails
+        let env_win = detect_git_with_candidates(
+            Some(&custom_old),
+            std::slice::from_ref(&missing),
+            std::slice::from_ref(&win_ok),
+        )
+        .await
+        .unwrap();
+        assert_eq!(env_win.source, GitExecutableSource::WindowsDefault);
+        assert!(env_win.supported);
+        assert_eq!(env_win.minor, 41);
+        assert!(
+            env_win
+                .custom_path_error
+                .as_deref()
+                .unwrap()
+                .contains("2.25.0")
+        );
+
+        // 4. validate_git_path handles valid, unsupported, non-git, directory, and control chars
+        let v_ok = validate_git_path(custom_ok.to_str().unwrap()).await;
+        assert!(v_ok.valid && v_ok.supported);
+        assert_eq!(v_ok.major, Some(2));
+        assert_eq!(v_ok.minor, Some(45));
+
+        let v_old = validate_git_path(custom_old.to_str().unwrap()).await;
+        assert!(!v_old.valid && !v_old.supported);
+        assert_eq!(v_old.minor, Some(25));
+        assert!(v_old.error.as_deref().unwrap().contains("2.30.0"));
+
+        let v_not_git = validate_git_path(not_git.to_str().unwrap()).await;
+        assert!(!v_not_git.valid);
+        assert!(v_not_git.error.is_some());
+
+        let v_dir = validate_git_path(dir.path().to_str().unwrap()).await;
+        assert!(!v_dir.valid);
+        assert!(v_dir.error.as_deref().unwrap().contains("directory"));
+
+        let v_ctrl = validate_git_path("/usr/bin/git\0evil").await;
+        assert!(!v_ctrl.valid);
+        assert!(v_ctrl.error.is_some());
+
+        // 5. Multi-entry PATH skips non-executable entries and falls through outdated git to later supported git
+        let dir_non_exec = dir.path().join("bin-non-exec");
+        let dir_old = dir.path().join("bin-old");
+        let dir_good = dir.path().join("bin-good");
+        std::fs::create_dir_all(&dir_non_exec).unwrap();
+        std::fs::create_dir_all(&dir_old).unwrap();
+        std::fs::create_dir_all(&dir_good).unwrap();
+        let non_exec = dir_non_exec.join("git");
+        std::fs::write(&non_exec, "#!/bin/sh\necho 'git version 2.49.0'\n").unwrap();
+        let old_path_git = write_fake_git_script(&dir_old, "git", "git version 2.25.0");
+        let good_path_git = write_fake_git_script(&dir_good, "git", "git version 2.42.0");
+
+        let joined_path = std::env::join_paths([&dir_non_exec, &dir_old, &dir_good]).unwrap();
+        let collected = collect_git_in_path_env(Some(joined_path.as_os_str()));
+        assert_eq!(collected, vec![old_path_git, good_path_git]);
+
+        let multi_env = detect_git_with_candidates(None, &collected, &[])
+            .await
+            .unwrap();
+        assert_eq!(multi_env.source, GitExecutableSource::Path);
+        assert!(multi_env.supported);
+        assert_eq!((multi_env.major, multi_env.minor), (2, 42));
     }
 }

@@ -1068,6 +1068,8 @@ async fn blame_handles_bare_repository_historical_commit() {
             old_path: Some("f.txt".into()),
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1152,6 +1154,8 @@ async fn history_and_content_and_diff_are_read_only_and_handle_edge_files() {
             old_path: None,
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1173,6 +1177,8 @@ async fn history_and_content_and_diff_are_read_only_and_handle_edge_files() {
             old_path: Some("src/a.txt".into()),
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1193,6 +1199,8 @@ async fn history_and_content_and_diff_are_read_only_and_handle_edge_files() {
             old_path: Some("src/a.txt".into()),
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1217,6 +1225,8 @@ async fn history_and_content_and_diff_are_read_only_and_handle_edge_files() {
             old_path: None,
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1259,6 +1269,8 @@ async fn history_and_content_and_diff_are_read_only_and_handle_edge_files() {
             old_path: Some("src/a.txt".into()),
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1507,6 +1519,8 @@ async fn historical_diff_uses_explicit_first_parent_for_merge_commits() {
             old_path: None,
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1540,6 +1554,8 @@ async fn historical_diff_uses_explicit_first_parent_for_merge_commits() {
             old_path: None,
             parent_index: Some(2),
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1569,6 +1585,8 @@ async fn historical_diff_uses_explicit_first_parent_for_merge_commits() {
                     old_path: None,
                     parent_index: Some(bad_parent),
                     force_large: false,
+                    context_lines: None,
+                    ignore_whitespace: None,
                 },
                 None,
             )
@@ -1587,6 +1605,8 @@ async fn historical_diff_uses_explicit_first_parent_for_merge_commits() {
                 old_path: None,
                 parent_index: Some(1),
                 force_large: false,
+                context_lines: None,
+                ignore_whitespace: None,
             },
             None,
         )
@@ -1727,6 +1747,8 @@ async fn all_history_read_apis_keep_repository_state_unchanged() {
             old_path: Some("src/a.txt".into()),
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1837,6 +1859,8 @@ async fn shallow_boundary_is_a_local_root_for_both_diff_views() {
             old_path: None,
             parent_index: None,
             force_large: false,
+            context_lines: None,
+            ignore_whitespace: None,
         },
         None,
     )
@@ -1845,4 +1869,60 @@ async fn shallow_boundary_is_a_local_root_for_both_diff_views() {
     assert!(diff.base_oid.is_none());
     assert_eq!(diff.diff.additions, 1);
     assert_eq!(diff.diff.deletions, 0);
+}
+
+#[tokio::test]
+async fn historical_diff_respects_context_lines_and_ignore_whitespace() {
+    let fx = Fixture::new();
+    let lines: Vec<String> = (1..=20).map(|i| format!("row {i}")).collect();
+    fx.write("f.txt", format!("{}\n", lines.join("\n")).as_bytes());
+    fx.commit_all("base");
+    let mut edited = lines;
+    edited[1] = "row   2".to_string();
+    edited[14] = "row 15 edited".to_string();
+    fx.write("f.txt", format!("{}\n", edited.join("\n")).as_bytes());
+    fx.commit_all("edit");
+    let oid = fx.head();
+
+    let normal = get_historical_file_diff(
+        &fx.runner,
+        &fx.handle,
+        fx.path(),
+        &HistoricalFileDiffRequest {
+            oid: oid.clone(),
+            path: "f.txt".into(),
+            old_path: None,
+            parent_index: None,
+            force_large: false,
+            context_lines: Some(1),
+            ignore_whitespace: Some(false),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!normal.diff.ignore_whitespace);
+    assert_eq!(normal.diff.hunks.len(), 2);
+
+    let ws_ignored = get_historical_file_diff(
+        &fx.runner,
+        &fx.handle,
+        fx.path(),
+        &HistoricalFileDiffRequest {
+            oid,
+            path: "f.txt".into(),
+            old_path: None,
+            parent_index: None,
+            force_large: false,
+            context_lines: Some(5),
+            ignore_whitespace: Some(true),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(ws_ignored.diff.ignore_whitespace);
+    assert!(ws_ignored.diff.patch_id.is_none());
+    assert_eq!(ws_ignored.diff.hunks.len(), 1);
+    assert!(ws_ignored.diff.hunks[0].lines.len() > normal.diff.hunks[1].lines.len());
 }

@@ -428,6 +428,8 @@ async fn lfs_track_untrack_and_renormalize_protect_existing_files_and_partial_st
             },
             patch_id: "dummy".into(),
             selection: tine_git::patch::Selection::Hunk { hunk: 0 },
+            context_lines: None,
+            ignore_whitespace: None,
         },
     )
     .await;

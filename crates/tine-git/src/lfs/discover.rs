@@ -1484,6 +1484,7 @@ mod tests {
             deletions: 2,
             raw_headers: Vec::new(),
             lfs_diff: None,
+            ignore_whitespace: false,
             hunks: vec![DiffHunk {
                 header: "@@ -1,3 +1,3 @@".into(),
                 old_start: 1,

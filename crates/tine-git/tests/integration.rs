@@ -1006,6 +1006,8 @@ async fn request(
         action,
         selection,
         patch_id: diff.patch_id.expect("editable file"),
+        context_lines: None,
+        ignore_whitespace: None,
     }
 }
 
@@ -1279,4 +1281,121 @@ async fn amend_rechecks_branch_even_if_both_branches_point_to_the_same_commit() 
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn diff_options_context_lines_and_ignore_whitespace_safety() {
+    use tine_git::cli::diff::get_file_diff_with_options;
+    use tine_git::types::DiffOptions;
+
+    let lines: Vec<String> = (1..=40).map(|i| format!("line {i}")).collect();
+    let original = format!("{}\n", lines.join("\n"));
+    let dir = patch_repo("sample.txt", &original);
+    let p = dir.path();
+    let runner = test_runner();
+
+    // Modify line 25 with non-whitespace change and line 2 with whitespace-only change
+    // (23 lines apart so even -U6 keeps them as two distinct hunks)
+    let mut edited_lines = lines.clone();
+    edited_lines[1] = "line   2  ".to_string();
+    edited_lines[24] = "line 25 CHANGED".to_string();
+    fs::write(
+        p.join("sample.txt"),
+        format!("{}\n", edited_lines.join("\n")),
+    )
+    .unwrap();
+
+    let target = DiffTarget::WorktreeUnstaged {
+        path: "sample.txt".into(),
+    };
+
+    // Context lines = 1 vs 6 should change hunk context size
+    let diff_u1 = get_file_diff_with_options(
+        &runner,
+        p,
+        Some(p),
+        &target,
+        false,
+        DiffOptions::sanitized(Some(1), Some(false)),
+    )
+    .await
+    .unwrap();
+    let diff_u6 = get_file_diff_with_options(
+        &runner,
+        p,
+        Some(p),
+        &target,
+        false,
+        DiffOptions::sanitized(Some(6), Some(false)),
+    )
+    .await
+    .unwrap();
+    assert!(diff_u1.patch_id.is_some());
+    assert!(diff_u6.patch_id.is_some());
+    assert_ne!(diff_u1.patch_id, diff_u6.patch_id);
+    assert!(!diff_u1.ignore_whitespace);
+    assert_eq!(diff_u1.hunks.len(), 2);
+    assert_eq!(diff_u6.hunks.len(), 2);
+    assert!(diff_u6.hunks[0].lines.len() > diff_u1.hunks[0].lines.len());
+
+    // Clamping: 0 -> 1, 255 -> 20
+    let clamped_low = DiffOptions::sanitized(Some(0), None);
+    let clamped_high = DiffOptions::sanitized(Some(255), None);
+    assert_eq!(clamped_low.context_lines, 1);
+    assert_eq!(clamped_high.context_lines, 20);
+
+    // Ignore whitespace (-w) hides whitespace-only line 2 hunk AND disables patch_id!
+    let diff_w = get_file_diff_with_options(
+        &runner,
+        p,
+        Some(p),
+        &target,
+        false,
+        DiffOptions::sanitized(Some(3), Some(true)),
+    )
+    .await
+    .unwrap();
+    assert!(diff_w.ignore_whitespace);
+    assert!(
+        diff_w.patch_id.is_none(),
+        "patch_id MUST be None when ignore_whitespace is true"
+    );
+    assert_eq!(diff_w.hunks.len(), 1);
+    assert_eq!(diff_w.additions, 1);
+    assert_eq!(diff_w.deletions, 1);
+
+    // apply_selection explicitly rejects ignore_whitespace = Some(true)
+    let err = apply_selection(
+        &runner,
+        p,
+        &PatchRequest {
+            action: PatchAction::Stage,
+            target: target.clone(),
+            patch_id: diff_u1.patch_id.clone().unwrap(),
+            selection: Selection::Hunk { hunk: 0 },
+            context_lines: Some(3),
+            ignore_whitespace: Some(true),
+        },
+    )
+    .await
+    .expect_err("apply_selection must reject ignore_whitespace=true");
+    assert!(err.to_string().contains("Ignore Whitespace"));
+
+    // apply_selection works cleanly with non-default context_lines = 6 (ignore_whitespace = false)
+    apply_selection(
+        &runner,
+        p,
+        &PatchRequest {
+            action: PatchAction::Stage,
+            target: target.clone(),
+            patch_id: diff_u6.patch_id.unwrap(),
+            selection: Selection::Hunk { hunk: 1 },
+            context_lines: Some(6),
+            ignore_whitespace: Some(false),
+        },
+    )
+    .await
+    .expect("hunk staging with custom context_lines=6 should succeed");
+    assert!(git(p, &["diff", "--cached"]).contains("line 25 CHANGED"));
+    assert!(!git(p, &["diff", "--cached"]).contains("line   2  "));
 }

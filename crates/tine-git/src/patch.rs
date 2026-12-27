@@ -1,7 +1,9 @@
 //! Rebuild one file's patch from the trusted Git diff, never from client-supplied patch text.
-use crate::cli::{GitCommandRunner, diff::get_file_diff};
+use crate::cli::{GitCommandRunner, diff::get_file_diff_with_options};
 use crate::error::{GitError, Result};
-use crate::types::{DiffHunk, DiffLineKind as Kind, DiffTarget, FileChangeKind, FileDiff};
+use crate::types::{
+    DiffHunk, DiffLineKind as Kind, DiffOptions, DiffTarget, FileChangeKind, FileDiff,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -29,6 +31,10 @@ pub struct PatchRequest {
     pub target: DiffTarget,
     pub patch_id: String,
     pub selection: Selection,
+    #[serde(default)]
+    pub context_lines: Option<u8>,
+    #[serde(default)]
+    pub ignore_whitespace: Option<bool>,
 }
 
 fn invalid(message: &str) -> GitError {
@@ -264,7 +270,14 @@ pub async fn apply_selection(
             "Line-level and hunk-level patch operations are disabled for Git LFS tracked files. Use whole-file Stage, Unstage, or Git LFS actions instead.",
         ));
     }
-    let diff = get_file_diff(runner, wd, Some(wd), &request.target, true).await?;
+    if request.ignore_whitespace.unwrap_or(false) {
+        return Err(invalid(
+            "Line-level and hunk-level staging is disabled while Ignore Whitespace is enabled. Disable Ignore Whitespace to stage, unstage, or discard selected lines.",
+        ));
+    }
+    let options = DiffOptions::sanitized(request.context_lines, Some(false));
+    let diff =
+        get_file_diff_with_options(runner, wd, Some(wd), &request.target, true, options).await?;
     if diff.patch_id.as_deref() != Some(&request.patch_id) {
         return Err(invalid(
             "The diff changed. Review the latest version and select the lines again.",

@@ -88,6 +88,7 @@ pub fn parse_unified_diff(
             hunks: Vec::new(),
             raw_headers: Vec::new(),
             lfs_diff: None,
+            ignore_whitespace: false,
         };
     }
 
@@ -287,6 +288,7 @@ pub fn parse_unified_diff(
         hunks,
         raw_headers,
         lfs_diff: None,
+        ignore_whitespace: false,
     }
 }
 
@@ -314,6 +316,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
                 "Binary file".to_string(),
             ],
             lfs_diff: None,
+            ignore_whitespace: false,
         };
     }
 
@@ -334,6 +337,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
                 "new file mode 100644".to_string(),
             ],
             lfs_diff: None,
+            ignore_whitespace: false,
         };
     }
 
@@ -401,6 +405,7 @@ pub fn build_untracked_file_diff(path: &str, bytes: &[u8], force_large: bool) ->
             format!("+++ b/{path}"),
         ],
         lfs_diff: None,
+        ignore_whitespace: false,
     }
 }
 

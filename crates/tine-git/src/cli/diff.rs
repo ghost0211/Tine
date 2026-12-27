@@ -7,7 +7,7 @@ use crate::cli::{GitCommandRunner, validate_non_flag_arg};
 use crate::error::{GitError, Result};
 use crate::parse::diff::{MAX_DIFF_BYTES, parse_diff_tree_raw_numstat_z, parse_unified_diff};
 use crate::read::GixRepoHandle;
-use crate::types::{CommitDetail, DiffTarget, FileChangeKind, FileDiff};
+use crate::types::{CommitDetail, DiffOptions, DiffTarget, FileChangeKind, FileDiff};
 
 pub fn validate_repo_relative_path(path: &str) -> Result<()> {
     if path.is_empty() || path.contains('\0') {
@@ -51,6 +51,28 @@ pub async fn get_file_diff(
     target: &DiffTarget,
     force_large: bool,
 ) -> Result<FileDiff> {
+    get_file_diff_with_options(
+        runner,
+        repo_path,
+        workdir,
+        target,
+        force_large,
+        DiffOptions::default(),
+    )
+    .await
+}
+
+pub async fn get_file_diff_with_options(
+    runner: &GitCommandRunner,
+    repo_path: &Path,
+    workdir: Option<&Path>,
+    target: &DiffTarget,
+    force_large: bool,
+    options: DiffOptions,
+) -> Result<FileDiff> {
+    let options =
+        DiffOptions::sanitized(Some(options.context_lines), Some(options.ignore_whitespace));
+    let unified_arg = format!("-U{}", options.context_lines);
     match target {
         DiffTarget::WorktreeUnstaged { path }
         | DiffTarget::WorktreeStaged { path }
@@ -113,6 +135,7 @@ pub async fn get_file_diff(
                             "new file mode 100644".to_string(),
                         ],
                         lfs_diff: None,
+                        ignore_whitespace: options.ignore_whitespace,
                     });
                 }
 
@@ -132,9 +155,12 @@ pub async fn get_file_diff(
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
                 "--submodule=short",
-                "-U3",
-                "--",
+                unified_arg.as_str(),
             ]);
+            if options.ignore_whitespace {
+                args.push("-w");
+            }
+            args.push("--");
             if untracked {
                 args.push("/dev/null");
             }
@@ -147,6 +173,7 @@ pub async fn get_file_diff(
             let out = runner.run_read(wd, &args).await?;
             let raw = &out.stdout;
             let mut diff = parse_unified_diff(raw, path, FileChangeKind::Modified, force_large);
+            diff.ignore_whitespace = options.ignore_whitespace;
             diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(&diff, None);
             if diff.lfs_diff.is_some()
                 && let Ok(common_out) = runner
@@ -181,7 +208,10 @@ pub async fn get_file_diff(
             ))
             .then(|| path.clone());
             diff.new_path = (diff.status != FileChangeKind::Deleted).then(|| path.clone());
-            if !diff.is_binary
+            // SAFETY: Never emit a patch_id when ignore_whitespace (-w) is active so
+            // hunk/line staging cannot apply a whitespace-ignored patch to the index/worktree.
+            if !options.ignore_whitespace
+                && !diff.is_binary
                 && !diff.is_truncated
                 && !diff.hunks.is_empty()
                 && raw.starts_with(b"diff --git ")
@@ -247,10 +277,13 @@ pub async fn get_file_diff(
                 "--no-ext-diff",
                 "--no-textconv",
                 "-M",
-                "-U3",
+                unified_arg.as_str(),
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
             ]);
+            if options.ignore_whitespace {
+                args.push("-w");
+            }
             if let Some(index) = parent_index {
                 if parents.is_empty() {
                     return Err(GitError::InvalidInput {
@@ -280,6 +313,7 @@ pub async fn get_file_diff(
             let out = runner.run_read(repo_path, &args).await?;
             let mut diff =
                 parse_unified_diff(&out.stdout, path, FileChangeKind::Modified, force_large);
+            diff.ignore_whitespace = options.ignore_whitespace;
             diff.lfs_diff = crate::lfs::discover::parse_lfs_diff_metadata(&diff, None);
             if diff.lfs_diff.is_some()
                 && let Ok(common_out) = runner

@@ -27,6 +27,11 @@ pub const MAX_FONT_FAMILY_CHARS: usize = 120;
 pub const MAX_COMMAND_ID_CHARS: usize = 80;
 pub const MAX_SHORTCUT_CHARS: usize = 64;
 pub const MAX_SHORTCUT_BINDINGS: usize = 512;
+pub const MAX_CUSTOM_GIT_PATH_CHARS: usize = tine_git::cli::MAX_CUSTOM_GIT_PATH_CHARS;
+pub const DEFAULT_DIFF_CONTEXT_LINES: u8 = tine_git::types::DEFAULT_DIFF_CONTEXT_LINES;
+pub const MIN_DIFF_CONTEXT_LINES: u8 = tine_git::types::MIN_DIFF_CONTEXT_LINES;
+pub const MAX_DIFF_CONTEXT_LINES: u8 = tine_git::types::MAX_DIFF_CONTEXT_LINES;
+pub const MAX_SKIPPED_VERSION_CHARS: usize = 64;
 
 static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -445,8 +450,292 @@ impl ShortcutsUpdateInput {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum AppLocale {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+}
+
+impl AppLocale {
+    pub fn from_str_strict(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "system" => Some(Self::System),
+            "en" => Some(Self::En),
+            "zh-CN" => Some(Self::ZhCn),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::En => "en",
+            Self::ZhCn => "zh-CN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageSettings {
+    #[serde(default)]
+    pub locale: AppLocale,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageUpdateInput {
+    pub locale: String,
+}
+
+impl LanguageUpdateInput {
+    pub fn validate(&self) -> Result<AppLocale, String> {
+        AppLocale::from_str_strict(&self.locale).ok_or_else(|| {
+            format!(
+                "Invalid locale '{}'. Expected 'system', 'en', or 'zh-CN'.",
+                self.locale
+            )
+        })
+    }
+}
+
+fn default_confirm_before_discard() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneralSettings {
+    #[serde(default = "default_confirm_before_discard")]
+    pub confirm_before_discard: bool,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            confirm_before_discard: true,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneralUpdateInput {
+    pub confirm_before_discard: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSettings {
+    #[serde(default)]
+    pub custom_git_path: Option<String>,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitUpdateInput {
+    #[serde(default)]
+    pub custom_git_path: Option<String>,
+}
+
+pub fn validate_custom_git_path(raw: Option<&str>) -> Result<Option<String>, String> {
+    match raw {
+        None => Ok(None),
+        Some(value) => tine_git::cli::validate_git_path_input(value).map(Some),
+    }
+}
+
+impl GitUpdateInput {
+    pub fn validate(&self) -> Result<Option<String>, String> {
+        validate_custom_git_path(self.custom_git_path.as_deref())
+    }
+}
+
+fn default_diff_context_lines() -> u8 {
+    DEFAULT_DIFF_CONTEXT_LINES
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSettings {
+    #[serde(default = "default_diff_context_lines")]
+    pub context_lines: u8,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+    #[serde(default)]
+    pub word_wrap: bool,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl Default for DiffSettings {
+    fn default() -> Self {
+        Self {
+            context_lines: DEFAULT_DIFF_CONTEXT_LINES,
+            ignore_whitespace: false,
+            word_wrap: false,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffUpdateInput {
+    pub context_lines: i64,
+    pub ignore_whitespace: bool,
+    pub word_wrap: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValidatedDiff {
+    pub context_lines: u8,
+    pub ignore_whitespace: bool,
+    pub word_wrap: bool,
+}
+
+impl DiffUpdateInput {
+    pub fn validate(&self) -> Result<ValidatedDiff, String> {
+        if !(i64::from(MIN_DIFF_CONTEXT_LINES)..=i64::from(MAX_DIFF_CONTEXT_LINES))
+            .contains(&self.context_lines)
+        {
+            return Err(format!(
+                "contextLines must be between {MIN_DIFF_CONTEXT_LINES} and {MAX_DIFF_CONTEXT_LINES}."
+            ));
+        }
+        Ok(ValidatedDiff {
+            context_lines: self.context_lines as u8,
+            ignore_whitespace: self.ignore_whitespace,
+            word_wrap: self.word_wrap,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Prerelease,
+}
+
+impl UpdateChannel {
+    pub fn from_str_strict(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "stable" => Some(Self::Stable),
+            "prerelease" => Some(Self::Prerelease),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Prerelease => "prerelease",
+        }
+    }
+}
+
+fn default_auto_check() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    #[serde(default = "default_auto_check")]
+    pub auto_check: bool,
+    #[serde(default)]
+    pub channel: UpdateChannel,
+    #[serde(default)]
+    pub skipped_version: Option<String>,
+    #[serde(flatten, default)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            channel: UpdateChannel::Stable,
+            skipped_version: None,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatesUpdateInput {
+    pub auto_check: bool,
+    pub channel: String,
+    #[serde(default)]
+    pub skipped_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedUpdates {
+    pub auto_check: bool,
+    pub channel: UpdateChannel,
+    pub skipped_version: Option<String>,
+}
+
+pub fn validate_skipped_version(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    if value.chars().any(|ch| ch.is_control() || ch == '\0') {
+        return Err("skippedVersion cannot contain control or NUL characters.".into());
+    }
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("skippedVersion cannot be empty. Pass null to clear it.".into());
+    }
+    if trimmed.chars().count() > MAX_SKIPPED_VERSION_CHARS {
+        return Err(format!(
+            "skippedVersion exceeds maximum length of {MAX_SKIPPED_VERSION_CHARS} characters."
+        ));
+    }
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let parsed = semver::Version::parse(stripped)
+        .map_err(|err| format!("Invalid skippedVersion '{trimmed}': {err}"))?;
+    Ok(Some(parsed.to_string()))
+}
+
+impl UpdatesUpdateInput {
+    pub fn validate(&self) -> Result<ValidatedUpdates, String> {
+        let channel = UpdateChannel::from_str_strict(&self.channel).ok_or_else(|| {
+            format!(
+                "Invalid update channel '{}'. Expected 'stable' or 'prerelease'.",
+                self.channel
+            )
+        })?;
+        let skipped_version = validate_skipped_version(self.skipped_version.as_deref())?;
+        Ok(ValidatedUpdates {
+            auto_check: self.auto_check,
+            channel,
+            skipped_version,
+        })
+    }
+}
+
 /// Top-level application settings persisted in `settings.json`.
-/// Unknown top-level sections and unknown nested keys inside `appearance` and `shortcuts`
+/// Unknown top-level sections and unknown nested keys inside every section
 /// are preserved verbatim for forward compatibility.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -457,6 +746,16 @@ pub struct AppSettings {
     pub appearance: AppearanceSettings,
     #[serde(default, skip_serializing_if = "ShortcutSettings::is_empty")]
     pub shortcuts: ShortcutSettings,
+    #[serde(default)]
+    pub language: LanguageSettings,
+    #[serde(default)]
+    pub general: GeneralSettings,
+    #[serde(default)]
+    pub git: GitSettings,
+    #[serde(default)]
+    pub diff: DiffSettings,
+    #[serde(default)]
+    pub updates: UpdateSettings,
     #[serde(flatten, default)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -467,6 +766,11 @@ impl Default for AppSettings {
             version: APP_SETTINGS_VERSION,
             appearance: AppearanceSettings::default(),
             shortcuts: ShortcutSettings::default(),
+            language: LanguageSettings::default(),
+            general: GeneralSettings::default(),
+            git: GitSettings::default(),
+            diff: DiffSettings::default(),
+            updates: UpdateSettings::default(),
             extra: BTreeMap::new(),
         }
     }
@@ -646,6 +950,146 @@ fn parse_shortcuts_object(
     shortcuts
 }
 
+fn parse_language_object(map: &Map<String, Value>, warnings: &mut Vec<String>) -> LanguageSettings {
+    let mut language = LanguageSettings::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "locale" => {
+                if let Some(locale) = value.as_str().and_then(AppLocale::from_str_strict) {
+                    language.locale = locale;
+                } else {
+                    warnings.push("language.locale was invalid and reset to 'system'.".into());
+                }
+            }
+            _ => {
+                language.extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    language
+}
+
+fn parse_general_object(map: &Map<String, Value>, warnings: &mut Vec<String>) -> GeneralSettings {
+    let mut general = GeneralSettings::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "confirmBeforeDiscard" => {
+                if let Some(v) = value.as_bool() {
+                    general.confirm_before_discard = v;
+                } else {
+                    warnings
+                        .push("general.confirmBeforeDiscard was invalid and reset to true.".into());
+                }
+            }
+            _ => {
+                general.extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    general
+}
+
+fn parse_git_object(map: &Map<String, Value>, warnings: &mut Vec<String>) -> GitSettings {
+    let mut git = GitSettings::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "customGitPath" => match value {
+                Value::Null => git.custom_git_path = None,
+                Value::String(s) => match validate_custom_git_path(Some(s)) {
+                    Ok(valid) => git.custom_git_path = valid,
+                    Err(_) => {
+                        warnings.push("git.customGitPath was invalid and cleared.".into());
+                    }
+                },
+                _ => {
+                    warnings.push("git.customGitPath was invalid and cleared.".into());
+                }
+            },
+            _ => {
+                git.extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    git
+}
+
+fn parse_diff_object(map: &Map<String, Value>, warnings: &mut Vec<String>) -> DiffSettings {
+    let mut diff = DiffSettings::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "contextLines" => {
+                if let Some(n) = parse_u16_in_range(
+                    value,
+                    u16::from(MIN_DIFF_CONTEXT_LINES),
+                    u16::from(MAX_DIFF_CONTEXT_LINES),
+                ) {
+                    diff.context_lines = n as u8;
+                } else {
+                    warnings.push(format!(
+                        "diff.contextLines was out of range ({MIN_DIFF_CONTEXT_LINES}-{MAX_DIFF_CONTEXT_LINES}) and reset to {DEFAULT_DIFF_CONTEXT_LINES}."
+                    ));
+                }
+            }
+            "ignoreWhitespace" => {
+                if let Some(v) = value.as_bool() {
+                    diff.ignore_whitespace = v;
+                } else {
+                    warnings.push("diff.ignoreWhitespace was invalid and reset to false.".into());
+                }
+            }
+            "wordWrap" => {
+                if let Some(v) = value.as_bool() {
+                    diff.word_wrap = v;
+                } else {
+                    warnings.push("diff.wordWrap was invalid and reset to false.".into());
+                }
+            }
+            _ => {
+                diff.extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    diff
+}
+
+fn parse_updates_object(map: &Map<String, Value>, warnings: &mut Vec<String>) -> UpdateSettings {
+    let mut updates = UpdateSettings::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "autoCheck" => {
+                if let Some(v) = value.as_bool() {
+                    updates.auto_check = v;
+                } else {
+                    warnings.push("updates.autoCheck was invalid and reset to true.".into());
+                }
+            }
+            "channel" => {
+                if let Some(ch) = value.as_str().and_then(UpdateChannel::from_str_strict) {
+                    updates.channel = ch;
+                } else {
+                    warnings.push("updates.channel was invalid and reset to 'stable'.".into());
+                }
+            }
+            "skippedVersion" => match value {
+                Value::Null => updates.skipped_version = None,
+                Value::String(s) => match validate_skipped_version(Some(s)) {
+                    Ok(valid) => updates.skipped_version = valid,
+                    Err(_) => {
+                        warnings.push("updates.skippedVersion was invalid and cleared.".into());
+                    }
+                },
+                _ => {
+                    warnings.push("updates.skippedVersion was invalid and cleared.".into());
+                }
+            },
+            _ => {
+                updates.extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    updates
+}
+
 impl AppSettings {
     fn parse_json_str(raw: &str) -> Result<ParseOutcome, String> {
         let value: Value = serde_json::from_str(raw).map_err(|err| err.to_string())?;
@@ -686,6 +1130,64 @@ impl AppSettings {
                     None => {
                         warnings.push(
                             "shortcuts section was not a JSON object and reset to defaults.".into(),
+                        );
+                    }
+                },
+                "language" => match val {
+                    Value::Object(map) => {
+                        settings.language = parse_language_object(map, &mut warnings);
+                    }
+                    Value::String(raw_locale) => {
+                        if let Some(locale) = AppLocale::from_str_strict(raw_locale) {
+                            settings.language.locale = locale;
+                        } else {
+                            warnings
+                                .push("language section was invalid and reset to defaults.".into());
+                        }
+                    }
+                    _ => {
+                        warnings.push(
+                            "language section was not a JSON object and reset to defaults.".into(),
+                        );
+                    }
+                },
+                "general" => match val.as_object() {
+                    Some(map) => {
+                        settings.general = parse_general_object(map, &mut warnings);
+                    }
+                    None => {
+                        warnings.push(
+                            "general section was not a JSON object and reset to defaults.".into(),
+                        );
+                    }
+                },
+                "git" => match val.as_object() {
+                    Some(map) => {
+                        settings.git = parse_git_object(map, &mut warnings);
+                    }
+                    None => {
+                        warnings.push(
+                            "git section was not a JSON object and reset to defaults.".into(),
+                        );
+                    }
+                },
+                "diff" => match val.as_object() {
+                    Some(map) => {
+                        settings.diff = parse_diff_object(map, &mut warnings);
+                    }
+                    None => {
+                        warnings.push(
+                            "diff section was not a JSON object and reset to defaults.".into(),
+                        );
+                    }
+                },
+                "updates" => match val.as_object() {
+                    Some(map) => {
+                        settings.updates = parse_updates_object(map, &mut warnings);
+                    }
+                    None => {
+                        warnings.push(
+                            "updates section was not a JSON object and reset to defaults.".into(),
                         );
                     }
                 },
@@ -1068,6 +1570,250 @@ impl SettingsStore {
         }
         self.persist_locked(&mut state, next, client_seq)
     }
+
+    /// Validates and atomically updates only `language.locale`, preserving
+    /// unknown keys inside `language` and every other top-level section.
+    pub fn update_language(
+        &self,
+        input: &LanguageUpdateInput,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let locale = input.validate().map_err(SettingsError::InvalidInput)?;
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        next.language.locale = locale;
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    pub fn reset_language(
+        &self,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        let preserved_extra = std::mem::take(&mut next.language.extra);
+        next.version = APP_SETTINGS_VERSION;
+        next.language = LanguageSettings {
+            extra: preserved_extra,
+            ..LanguageSettings::default()
+        };
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    /// Validates and atomically updates only known `general` fields.
+    pub fn update_general(
+        &self,
+        input: &GeneralUpdateInput,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        next.general.confirm_before_discard = input.confirm_before_discard;
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    pub fn reset_general(
+        &self,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        let preserved_extra = std::mem::take(&mut next.general.extra);
+        next.version = APP_SETTINGS_VERSION;
+        next.general = GeneralSettings {
+            extra: preserved_extra,
+            ..GeneralSettings::default()
+        };
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    /// Validates and atomically updates only `git.customGitPath`, preserving
+    /// unknown keys inside `git` and all other top-level sections.
+    pub fn update_git(
+        &self,
+        input: &GitUpdateInput,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let custom_git_path = input.validate().map_err(SettingsError::InvalidInput)?;
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        next.git.custom_git_path = custom_git_path;
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    pub fn reset_git(&self, client_seq: Option<u64>) -> Result<AppSettingsState, SettingsError> {
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        let preserved_extra = std::mem::take(&mut next.git.extra);
+        next.version = APP_SETTINGS_VERSION;
+        next.git = GitSettings {
+            extra: preserved_extra,
+            ..GitSettings::default()
+        };
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    /// Validates and atomically updates only known `diff` fields.
+    pub fn update_diff(
+        &self,
+        input: &DiffUpdateInput,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let validated = input.validate().map_err(SettingsError::InvalidInput)?;
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        next.diff.context_lines = validated.context_lines;
+        next.diff.ignore_whitespace = validated.ignore_whitespace;
+        next.diff.word_wrap = validated.word_wrap;
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    pub fn reset_diff(&self, client_seq: Option<u64>) -> Result<AppSettingsState, SettingsError> {
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        let preserved_extra = std::mem::take(&mut next.diff.extra);
+        next.version = APP_SETTINGS_VERSION;
+        next.diff = DiffSettings {
+            extra: preserved_extra,
+            ..DiffSettings::default()
+        };
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    /// Validates and atomically updates only known `updates` fields.
+    pub fn update_updates(
+        &self,
+        input: &UpdatesUpdateInput,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let validated = input.validate().map_err(SettingsError::InvalidInput)?;
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        next.version = APP_SETTINGS_VERSION;
+        next.updates.auto_check = validated.auto_check;
+        next.updates.channel = validated.channel;
+        next.updates.skipped_version = validated.skipped_version;
+        self.persist_locked(&mut state, next, client_seq)
+    }
+
+    pub fn reset_updates(
+        &self,
+        client_seq: Option<u64>,
+    ) -> Result<AppSettingsState, SettingsError> {
+        let _ = self.get_or_load();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SettingsError::Io("application settings lock poisoned".into()))?;
+        self.ensure_loaded_and_writable(&state)?;
+        if let Some(seq) = client_seq
+            && seq < state.last_client_seq
+        {
+            return Ok(Self::snapshot_locked(&state));
+        }
+        let mut next = state.settings.clone();
+        let preserved_extra = std::mem::take(&mut next.updates.extra);
+        next.version = APP_SETTINGS_VERSION;
+        next.updates = UpdateSettings {
+            extra: preserved_extra,
+            ..UpdateSettings::default()
+        };
+        self.persist_locked(&mut state, next, client_seq)
+    }
 }
 
 pub type SharedSettingsStore = Arc<SettingsStore>;
@@ -1236,7 +1982,8 @@ mod tests {
                 },
                 "git": { "executablePath": "/usr/local/bin/git" },
                 "shortcuts": { "openSettings": "Ctrl+," },
-                "language": "zh-CN"
+                "language": "zh-CN",
+                "futurePlugin": { "enabled": true }
             }"#,
         )
         .unwrap();
@@ -1247,8 +1994,13 @@ mod tests {
             Some(&serde_json::json!("teal"))
         );
         assert_eq!(
-            loaded.settings.extra.get("git"),
-            Some(&serde_json::json!({ "executablePath": "/usr/local/bin/git" }))
+            loaded.settings.git.extra.get("executablePath"),
+            Some(&serde_json::json!("/usr/local/bin/git"))
+        );
+        assert_eq!(loaded.settings.language.locale, AppLocale::ZhCn);
+        assert_eq!(
+            loaded.settings.extra.get("futurePlugin"),
+            Some(&serde_json::json!({ "enabled": true }))
         );
 
         store
@@ -1264,7 +2016,8 @@ mod tests {
         );
         assert_eq!(after_update["git"]["executablePath"], "/usr/local/bin/git");
         assert_eq!(after_update["shortcuts"]["openSettings"], "Ctrl+,");
-        assert_eq!(after_update["language"], "zh-CN");
+        assert_eq!(after_update["language"]["locale"], "zh-CN");
+        assert_eq!(after_update["futurePlugin"]["enabled"], true);
 
         store.reset_appearance(Some(2)).unwrap();
         let after_reset: Value =
@@ -1277,7 +2030,8 @@ mod tests {
         assert_eq!(after_reset["appearance"]["accentColor"], "teal");
         assert_eq!(after_reset["appearance"]["nestedFuture"]["enabled"], true);
         assert_eq!(after_reset["git"]["executablePath"], "/usr/local/bin/git");
-        assert_eq!(after_reset["language"], "zh-CN");
+        assert_eq!(after_reset["language"]["locale"], "zh-CN");
+        assert_eq!(after_reset["futurePlugin"]["enabled"], true);
     }
 
     #[test]
@@ -1613,7 +2367,7 @@ mod tests {
             raw["shortcuts"]["bindings"]["future.command"],
             "Mod+Shift+Y"
         );
-        assert_eq!(raw["language"], "zh-CN");
+        assert_eq!(raw["language"]["locale"], "zh-CN");
 
         // Reset known command IDs -> preserves unknown command ID, legacy fields, and appearance
         let known = vec![
@@ -1830,5 +2584,233 @@ mod tests {
                 .get("repository.refresh")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn extended_sections_validate_persist_reset_share_seq_and_preserve_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf());
+        let repo_store = ConfigStore::new(dir.path().to_path_buf());
+        repo_store.save(RepoConfig::default()).unwrap();
+        let repos_before = fs::read_to_string(repo_store.path()).unwrap();
+
+        fs::write(
+            store.path(),
+            r#"{
+                "version": 1,
+                "language": { "locale": "en", "dateStyle": "iso" },
+                "general": { "confirmBeforeDiscard": false, "telemetry": false },
+                "git": { "customGitPath": "/usr/bin/git", "preferSystem": true },
+                "diff": { "contextLines": 5, "ignoreWhitespace": true, "wordWrap": true, "algorithm": "histogram" },
+                "updates": { "autoCheck": false, "channel": "prerelease", "skippedVersion": "1.2.0-rc.1", "etag": "abc" },
+                "topExtra": { "flag": 123 }
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = store.load();
+        assert!(loaded.can_save);
+        assert!(loaded.notice.is_none());
+        assert_eq!(loaded.settings.language.locale, AppLocale::En);
+        assert!(!loaded.settings.general.confirm_before_discard);
+        assert_eq!(
+            loaded.settings.git.custom_git_path.as_deref(),
+            Some("/usr/bin/git")
+        );
+        assert_eq!(loaded.settings.diff.context_lines, 5);
+        assert!(loaded.settings.diff.ignore_whitespace);
+        assert!(loaded.settings.diff.word_wrap);
+        assert!(!loaded.settings.updates.auto_check);
+        assert_eq!(loaded.settings.updates.channel, UpdateChannel::Prerelease);
+        assert_eq!(
+            loaded.settings.updates.skipped_version.as_deref(),
+            Some("1.2.0-rc.1")
+        );
+
+        // Update all five sections with monotonic client_seq
+        let s1 = store
+            .update_language(
+                &LanguageUpdateInput {
+                    locale: "zh-CN".into(),
+                },
+                Some(1),
+            )
+            .unwrap();
+        assert_eq!(s1.settings.language.locale, AppLocale::ZhCn);
+
+        let s2 = store
+            .update_general(
+                &GeneralUpdateInput {
+                    confirm_before_discard: true,
+                },
+                Some(2),
+            )
+            .unwrap();
+        assert!(s2.settings.general.confirm_before_discard);
+
+        let s3 = store
+            .update_git(
+                &GitUpdateInput {
+                    custom_git_path: Some("  /opt/git/bin/git  ".into()),
+                },
+                Some(3),
+            )
+            .unwrap();
+        assert_eq!(
+            s3.settings.git.custom_git_path.as_deref(),
+            Some("/opt/git/bin/git")
+        );
+
+        let s4 = store
+            .update_diff(
+                &DiffUpdateInput {
+                    context_lines: 12,
+                    ignore_whitespace: false,
+                    word_wrap: true,
+                },
+                Some(4),
+            )
+            .unwrap();
+        assert_eq!(s4.settings.diff.context_lines, 12);
+        assert!(!s4.settings.diff.ignore_whitespace);
+        assert!(s4.settings.diff.word_wrap);
+
+        let s5 = store
+            .update_updates(
+                &UpdatesUpdateInput {
+                    auto_check: true,
+                    channel: "stable".into(),
+                    skipped_version: Some("v2.0.0".into()),
+                },
+                Some(5),
+            )
+            .unwrap();
+        assert_eq!(
+            s5.settings.updates.skipped_version.as_deref(),
+            Some("2.0.0")
+        );
+        assert_eq!(s5.last_client_seq, 5);
+
+        // Stale seq must not overwrite newer sections
+        let stale = store
+            .update_diff(
+                &DiffUpdateInput {
+                    context_lines: 1,
+                    ignore_whitespace: true,
+                    word_wrap: false,
+                },
+                Some(3),
+            )
+            .unwrap();
+        assert_eq!(stale.settings.diff.context_lines, 12);
+
+        // Validation rejections
+        assert!(matches!(
+            store.update_language(
+                &LanguageUpdateInput {
+                    locale: "fr".into()
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_git(
+                &GitUpdateInput {
+                    custom_git_path: Some("   ".into())
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_git(
+                &GitUpdateInput {
+                    custom_git_path: Some("/usr/bin/git\0bad".into())
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_git(
+                &GitUpdateInput {
+                    custom_git_path: Some("a".repeat(MAX_CUSTOM_GIT_PATH_CHARS + 1))
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_diff(
+                &DiffUpdateInput {
+                    context_lines: 0,
+                    ignore_whitespace: false,
+                    word_wrap: false
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_diff(
+                &DiffUpdateInput {
+                    context_lines: 21,
+                    ignore_whitespace: false,
+                    word_wrap: false
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_updates(
+                &UpdatesUpdateInput {
+                    auto_check: true,
+                    channel: "nightly".into(),
+                    skipped_version: None
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.update_updates(
+                &UpdatesUpdateInput {
+                    auto_check: true,
+                    channel: "stable".into(),
+                    skipped_version: Some("not-a-semver".into())
+                },
+                None
+            ),
+            Err(SettingsError::InvalidInput(_))
+        ));
+
+        // Reset each section and verify unknown fields survive everywhere
+        store.reset_language(Some(6)).unwrap();
+        store.reset_general(Some(7)).unwrap();
+        store.reset_git(Some(8)).unwrap();
+        store.reset_diff(Some(9)).unwrap();
+        let after = store.reset_updates(Some(10)).unwrap();
+        assert_eq!(after.settings.language.locale, AppLocale::System);
+        assert!(after.settings.general.confirm_before_discard);
+        assert_eq!(after.settings.git.custom_git_path, None);
+        assert_eq!(after.settings.diff.context_lines, 3);
+        assert!(!after.settings.diff.ignore_whitespace);
+        assert!(!after.settings.diff.word_wrap);
+        assert!(after.settings.updates.auto_check);
+        assert_eq!(after.settings.updates.channel, UpdateChannel::Stable);
+        assert_eq!(after.settings.updates.skipped_version, None);
+
+        let disk: Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(disk["language"]["dateStyle"], "iso");
+        assert_eq!(disk["general"]["telemetry"], false);
+        assert_eq!(disk["git"]["preferSystem"], true);
+        assert_eq!(disk["diff"]["algorithm"], "histogram");
+        assert_eq!(disk["updates"]["etag"], "abc");
+        assert_eq!(disk["topExtra"]["flag"], 123);
+
+        // repos.json never touched
+        assert_eq!(fs::read_to_string(repo_store.path()).unwrap(), repos_before);
     }
 }
