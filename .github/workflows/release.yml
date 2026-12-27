@@ -1,0 +1,820 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Mark the GitHub Release as a prerelease'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Build and stage artifacts on a draft release without publishing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify & Prepare Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      is_dry_run: ${{ steps.meta.outputs.is_dry_run }}
+      release_id: ${{ steps.draft.outputs.release_id }}
+      release_url: ${{ steps.draft.outputs.release_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Validate version metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+
+          function readWorkspaceCargoVersion(filePath) {
+            const content = fs.readFileSync(filePath, 'utf8');
+            const lines = content.split(/\r?\n/);
+            let inWorkspacePackage = false;
+            for (const rawLine of lines) {
+              const line = rawLine.replace(/#.*$/, '').trim();
+              if (!line) continue;
+              if (line.startsWith('[')) {
+                inWorkspacePackage = line === '[workspace.package]';
+                continue;
+              }
+              if (inWorkspacePackage) {
+                const match = line.match(/^version\s*=\s*"([^"]+)"$/);
+                if (match) return match[1];
+              }
+            }
+            throw new Error(`Could not find [workspace.package] version in ${filePath}`);
+          }
+
+          function checkMemberCrateVersion(filePath, expectedVersion) {
+            const content = fs.readFileSync(filePath, 'utf8');
+            const lines = content.split(/\r?\n/);
+            let inPackage = false;
+            for (const rawLine of lines) {
+              const line = rawLine.replace(/#.*$/, '').trim();
+              if (!line) continue;
+              if (line.startsWith('[')) {
+                inPackage = line === '[package]';
+                continue;
+              }
+              if (inPackage) {
+                if (/^version\.workspace\s*=\s*true$/.test(line)) return;
+                const match = line.match(/^version\s*=\s*"([^"]+)"$/);
+                if (match) {
+                  if (match[1] !== expectedVersion) {
+                    throw new Error(
+                      `${filePath} version (${match[1]}) does not match Cargo.toml (${expectedVersion})`
+                    );
+                  }
+                  return;
+                }
+              }
+            }
+            throw new Error(`Could not verify [package] version in ${filePath}`);
+          }
+
+          const cargoVersion = readWorkspaceCargoVersion('Cargo.toml');
+          checkMemberCrateVersion('crates/tine-git/Cargo.toml', cargoVersion);
+          checkMemberCrateVersion('src-tauri/Cargo.toml', cargoVersion);
+
+          const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const packageVersion = packageJson.version;
+
+          const tauriConf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+          const tauriVersion = tauriConf.version;
+
+          const semverRe = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+          for (const [label, value] of [
+            ['Cargo.toml', cargoVersion],
+            ['package.json', packageVersion],
+            ['src-tauri/tauri.conf.json', tauriVersion],
+          ]) {
+            if (typeof value !== 'string' || !semverRe.test(value)) {
+              throw new Error(`Invalid semver version in ${label}: ${JSON.stringify(value)}`);
+            }
+          }
+
+          if (cargoVersion !== packageVersion || cargoVersion !== tauriVersion) {
+            console.error('Version mismatch across repository manifests:');
+            console.error(`  Cargo.toml:               ${cargoVersion}`);
+            console.error(`  package.json:             ${packageVersion}`);
+            console.error(`  src-tauri/tauri.conf.json: ${tauriVersion}`);
+            process.exit(1);
+          }
+
+          const eventName = process.env.EVENT_NAME;
+          const refName = process.env.REF_NAME || '';
+          const inputPrerelease = process.env.INPUT_PRERELEASE === 'true';
+          const inputDryRun = process.env.INPUT_DRY_RUN === 'true';
+
+          let tagName = `v${cargoVersion}`;
+          let isPrerelease = cargoVersion.includes('-');
+          let isDryRun = false;
+
+          if (eventName === 'push') {
+            if (!refName.startsWith('v')) {
+              throw new Error(`Release tag must start with "v", got "${refName}"`);
+            }
+            const tagVersion = refName.slice(1);
+            if (tagVersion !== cargoVersion) {
+              console.error('Git tag version does not match manifest versions:');
+              console.error(`  Git tag (${refName}):        ${tagVersion}`);
+              console.error(`  Cargo.toml:               ${cargoVersion}`);
+              console.error(`  package.json:             ${packageVersion}`);
+              console.error(`  src-tauri/tauri.conf.json: ${tauriVersion}`);
+              process.exit(1);
+            }
+            tagName = refName;
+            isPrerelease = tagVersion.includes('-');
+            isDryRun = false;
+          } else {
+            isPrerelease = inputPrerelease || cargoVersion.includes('-');
+            isDryRun = inputDryRun;
+          }
+
+          console.log(`Validated release version: ${cargoVersion} (tag=${tagName}, prerelease=${isPrerelease}, dry_run=${isDryRun})`);
+
+          const outputLines = [
+            `version=${cargoVersion}`,
+            `tag_name=${tagName}`,
+            `is_prerelease=${isPrerelease}`,
+            `is_dry_run=${isDryRun}`,
+          ];
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `${outputLines.join('\n')}\n`);
+          EOF
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend typecheck
+        run: pnpm typecheck
+
+      - name: Frontend tests
+        run: pnpm test
+
+      - name: Install Linux Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            git-lfs
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Ensure frontendDist placeholder exists for Tauri macro
+        run: mkdir -p dist
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+
+      - name: Rust clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust workspace tests
+        env:
+          TINE_REQUIRE_GIT_LFS: "1"
+        run: cargo test --workspace
+
+      - name: Create or reuse draft GitHub Release
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          IS_DRY_RUN: ${{ steps.meta.outputs.is_dry_run }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+
+          function escapeRegExp(str) {
+            return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          }
+
+          function extractChangelogSection(version) {
+            if (!fs.existsSync('CHANGELOG.md')) return null;
+            const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+            const headingRe = new RegExp(`^##\\s+\\[${escapeRegExp(version)}\\](?:\\s|$)`);
+            const nextSectionRe = /^##\s+\[/;
+            const refLinkRe = /^\[[^\]]+\]:\s+https?:\/\//;
+
+            let startIdx = -1;
+            for (let i = 0; i < lines.length; i += 1) {
+              if (headingRe.test(lines[i])) {
+                startIdx = i + 1;
+                break;
+              }
+            }
+            if (startIdx === -1) return null;
+
+            const section = [];
+            for (let i = startIdx; i < lines.length; i += 1) {
+              if (nextSectionRe.test(lines[i]) || refLinkRe.test(lines[i])) break;
+              section.push(lines[i]);
+            }
+            const body = section.join('\n').trim();
+            return body.length > 0 ? body : null;
+          }
+
+          function ghApi(endpoint, method = 'GET', payload = null) {
+            const args = ['api', endpoint, '--method', method, '-H', 'Accept: application/vnd.github+json'];
+            let input;
+            if (payload !== null) {
+              args.push('--input', '-');
+              input = JSON.stringify(payload);
+            }
+            const stdout = execFileSync('gh', args, {
+              input,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'inherit'],
+            });
+            return stdout && stdout.trim() ? JSON.parse(stdout) : null;
+          }
+
+          function ghApiPaginate(endpoint) {
+            const stdout = execFileSync(
+              'gh',
+              ['api', '--paginate', '--slurp', endpoint, '-H', 'Accept: application/vnd.github+json'],
+              { encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] }
+            );
+            if (!stdout || !stdout.trim()) return [];
+            const parsed = JSON.parse(stdout);
+            return Array.isArray(parsed[0]) ? parsed.flat() : parsed;
+          }
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const sha = process.env.GITHUB_SHA;
+          const runNumber = process.env.GITHUB_RUN_NUMBER;
+          const version = process.env.VERSION;
+          const baseTagName = process.env.TAG_NAME;
+          const isPrerelease = process.env.IS_PRERELEASE === 'true';
+          const isDryRun = process.env.IS_DRY_RUN === 'true';
+
+          const extracted = extractChangelogSection(version);
+          const linkRef = isDryRun ? sha : baseTagName;
+          const fallbackBody = [
+            `Release **Tine ${baseTagName}**.`,
+            '',
+            `See [CHANGELOG.md](https://github.com/${repo}/blob/${linkRef}/CHANGELOG.md) for the full release history.`,
+          ].join('\n');
+          const releaseBody = extracted || fallbackBody;
+
+          let release;
+
+          if (isDryRun) {
+            const dryRunTag = `${baseTagName}-dry-run-${runNumber}`;
+            const dryRunName = `Tine ${baseTagName} (Dry Run #${runNumber})`;
+            console.log(`Creating isolated dry-run draft release ${dryRunTag}`);
+            release = ghApi(`repos/${repo}/releases`, 'POST', {
+              tag_name: dryRunTag,
+              target_commitish: sha,
+              name: dryRunName,
+              body: releaseBody,
+              draft: true,
+              prerelease: isPrerelease,
+            });
+          } else {
+            const releases = ghApiPaginate(`repos/${repo}/releases?per_page=100`);
+            const existingPublished = releases.find((r) => !r.draft && r.tag_name === baseTagName);
+            if (existingPublished) {
+              throw new Error(
+                `A published GitHub Release already exists for tag ${baseTagName} (#${existingPublished.id}). Refusing to overwrite.`
+              );
+            }
+
+            const existingDraft = releases.find((r) => r.draft && r.tag_name === baseTagName);
+            const releaseName = `Tine ${baseTagName}`;
+
+            if (existingDraft) {
+              console.log(`Reusing existing draft release #${existingDraft.id} for ${baseTagName}`);
+              const staleAssets = ghApiPaginate(`repos/${repo}/releases/${existingDraft.id}/assets?per_page=100`);
+              for (const asset of staleAssets) {
+                console.log(`Deleting stale draft asset: ${asset.name} (#${asset.id})`);
+                ghApi(`repos/${repo}/releases/assets/${asset.id}`, 'DELETE');
+              }
+              release = ghApi(`repos/${repo}/releases/${existingDraft.id}`, 'PATCH', {
+                name: releaseName,
+                body: releaseBody,
+                target_commitish: sha,
+                prerelease: isPrerelease,
+                draft: true,
+              });
+            } else {
+              console.log(`Creating draft release for ${baseTagName}`);
+              release = ghApi(`repos/${repo}/releases`, 'POST', {
+                tag_name: baseTagName,
+                target_commitish: sha,
+                name: releaseName,
+                body: releaseBody,
+                draft: true,
+                prerelease: isPrerelease,
+              });
+            }
+          }
+
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `release_id=${release.id}\nrelease_url=${release.html_url}\n`
+          );
+          EOF
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: verify
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            artifact_suffix: linux-x86_64
+          - label: Windows x86_64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+            artifact_suffix: windows-x86_64
+          - label: macOS Apple Silicon (aarch64)
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            bundles: app,dmg
+            artifact_suffix: macos-aarch64
+          - label: macOS Intel (x86_64)
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            bundles: app,dmg
+            artifact_suffix: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            git-lfs
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: release-${{ matrix.artifact_suffix }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure optional Tauri updater signing
+        id: signing
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const hasKey = Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY && process.env.TAURI_SIGNING_PRIVATE_KEY.trim());
+          const configPath = path.join(process.env.RUNNER_TEMP, 'tauri-ci-override.json');
+          const override = {
+            bundle: {
+              createUpdaterArtifacts: hasKey,
+            },
+          };
+          fs.writeFileSync(configPath, `${JSON.stringify(override, null, 2)}\n`, 'utf8');
+          const posixConfigPath = configPath.replace(/\\/g, '/');
+          console.log(`Updater signing ${hasKey ? 'ENABLED' : 'DISABLED (TAURI_SIGNING_PRIVATE_KEY not set)'}`);
+
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `enabled=${hasKey}\nconfig_path=${posixConfigPath}\n`
+          );
+          EOF
+
+      - name: Build Tauri installers and upload to draft release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.verify.outputs.release_id }}
+          uploadUpdaterJson: ${{ steps.signing.outputs.enabled == 'true' }}
+          updaterJsonPreferNsis: true
+          args: --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }} --config ${{ steps.signing.outputs.config_path }}
+
+      - name: Stage build artifacts for publish verification
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const candidateRoots = [
+            path.join('target', process.env.RUST_TARGET, 'release', 'bundle'),
+            path.join('target', 'release', 'bundle'),
+          ];
+          const bundleRoot = candidateRoots.find((dir) => fs.existsSync(dir));
+          if (!bundleRoot) {
+            throw new Error(`Bundle directory not found; checked: ${candidateRoots.join(', ')}`);
+          }
+
+          const stageDir = 'staged-artifacts';
+          fs.rmSync(stageDir, { recursive: true, force: true });
+          fs.mkdirSync(stageDir, { recursive: true });
+
+          const allowedBundleDirs = new Set(['deb', 'appimage', 'msi', 'nsis', 'dmg', 'macos']);
+          const allowedExtRe = /(\.deb|\.AppImage|\.AppImage\.sig|\.msi|\.msi\.sig|\.exe|\.exe\.sig|\.dmg|\.app\.tar\.gz|\.app\.tar\.gz\.sig)$/;
+
+          let copied = 0;
+          for (const entry of fs.readdirSync(bundleRoot, { withFileTypes: true })) {
+            if (!entry.isDirectory() || !allowedBundleDirs.has(entry.name)) continue;
+            const subDir = path.join(bundleRoot, entry.name);
+            for (const item of fs.readdirSync(subDir, { withFileTypes: true })) {
+              if (!item.isFile()) continue;
+              if (!allowedExtRe.test(item.name)) continue;
+              const src = path.join(subDir, item.name);
+              const dst = path.join(stageDir, item.name);
+              fs.copyFileSync(src, dst);
+              console.log(`Staged: ${src} -> ${dst}`);
+              copied += 1;
+            }
+          }
+
+          if (copied === 0) {
+            throw new Error(`No distributable installer artifacts found under: ${bundleRoot}`);
+          }
+          console.log(`Total staged files: ${copied}`);
+          EOF
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ matrix.artifact_suffix }}
+          path: staged-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish Release & Checksums
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-artifacts-*
+          path: workflow-artifacts
+
+      - name: Download draft release assets and generate SHA256SUMS.txt
+        id: checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.verify.outputs.release_id }}
+        run: |
+          node <<'EOF'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { execFileSync } = require('node:child_process');
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const releaseId = process.env.RELEASE_ID;
+
+          const workflowTargets = fs.existsSync('workflow-artifacts')
+            ? fs.readdirSync('workflow-artifacts').sort()
+            : [];
+          console.log(`Downloaded workflow artifact groups: ${workflowTargets.join(', ') || '(none)'}`);
+
+          const assetsJson = execFileSync(
+            'gh',
+            ['api', '--paginate', '--slurp', `repos/${repo}/releases/${releaseId}/assets?per_page=100`, '-H', 'Accept: application/vnd.github+json'],
+            { encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] }
+          );
+          const parsedAssets = assetsJson && assetsJson.trim() ? JSON.parse(assetsJson) : [];
+          const assets = Array.isArray(parsedAssets[0]) ? parsedAssets.flat() : parsedAssets;
+
+          const assetDir = 'release-assets';
+          fs.rmSync(assetDir, { recursive: true, force: true });
+          fs.mkdirSync(assetDir, { recursive: true });
+
+          const downloadableAssets = assets
+            .filter((a) => a.name !== 'SHA256SUMS.txt' && a.name !== 'latest.json')
+            .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+          if (downloadableAssets.length === 0) {
+            throw new Error(`No release assets found on draft release #${releaseId}`);
+          }
+
+          const checksumLines = [];
+          for (const asset of downloadableAssets) {
+            const destPath = path.join(assetDir, asset.name);
+            execFileSync(
+              'curl',
+              [
+                '-fsSL',
+                '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`,
+                '-H', 'Accept: application/octet-stream',
+                '-o', destPath,
+                `https://api.github.com/repos/${repo}/releases/assets/${asset.id}`,
+              ],
+              { stdio: 'inherit' }
+            );
+            const hash = crypto.createHash('sha256').update(fs.readFileSync(destPath)).digest('hex');
+            checksumLines.push(`${hash}  ${asset.name}`);
+            console.log(`${hash}  ${asset.name}`);
+          }
+
+          fs.writeFileSync('SHA256SUMS.txt', `${checksumLines.join('\n')}\n`, 'utf8');
+
+          const latestJsonAsset = assets.find((a) => a.name === 'latest.json');
+          let updaterPlatforms = 'not configured';
+          if (latestJsonAsset) {
+            const latestPath = path.join(assetDir, 'latest.json');
+            execFileSync(
+              'curl',
+              [
+                '-fsSL',
+                '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`,
+                '-H', 'Accept: application/octet-stream',
+                '-o', latestPath,
+                `https://api.github.com/repos/${repo}/releases/assets/${latestJsonAsset.id}`,
+              ],
+              { stdio: 'inherit' }
+            );
+            const manifest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+            const platforms = Object.keys(manifest.platforms || {}).sort();
+            updaterPlatforms = platforms.length > 0 ? platforms.join(', ') : 'empty';
+            console.log(`Verified latest.json updater platforms: ${updaterPlatforms}`);
+          }
+
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `asset_count=${downloadableAssets.length}\nupdater_platforms=${updaterPlatforms}\n`
+          );
+          EOF
+
+      - name: Upload SHA256SUMS.txt workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Extract release notes, upload checksums, and finalize release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          RELEASE_ID: ${{ needs.verify.outputs.release_id }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG_NAME: ${{ needs.verify.outputs.tag_name }}
+          IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+          IS_DRY_RUN: ${{ needs.verify.outputs.is_dry_run }}
+          UPDATER_PLATFORMS: ${{ steps.checksums.outputs.updater_platforms }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+
+          function escapeRegExp(str) {
+            return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          }
+
+          function extractChangelogSection(version) {
+            if (!fs.existsSync('CHANGELOG.md')) return null;
+            const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+            const headingRe = new RegExp(`^##\\s+\\[${escapeRegExp(version)}\\](?:\\s|$)`);
+            const nextSectionRe = /^##\s+\[/;
+            const refLinkRe = /^\[[^\]]+\]:\s+https?:\/\//;
+
+            let startIdx = -1;
+            for (let i = 0; i < lines.length; i += 1) {
+              if (headingRe.test(lines[i])) {
+                startIdx = i + 1;
+                break;
+              }
+            }
+            if (startIdx === -1) return null;
+
+            const section = [];
+            for (let i = startIdx; i < lines.length; i += 1) {
+              if (nextSectionRe.test(lines[i]) || refLinkRe.test(lines[i])) break;
+              section.push(lines[i]);
+            }
+            const body = section.join('\n').trim();
+            return body.length > 0 ? body : null;
+          }
+
+          function ghApi(endpoint, method = 'GET', payload = null) {
+            const args = ['api', endpoint, '--method', method, '-H', 'Accept: application/vnd.github+json'];
+            let input;
+            if (payload !== null) {
+              args.push('--input', '-');
+              input = JSON.stringify(payload);
+            }
+            const stdout = execFileSync('gh', args, {
+              input,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'inherit'],
+            });
+            return stdout && stdout.trim() ? JSON.parse(stdout) : null;
+          }
+
+          function ghApiPaginate(endpoint) {
+            const stdout = execFileSync(
+              'gh',
+              ['api', '--paginate', '--slurp', endpoint, '-H', 'Accept: application/vnd.github+json'],
+              { encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] }
+            );
+            if (!stdout || !stdout.trim()) return [];
+            const parsed = JSON.parse(stdout);
+            return Array.isArray(parsed[0]) ? parsed.flat() : parsed;
+          }
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const sha = process.env.GITHUB_SHA;
+          const releaseId = process.env.RELEASE_ID;
+          const version = process.env.VERSION;
+          const tagName = process.env.TAG_NAME;
+          const isPrerelease = process.env.IS_PRERELEASE === 'true';
+          const isDryRun = process.env.IS_DRY_RUN === 'true';
+
+          const extracted = extractChangelogSection(version);
+          const linkRef = isDryRun ? sha : tagName;
+          const changelogNotes = extracted || [
+            `Release **Tine ${tagName}**.`,
+            '',
+            `See [CHANGELOG.md](https://github.com/${repo}/blob/${linkRef}/CHANGELOG.md) for full details.`,
+          ].join('\n');
+
+          const releaseBody = [
+            changelogNotes,
+            '',
+            '---',
+            '',
+            '### Verification',
+            '',
+            'Verify downloaded installers against `SHA256SUMS.txt`:',
+            '',
+            '```bash',
+            '# Linux',
+            'sha256sum -c --ignore-missing SHA256SUMS.txt',
+            '',
+            '# macOS',
+            'shasum -a 256 -c --ignore-missing SHA256SUMS.txt',
+            '```',
+          ].join('\n');
+
+          const existingAssets = ghApiPaginate(`repos/${repo}/releases/${releaseId}/assets?per_page=100`);
+
+          // Populate latest.json notes from CHANGELOG.md when updater signing is enabled
+          const latestJsonPath = 'release-assets/latest.json';
+          if (fs.existsSync(latestJsonPath)) {
+            const manifest = JSON.parse(fs.readFileSync(latestJsonPath, 'utf8'));
+            manifest.notes = changelogNotes;
+            fs.writeFileSync(latestJsonPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+            for (const asset of existingAssets) {
+              if (asset.name === 'latest.json') {
+                ghApi(`repos/${repo}/releases/assets/${asset.id}`, 'DELETE');
+              }
+            }
+            execFileSync(
+              'curl',
+              [
+                '-fsSL',
+                '-X', 'POST',
+                '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`,
+                '-H', 'Accept: application/vnd.github+json',
+                '-H', 'Content-Type: application/json',
+                '--data-binary', `@${latestJsonPath}`,
+                `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=latest.json`,
+              ],
+              { stdio: 'inherit' }
+            );
+            console.log('Updated latest.json notes with extracted release notes');
+          }
+
+          // Replace any existing SHA256SUMS.txt on re-runs
+          for (const asset of existingAssets) {
+            if (asset.name === 'SHA256SUMS.txt') {
+              ghApi(`repos/${repo}/releases/assets/${asset.id}`, 'DELETE');
+            }
+          }
+
+          // Upload SHA256SUMS.txt
+          execFileSync(
+            'curl',
+            [
+              '-fsSL',
+              '-X', 'POST',
+              '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`,
+              '-H', 'Accept: application/vnd.github+json',
+              '-H', 'Content-Type: text/plain; charset=utf-8',
+              '--data-binary', '@SHA256SUMS.txt',
+              `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=SHA256SUMS.txt`,
+            ],
+            { stdio: 'inherit' }
+          );
+
+          // Publish release or keep as draft on dry_run
+          const updated = ghApi(`repos/${repo}/releases/${releaseId}`, 'PATCH', {
+            body: releaseBody,
+            prerelease: isPrerelease,
+            draft: isDryRun,
+          });
+
+          const checksums = fs.readFileSync('SHA256SUMS.txt', 'utf8').trim();
+          const summary = [
+            `## Release ${tagName}`,
+            '',
+            `- **Status**: ${isDryRun ? 'Draft (dry run)' : isPrerelease ? 'Published (prerelease)' : 'Published'}`,
+            `- **Release URL**: ${updated.html_url}`,
+            `- **Updater Manifest (\`latest.json\`)**: ${process.env.UPDATER_PLATFORMS}`,
+            `- **Changelog Section**: ${extracted ? `Extracted \`[${version}]\` from CHANGELOG.md` : 'Used fallback release notes'}`,
+            '',
+            '### SHA256SUMS.txt',
+            '',
+            '```text',
+            checksums,
+            '```',
+            '',
+          ].join('\n');
+
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          console.log(`Release finalized: ${updated.html_url} (draft=${updated.draft}, prerelease=${updated.prerelease})`);
+          EOF

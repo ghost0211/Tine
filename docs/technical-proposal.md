@@ -427,6 +427,33 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 3. **语义化 Token 与 CodeMirror 动态适配**：基于 Tailwind CSS 4 `@theme inline` 与 `--tine-*` 变量建立明暗语义色板（覆盖基础层、交互状态、Git 状态、Diff、Blame 与 8 轨道提交图，满足 WCAG AA 对比度），完成全应用组件迁移；`ConflictPane` / `ConflictResultEditor` / `HistoricalFileViewer` 通过 CodeMirror 6 `Compartment` 就地重配置双主题与双套语法高亮，切换主题不丢失未保存内容、选区及撤销/重做历史。
 4. **可配置排版与布局联动**：`settingsModel.ts` 提供跨平台 + CJK 回退字体预设，`layoutMetrics.ts` 为全部 5 个虚拟列表（CommitGraph、Diff、Blame、FileHistory、LFS Files）与 `GraphLaneCell` SVG 动态计算行高与列宽并调用 `virtualizer.measure()`；设置中心（`SettingsDialog`、`settingsRegistry.ts`）通过主窗口按钮、`WelcomeScreen` 与 `Ctrl/Cmd+,` 唤起，保留后续快捷键、国际化、Git、Diff、更新与诊断分类扩展点。
 
+> 注：M3 Part 7 自定义快捷键体系与命令面板的详细架构、59 → 66 命令注册表、8 层优先级键盘分发与冲突检测规则见 [M3 Part 7 文档](m3-part7-shortcuts-command-palette.md)。
+
+### 4.14 国际化与双语命令体系（M3 Part 8 实现）
+
+详细架构、词典统计、双语检索与验证结果见 [M3 Part 8 文档](m3-part8-i18n.md)。
+
+1. **零依赖类型安全框架（`src/i18n/**`）**：基于 `useSyncExternalStore` 提供 `useI18n` / `t` / `tForLocale`、安全 `{param}` 插值、StrictMode 安全系统语言监听（`attachSystemLanguageListener`）与 `document.documentElement.lang` 同步；支持 `system` / `en` / `zh-CN` 偏好及 `Intl` 区域化日期、相对时间、数字与字节格式化。
+2. **5 大模块化双语词典**：`common`（142）、`core`（371）、`git`（1,289）、`commands`（312）与 `settings`（307）共 **2,421** 个唯一键，编译期与单测确保 100% 键名与占位符一致；全应用壳层、9 大设置面板与全部 10 个 Git 业务目录（45 个文件）均完成迁移并支持实时切换。
+3. **双语 Command Palette 与 66 命令体系**：扩展至 **66** 个强类型命令（新增语言、Git、诊断与更新入口），在 `zh-CN` 词典保留中英文双语关键词，并在 `commandPaletteModel.ts` 中加入 CJK 标题紧凑匹配打分规则。
+
+### 4.15 全局设置完善、Git 路径/身份、Diff 偏好与本地诊断（M3 Part 9 实现）
+
+详细架构、Schema 契约、安全边界与测试记录见 [M3 Part 9 文档](m3-part9-settings-diagnostics.md)。
+
+1. **7 分区并发 `settings.json` 与 9 分类设置中心**：在保持 `version = 1`、未知字段保留、原子写入与共享单调 `clientSeq` 的基础上，新增 `language` / `general` / `git` / `diff` / `updates` 5 个分区与 10 个 IPC 命令，前端 `settingsStore` 采用 7 分区单飞写队列；`settingsRegistry.ts` 与 `SettingsDialog.tsx` 启用全部 9 个设置面板。
+2. **Git 路径发现与全局身份（`tine-git::cli` & `cli::identity`）**：按 `custom_git_path > 多项可执行 PATH > Windows Git for Windows` 发现 `git >= 2.30`，提供 `validate_git_path`、`WelcomeScreen` 引导卡以及仅读写全局配置的 `get_global_git_identity` / `set_global_git_identity`（严禁触碰仓库 `.git/config`）。
+3. **Diff 偏好与只读安全锁**：支持 `contextLines`（`1..=20`）、`ignoreWhitespace`（`-w`）与 `wordWrap`（虚拟列表动态测量），贯穿工作区与历史 Diff；启用 `ignoreWhitespace` 时后端置 `patchId = None` 且 `apply_selection` 显式拒绝写入，前端同步禁用行/块级暂存并展示警示；`confirmBeforeDiscard` 联动整文件与行/块级丢弃。
+4. **本地滚动日志与脱敏诊断（`src-tauri/src/logging.rs` & `diagnostics.rs`）**：使用 `tracing-appender` 落盘每日滚动日志（`app_log_dir()`，最多保留 7 份，零遥测），提供 `get_diagnostics_info`、`open_log_directory` 与原子写入的 `export_diagnostic_bundle`（拒绝符号链接与非普通文件，全面脱敏凭据与 POSIX/Windows 主目录路径，包含脱敏摘要、最近 100 条 Command Log 与 `<= 256 KiB` 最新日志尾）。
+
+### 4.16 自动更新、多平台发布与 v1.0.0 打包（M3 Part 10 实现）
+
+详细架构、打包审计、CI 流水线与 v1.0.0 验证结果见 [M3 Part 10 文档](m3-part10-release-v1.md) 及 [维护者发布指南](release-guide.md)。
+
+1. **应用内自动更新（`src-tauri/src/updater.rs` & `UpdatesPanel.tsx`）**：集成 `tauri-plugin-updater` 与 `semver`，暴露 `get_updater_config_status`、`check_for_updates` 与 `download_and_install_update`（`Channel<UpdateProgressEvent>`），支持 `stable`/`prerelease` 通道过滤与跳过版本；未配置 `pubkey` 时优雅降级为 `unconfigured`，确保本地无密钥打包正常。
+2. **多平台打包元数据与图标**：在 `src-tauri/tauri.conf.json` 中补齐发布者（`ghost0211`）、分类、许可证、Linux DEB/AppImage、Windows WebView2/NSIS/WiX（固定 `upgradeCode`）与 macOS 最小系统版本/Hardened Runtime，并补充 `src-tauri/icons/icon.icns`；同步提升全仓版本至 `1.0.0`。
+3. **CI 多平台发布流水线（`.github/workflows/release.yml`）**：串联 `verify`（多清单版本校验 + 前端/Rust 全量门禁 + 隔离 dry-run 草稿或清理旧资产的草稿复用）、4 路并行 `build` 矩阵（Linux `ubuntu-22.04`、Windows `windows-latest`、macOS `aarch64` & `x86_64`，`tauri-apps/tauri-action@v1` + 动态 `--config` 签名切换）与 `publish`（`SHA256SUMS.txt`、自动提取 `CHANGELOG.md` 并回填 `latest.json` `notes`）。
+
 ## 5. 前端架构设计
 
 ### 5.1 技术栈
@@ -486,16 +513,20 @@ Tine/
 │     ├─ services/                # 编排 tine-git、并发写队列、配置与代理注入
 │     ├─ watcher.rs               # 分层文件监听与去抖
 │     ├─ config.rs                # repos.json 原子写配置管理
-│     └─ settings.rs              # settings.json 全局外观与快捷键原子持久化
+│     ├─ settings.rs              # settings.json 7 分区原子持久化
+│     ├─ logging.rs               # tracing-appender 本地 7 日滚动日志
+│     ├─ diagnostics.rs           # 脱敏诊断包导出与路径/凭据脱敏
+│     └─ updater.rs               # tauri-plugin-updater 通道校验与进度更新
 ├─ src/                           # React 前端
 │  ├─ app/                        # 路由、多标签壳层、全局命令分发、错误边界
-│  ├─ commands/                   # 统一命令注册表、上下文优先级与快捷键分发
+│  ├─ commands/                   # 66 个命令注册表、8 层上下文优先级与快捷键分发
+│  ├─ i18n/                       # 零依赖类型安全 EN / zh-CN 框架与 5 命名空间词典
 │  ├─ features/
-│  │  ├─ commands/                # Command Palette 可搜索命令面板
-│  │  ├─ settings/                # 全局设置中心（外观 / 字体 / 键盘快捷键）
+│  │  ├─ commands/                # Command Palette 双语可搜索命令面板
+│  │  ├─ settings/                # 全局设置中心（全部 9 大分类面板）
 │  │  ├─ graph/                   # 提交图 Canvas/SVG + 虚拟滚动 + 键盘导航
 │  │  ├─ changes/                 # 工作区/暂存区双列表 + 提交面板
-│  │  ├─ diff/                    # 虚拟化 Diff + 行/块级暂存交互
+│  │  ├─ diff/                    # 虚拟化 Diff + 行/块级暂存与偏好交互
 │  │  ├─ branches/                # 分支/远程/标签/Stash 侧边栏树
 │  │  ├─ rebase/                  # 交互式 Rebase 编排界面
 │  │  ├─ conflict/                # 三方冲突合并视图（CodeMirror 6）
@@ -503,10 +534,12 @@ Tine/
 │  │  └─ command-log/             # Git 命令日志抽屉
 │  ├─ components/                 # 通用 UI 基础组件
 │  ├─ stores/                     # Zustand stores
-│  └─ lib/                        # 生成的 IPC 绑定、QueryClient、i18n
-├─ .github/workflows/             # CI（clippy / cargo test / tsc / build 矩阵）
+│  └─ lib/                        # IPC 绑定、QueryClient、区域格式化与设置模型
+├─ .github/workflows/             # ci.yml（PR 检查）与 release.yml（多平台发布矩阵）
+├─ CHANGELOG.md                   # Keep-a-Changelog 发行记录
 └─ docs/
-   └─ technical-proposal.md       # 本文档
+   ├─ technical-proposal.md       # 本文档
+   └─ release-guide.md            # 维护者版本、签名与发布指南
 ```
 
 ### CI/CD 与发版规划
@@ -553,14 +586,15 @@ Tine/
 
 ## 9. 里程碑与验收标准（DoD）
 
-[M2 综合验收记录与复现步骤](m2-acceptance.md)
+- [M2 综合验收记录与复现步骤](m2-acceptance.md)
+- M3 Parts 1–10 实现与验证记录：[Part 1 工作区](m3-part1-workspaces.md) · [Part 2 代理](m3-part2-proxy.md) · [Part 3 Submodules](m3-part3-submodules.md) · [Part 4 Worktrees](m3-part4-worktrees.md) · [Part 5 Git LFS](m3-part5-lfs.md) · [Part 6 主题与设置](m3-part6-settings-theme.md) · [Part 7 快捷键与命令面板](m3-part7-shortcuts-command-palette.md) · [Part 8 i18n](m3-part8-i18n.md) · [Part 9 设置与诊断](m3-part9-settings-diagnostics.md) · [Part 10 自动更新与 v1.0.0 发布](m3-part10-release-v1.md)
 
-| 阶段 | 周期估算 | 核心范围 | 验收标准（Definition of Done） |
+| 阶段 | 状态 | 核心范围 | 验收标准（Definition of Done） |
 |---|---|---|---|
-| **M0 原型与风险验证** | 1–2 周 | Workspace 脚手架、`tine-git` 骨架、Git 环境检测、`open_repo`、`get_status`、`get_graph_page`、最小提交图与文件状态界面 | 1. Linux 与 Windows 均可编译运行；<br/>2. 100k 提交仓库首屏 < 1s，翻页连线无断裂错位；<br/>3. `tine-git` 含首批单测与 CI 通过。 |
-| **M1 日常可用** | 3–5 周 | 整文件暂存/取消暂存/丢弃、Commit/Amend、分支/标签/Remote CRUD、Fetch/Pull/Push（含进度与取消）、结构化 Diff 视图、Stash、文件监听、Command Log | 开发者可在日常开发中替代 80% 终端操作；后台刷新不触发 `index.lock` 冲突；报错可一键复制完整命令与 stderr。 |
-| **M2 对标 Fork 核心卖点** | 4–6 周 | 行/块级暂存与丢弃、交互式 Rebase（拖拽编排 + 暂停恢复）、三方冲突合并视图（CodeMirror 6）、Cherry-pick / Revert、Blame 与单文件历史 | 行级暂存通过 CRLF/无换行符等全套边界集成测试；可在 UI 完整走完含冲突的 `rebase -i` 闭环。 |
-| **M3 打磨与 1.0 发布** | 持续 | 多标签多仓库与后台挂起、每仓库代理、Submodule / Worktree / LFS 基础管理、主题与快捷键体系、i18n、自动更新、安装包与官网文档 | 多平台安装器构建通过；连续高强度使用无明显内存泄漏；文档与发行说明完备。 |
+| **M0 原型与风险验证** | 已完成 | Workspace 脚手架、`tine-git` 骨架、Git 环境检测、`open_repo`、`get_status`、`get_graph_page`、最小提交图与文件状态界面 | 1. Linux 与 Windows 均可编译运行；<br/>2. 100k 提交仓库首屏 < 1s，翻页连线无断裂错位；<br/>3. `tine-git` 含首批单测与 CI 通过。 |
+| **M1 日常可用** | 已完成 | 整文件暂存/取消暂存/丢弃、Commit/Amend、分支/标签/Remote CRUD、Fetch/Pull/Push（含进度与取消）、结构化 Diff 视图、Stash、文件监听、Command Log | 开发者可在日常开发中替代 80% 终端操作；后台刷新不触发 `index.lock` 冲突；报错可一键复制完整命令与 stderr。 |
+| **M2 对标 Fork 核心卖点** | 已完成 | 行/块级暂存与丢弃、交互式 Rebase（拖拽编排 + 暂停恢复）、三方冲突合并视图（CodeMirror 6）、Cherry-pick / Revert、Blame 与单文件历史 | 行级暂存通过 CRLF/无换行符等全套边界集成测试；可在 UI 完整走完含冲突的 `rebase -i` 闭环。 |
+| **M3 打磨与 1.0 发布** | 已完成（v1.0.0） | 多标签多仓库与后台挂起、每仓库代理、Submodule / Worktree / LFS 管理、主题与 9 分类设置中心、66 命令与快捷键体系、EN/zh-CN i18n、Git 路径/身份与 Diff 偏好、本地滚动日志与脱敏诊断、自动更新、多平台安装包与发行文档 | 580 项前后端自动化测试全绿（243 Vitest + 337 Rust）、`Tine_1.0.0_amd64.deb`（11.75 MiB）真实 Xvfb 桌面 A–F 全场景与 0 残留进程验收通过、多平台发布流水线与发行文档完备。 |
 
 ---
 

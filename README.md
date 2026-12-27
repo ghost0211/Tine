@@ -2,26 +2,29 @@
 
 > A fast, lightweight, cross-platform Git desktop client — inspired by Fork, powered by Tauri 2, Rust, and React.
 
-**Tine**（叉子的齿）是一款基于 **Tauri 2 + Rust + React** 构建的开源跨平台 Git 图形化客户端，追求大仓库下的极致响应速度与贴近日常高效工作流的交互体验。
+**Tine v1.0.0**（叉子的齿）是一款基于 **Tauri 2 + Rust + React** 构建的开源跨平台 Git 图形化客户端，追求大仓库下的极致响应速度与贴近日常高效工作流的交互体验。
 
-## 核心特性规划
+## 核心特性
 
 - **混合 Git 引擎**：高频只读对象与提交图遍历采用纯 Rust 的 `gix`（gitoxide），工作区状态与所有写操作统一封装系统 `git` CLI，兼顾性能与终端 100% 行为一致。
 - **高性能提交图**：后端增量计算 Lane 布局 + 前端虚拟滚动，面向 10 万级提交仓库首屏秒开。
-- **精细化变更管理**：结构化 Diff 视图，支持文件级、Hunk 级与行级暂存 / 取消暂存 / 丢弃。
-- **进阶 Git 工作流**：可视化交互式 Rebase（拖拽编排与暂停恢复）、三方冲突合并解决、Blame 与单文件历史。
-- **面向真实开发环境**：原生复用系统 Credential Helper / SSH / GPG，支持每仓库独立代理（适配内网代理场景），内置透明可查的 Git Command Log。
+- **精细化变更管理**：结构化 Diff 视图，支持文件级、Hunk 级与行级暂存 / 取消暂存 / 丢弃，以及可配置上下文行数、忽略空白与代码折行。
+- **进阶 Git 工作流**：可视化交互式 Rebase（拖拽编排与暂停恢复）、三方冲突合并解决、Cherry-pick / Revert、Blame 与单文件历史。
+- **面向真实开发环境**：多仓库标签页与后台挂起、每仓库独立代理（适配企业内网 / NTLM 转发场景）、Submodule / Worktree / Git LFS 管理、原生复用系统 Credential Helper / SSH / GPG、内置透明可查的 Git Command Log 与本地脱敏诊断包。
+- **现代桌面体验**：System / Light / Dark 语义化主题、66 个强类型命令与双语 Command Palette、可自定义快捷键、English / 简体中文双语界面、应用内自动更新与多平台安装包。
 
 ## 项目文档
 
 - [技术方案与架构设计](docs/technical-proposal.md)
+- [变更日志（CHANGELOG）](CHANGELOG.md)
+- [维护者发布与签名指南](docs/release-guide.md)
 
 ## 开发路线图
 
 - [x] **M0 原型与性能验证**：Workspace 与 Tauri 2 脚手架、`tine-git` 核心能力（Git 检测 / `open_repo` / `status v2` / `gix` 分页图遍历与增量 Lane 布局）、虚拟滚动提交图与状态界面、100k 提交仓库基准压测
 - [x] **M1 日常可用**：暂存/提交、分支/远程/标签/Stash、Fetch/Pull/Push（含进度与取消）、Diff、文件监听、Command Log
 - [x] **M2 核心体验对标**：行/块级暂存、交互式 Rebase、三方冲突合并、Cherry-pick / Revert、Blame 与 File History（[综合验收记录](docs/m2-acceptance.md)）
-- [ ] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、自动更新与多平台安装包
+- [x] **M3 打磨与 1.0 发布**：多标签多仓库、每仓库代理、Submodule / Worktree / LFS、主题/快捷键/i18n、Git 与 Diff 偏好/日志诊断、自动更新与多平台安装包（**v1.0.0 已就绪**）
   - [x] **M3 Part 1**：多仓库标签页、每仓库独立工作区、Active / Suspended / Closed 生命周期、repos.json 持久化与恢复、收藏分组、快速切换器、快捷键与后台挂起（[实现与验证记录](docs/m3-part1-workspaces.md)）
   - [x] **M3 Part 2**：每仓库 HTTP/HTTPS 代理配置（跟随/禁用/自定义）、`repos.json` 安全持久化、子进程级隔离注入、只读 `ls-remote` 连接测试、错误分类与全链路脱敏（[实现与验证记录](docs/m3-part2-proxy.md)）
   - [x] **M3 Part 3**：Git Submodule 子模块管理（组合状态、三方 Gitlink OID、Init/Update/Update to Remote/Sync/Add/Deinit/Remove、嵌套懒加载、独立标签打开、Local Changes 指针视图、每子模块代理隔离与父子无死锁写锁）（[实现与验证记录](docs/m3-part3-submodules.md)）
@@ -29,6 +32,9 @@
   - [x] **M3 Part 5**：Git LFS 大文件管理（可选外部依赖检测与降级引导、纯 Rust 指针解析、本地安全初始化、`.gitattributes` 追踪规则与重规范化保护、1,000+ 文件虚拟化列表与详情、Fetch/Pull/Checkout/历史只读下载、每仓库代理隔离与 `sync_with_proxy` 修复、Local Changes / Diff / History / Conflict 集成）（[实现与验证记录](docs/m3-part5-lfs.md)）
   - [x] **M3 Part 6**：全局设置中心与主题系统（独立 `settings.json` 原子持久化与兼容保护、System / Light / Dark 三模式语义化主题、全应用与 CodeMirror 6 动态明暗适配、可配置 UI / 代码字体字号与虚拟列表/提交图自适应）（[实现与验证记录](docs/m3-part6-settings-theme.md)）
   - [x] **M3 Part 7**：自定义快捷键体系与命令面板（59 个强类型应用与 Git 命令注册表、跨平台快捷键解析与 8 层上下文优先级保护、可搜索 Command Palette 与快照过期校验、Keyboard Shortcuts 录制器与上下文感知冲突解决、外观与快捷键分区协同持久化、全仓动态快捷键提示与高频 Git 键盘导航）（[实现与验证记录](docs/m3-part7-shortcuts-command-palette.md)）
+  - [x] **M3 Part 8**：双语国际化（零依赖编译期类型安全 EN / zh-CN 框架、5 大模块化命名空间共 2,421 个双语翻译键、全应用实时语言切换与 `Intl` 区域格式化、66 个命令体系与双语 CJK 优化 Command Palette）（[实现与验证记录](docs/m3-part8-i18n.md)）
+  - [x] **M3 Part 9**：全局设置完善、Git 路径/身份、Diff 偏好与本地诊断（7 分区并发 `settings.json` 与全部 9 大设置分类、自定义 Git 路径探测与全局身份管理、Diff 上下文/忽略空白安全锁/折行、`tracing-appender` 7 日滚动日志与脱敏诊断包导出）（[实现与验证记录](docs/m3-part9-settings-diagnostics.md)）
+  - [x] **M3 Part 10**：自动更新、多平台发布自动化与 v1.0.0 打包（`tauri-plugin-updater` 通道检查与下载进度、全平台 `tauri.conf.json` 打包元数据与 `icon.icns`、GitHub Actions Linux/Windows/macOS 发布矩阵与 `SHA256SUMS.txt`、`v1.0.0` 版本同步与发行文档）（[实现与验证记录](docs/m3-part10-release-v1.md)）
 
 ### M1 当前进度
 
@@ -113,6 +119,31 @@
 - **高频 Git 键盘工作流与动态提示**：补齐 Local Changes 文件列表（`↑/↓/Home/End/Enter` + `Space` 暂存/取消暂存）、Commit Message（`Ctrl/Cmd+Enter` 提交）、Commit Graph（`↑/↓/Home/End/PageUp/PageDown/Enter` + `Ctrl/Cmd+F` 搜索与防抖详情加载）、Diff 行级键盘选区与暂存/取消暂存选中行，以及 Conflict Editor 全套快捷键迁移；全应用 Tooltip、徽标与错误提示均实时反映用户当前绑定。
 
 详细架构、完整命令与快捷键清单、冲突判定规则、自动化测试与 Xvfb DEB 桌面实测结果见 [M3 Part 7 文档](docs/m3-part7-shortcuts-command-palette.md)。
+
+### M3 Part 8 已完成功能
+
+- **零依赖类型安全双语框架（`src/i18n/**`）**：基于 React `useSyncExternalStore` 提供响应式语言切换、安全 `{param}` 插值、`document.documentElement.lang` 同步与 StrictMode 安全的系统语言变化监听（支持 `Follow System` / `English` / `简体中文`，自动将 `zh*` 区域映射为 `zh-CN`）。
+- **5 大模块化词典（2,421 键 100% 对等）**：拆分 `common`（142）、`core`（371）、`git`（1,289）、`commands`（312）与 `settings`（307）共 **2,421** 个唯一键；编译期与自动化测试保证 100% 键名与 `{placeholder}` 占位符一致，全应用壳层、9 大设置面板与全部 10 个 Git 功能目录（45 个文件）均完成迁移并支持实时语言切换。
+- **双语 Command Palette 与 66 命令体系**：新增 7 个语言/设置/诊断/更新全局命令（总计 **66** 个强类型命令）；简体中文模式下所有命令同时保留中文关键词与英文别名，支持中/英/混合检索及 CJK 标题紧凑匹配优化排序，并集成 `Intl` 区域感知日期、相对时间、数字与字节格式化。
+
+详细架构、词典分布、命令扩展与验证记录见 [M3 Part 8 文档](docs/m3-part8-i18n.md)。
+
+### M3 Part 9 已完成功能
+
+- **7 分区并发 `settings.json` 与 9 大设置分类**：在保留未知字段、损坏备份、未来版本只读保护与共享单调 `clientSeq` 的基础上，扩展 `language`、`general`、`git`、`diff`、`updates` 分区并与 `repos.json` 隔离；正式启用 `Appearance`、`Code & Diff`、`General`、`Keyboard Shortcuts`、`Language`、`Git`、`Diff`、`Updates`、`Diagnostics` 全部 9 个设置面板。
+- **自定义 Git 路径与全局身份**：按 `custom_git_path > 多项可执行 PATH > Windows Git for Windows` 探测 `git >= 2.30`，提供只读 `validate_git_path`、欢迎页缺失/过旧/路径错误引导卡以及仅操作全局配置的 `user.name` / `user.email` 编辑器（绝不修改仓库 `.git/config`）。
+- **Diff 偏好与安全保护**：支持自定义 Diff 上下文行数（`1–20`）、忽略空白（`-w`）与代码自动折行（`wordWrap`，动态虚拟列表行高测量），联动工作区与历史 Diff；启用忽略空白时前后端双重禁用行/块级暂存并展示明确警示；`confirmBeforeDiscard` 同步控制整文件与行/块级 Discard 确认。
+- **每日滚动日志与脱敏诊断包**：接入 `tracing-appender` 在 `app_log_dir()` 落盘每日滚动日志（最多保留 7 个文件、零遥测），支持一键打开日志目录与原子导出脱敏 JSON 诊断包（自动清除凭据、Token 与 POSIX/Windows 主目录路径，拒绝符号链接与非普通文件，附带最近 100 条 Command Log 与 `<= 256 KiB` 日志尾）。
+
+详细架构、Schema 契约、安全边界与测试记录见 [M3 Part 9 文档](docs/m3-part9-settings-diagnostics.md)。
+
+### M3 Part 10 已完成功能（v1.0.0）
+
+- **应用内自动更新**：集成 `tauri-plugin-updater` 与 `semver`，提供 `stable` / `prerelease` 通道过滤、版本跳过、`Channel` 流式下载进度与安装能力，并在未配置签名公钥时优雅降级为 `unconfigured`（保证贡献者本地无密钥构建 `.deb` 零障碍）。
+- **多平台打包元数据与图标**：完善 `src-tauri/tauri.conf.json` 的发布者（`ghost0211`）、分类、许可证、Linux DEB/AppImage、Windows WebView2/NSIS（支持 English & SimpChinese）/WiX（固定 `upgradeCode`）与 macOS `minimumSystemVersion: "10.15"` / `hardenedRuntime`，补齐 `src-tauri/icons/icon.icns`。
+- **GitHub Actions 发布流水线与发行文档**：新增 `.github/workflows/release.yml`，支持 Tag 推送与 `workflow_dispatch`（`prerelease` / `dry_run`），串联版本一致性与全量质量门禁（`verify`）、4 路并行跨平台打包矩阵（Linux `.deb`/`.AppImage`、Windows `.msi`/NSIS `.exe`、macOS Apple Silicon & Intel `.dmg` + 可选签名 `latest.json`）及 `SHA256SUMS.txt` 发布（`publish`）；同步完成 `1.0.0` 版本号升级、`CHANGELOG.md` 与 [维护者发布指南](docs/release-guide.md)。
+
+详细架构、流水线设计与 v1.0.0 验证记录见 [M3 Part 10 文档](docs/m3-part10-release-v1.md)。
 
 ### M2 已完成功能
 
