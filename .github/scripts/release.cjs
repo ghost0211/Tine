@@ -21,12 +21,13 @@ function checkTag(tag) {
 }
 
 // Match by bytes because tauri-action can rename uploaded assets. Architecture
-// is derived from the matrix job, including the two separate macOS builds.
+// is derived from the matrix job. macOS targets are temporarily disabled while
+// GitHub Actions macOS runners are congested.
 const targets = {
   'linux-x86_64': [['.AppImage', 'appimage'], ['.deb', 'deb']],
   'windows-x86_64': [['.exe', 'nsis'], ['.msi', 'msi']],
-  'macos-aarch64': [['.dmg', null], ['.app.tar.gz', 'app']],
-  'macos-x86_64': [['.dmg', null], ['.app.tar.gz', 'app']],
+  // 'macos-aarch64': [['.dmg', null], ['.app.tar.gz', 'app']],
+  // 'macos-x86_64': [['.dmg', null], ['.app.tar.gz', 'app']],
 };
 
 function digest(file) {

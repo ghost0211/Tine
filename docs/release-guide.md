@@ -57,7 +57,7 @@ In the GitHub repository, navigate to **Settings → Secrets and variables → A
 
 Notes:
 - `GITHUB_TOKEN` is injected automatically by GitHub Actions; the workflow scopes `contents: write` only to the release jobs.
-- If `TAURI_SIGNING_PRIVATE_KEY` is **not** configured, `.github/workflows/release.yml` still builds and uploads all platform installers (`.deb`, `.AppImage`, `.msi`, NSIS `.exe`, `.dmg`) while skipping `.sig` generation and `latest.json`.
+- If `TAURI_SIGNING_PRIVATE_KEY` is **not** configured, `.github/workflows/release.yml` still builds and uploads all configured platform installers (Linux `.deb`/`.AppImage` and Windows `.msi`/NSIS `.exe`; macOS prebuilt installers are temporarily excluded from `v1.0.0` automated releases due to GitHub Actions macOS runner congestion) while skipping `.sig` generation and `latest.json`.
 
 ## 4. Configuring `src-tauri/tauri.conf.json` for Auto-Updates
 
@@ -84,13 +84,13 @@ Embed the public key from `~/.tauri/tine.key.pub` and the GitHub Releases update
 
 Why keep `"createUpdaterArtifacts": false` in `src-tauri/tauri.conf.json`?
 - Local contributor builds (such as `pnpm tauri build --bundles deb`) succeed without needing `TAURI_SIGNING_PRIVATE_KEY`.
-- When `TAURI_SIGNING_PRIVATE_KEY` is set, the workflow requires an embedded public key and enables `bundle.createUpdaterArtifacts`. Each build uploads its installers and signatures. The publish job creates one `latest.json` after verifying all four builds.
+- When `TAURI_SIGNING_PRIVATE_KEY` is set, the workflow requires an embedded public key and enables `bundle.createUpdaterArtifacts`. Each build uploads its installers and signatures. The publish job creates one `latest.json` after verifying all matrix builds.
 
 ## 5. Dry-Run & Tagged Releases
 
 ### Dry-Run Release (Recommended Before Tagging)
 
-Test the full verify → 4-target build matrix → checksums pipeline without publishing a live release or pushing a Git tag:
+Test the full verify → build matrix → checksums pipeline without publishing a live release or pushing a Git tag:
 
 - **GitHub UI**: Open **Actions → Release → Run workflow**, explicitly check **`dry_run`** (`true` — it defaults to `false`), and choose `prerelease` as needed.
 - **GitHub CLI**:
@@ -99,7 +99,7 @@ Test the full verify → 4-target build matrix → checksums pipeline without pu
   ```
 
 Dry-run behavior:
-- Runs all `verify` checks and builds Linux (`ubuntu-22.04`), Windows (`windows-latest`), and macOS (`aarch64-apple-darwin` + `x86_64-apple-darwin`).
+- Runs all `verify` checks and builds Linux (`ubuntu-22.04`) and Windows (`windows-latest`). (macOS `aarch64-apple-darwin` & `x86_64-apple-darwin` prebuilt installers are temporarily excluded from `v1.0.0` automated releases due to GitHub Actions macOS runner congestion; re-enable them in `.github/workflows/release.yml` and `.github/scripts/release.cjs` when ready.)
 - Always creates an isolated **draft** GitHub Release (`vX.Y.Z-dry-run-<run_number>`) with installers and `SHA256SUMS.txt`, and attaches workflow artifacts for inspection.
 - Keeps the GitHub Release in **draft** state (never touches or modifies a real `vX.Y.Z` draft or published release). Delete the temporary dry-run draft release after verifying.
 
@@ -121,7 +121,7 @@ For manual production runs and tag pushes, an existing tag must resolve to the b
 
 Pipeline stages on tag push:
 1. **`verify`**: Validates tag matches `Cargo.toml` (including workspace member crates), `package.json`, and `src-tauri/tauri.conf.json`, runs `pnpm typecheck`, `pnpm test`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` (with `TINE_REQUIRE_GIT_LFS=1`), then creates a draft GitHub Release (or reuses an existing draft for that tag after clearing stale assets).
-2. **`build`**: 4 parallel matrix builds (`ubuntu-22.04` `.deb`/`.AppImage`, `windows-latest` `.msi`/NSIS `.exe`, `macos-latest` `aarch64-apple-darwin` & `x86_64-apple-darwin` `.dmg` + updater bundles) upload assets to that draft release via `tauri-apps/tauri-action@v1`.
+2. **`build`**: Parallel matrix builds (`ubuntu-22.04` `.deb`/`.AppImage` and `windows-latest` `.msi`/NSIS `.exe`; macOS prebuilt installers are temporarily excluded for `v1.0.0` due to runner congestion) upload assets to that draft release via `tauri-apps/tauri-action@v1`.
 3. **`publish`**: Compares draft assets against each matrix build by SHA-256, generates `SHA256SUMS.txt`, and extracts release notes from `CHANGELOG.md`. Signed builds also require matching signature files for each update package. The workflow rechecks the asset list before publishing. Run `node --test .github/scripts/check-release.cjs` locally to exercise the checks.
 
 If a release build fails partway through, fix the issue and re-run the workflow — the existing draft release for that tag is cleaned of stale assets and reused safely.

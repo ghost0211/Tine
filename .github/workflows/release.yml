@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.repository }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -391,16 +391,19 @@ jobs:
             rust_target: x86_64-pc-windows-msvc
             bundles: msi,nsis
             artifact_suffix: windows-x86_64
-          - label: macOS Apple Silicon (aarch64)
-            os: macos-latest
-            rust_target: aarch64-apple-darwin
-            bundles: app,dmg
-            artifact_suffix: macos-aarch64
-          - label: macOS Intel (x86_64)
-            os: macos-latest
-            rust_target: x86_64-apple-darwin
-            bundles: app,dmg
-            artifact_suffix: macos-x86_64
+          # macOS runners are temporarily omitted due to GitHub Actions macOS runner congestion.
+          # To re-enable, uncomment both entries below and restore `macos-aarch64` / `macos-x86_64`
+          # in `.github/scripts/release.cjs`:
+          # - label: macOS Apple Silicon (aarch64)
+          #   os: macos-latest
+          #   rust_target: aarch64-apple-darwin
+          #   bundles: app,dmg
+          #   artifact_suffix: macos-aarch64
+          # - label: macOS Intel (x86_64)
+          #   os: macos-latest
+          #   rust_target: x86_64-apple-darwin
+          #   bundles: app,dmg
+          #   artifact_suffix: macos-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -472,7 +475,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.verify.outputs.release_id }}
-          # The publish job generates one manifest after all four uploads.
+          # The publish job generates one manifest after all matrix uploads.
           uploadUpdaterJson: false
           uploadUpdaterSignatures: true
           args: --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }} --config ${{ steps.signing.outputs.config_path }}
@@ -744,8 +747,8 @@ jobs:
             '# Linux',
             'sha256sum -c --ignore-missing SHA256SUMS.txt',
             '',
-            '# macOS',
-            'shasum -a 256 -c --ignore-missing SHA256SUMS.txt',
+            '# Windows (PowerShell)',
+            'Get-FileHash .\\Tine_*.exe -Algorithm SHA256',
             '```',
           ].join('\n');
 

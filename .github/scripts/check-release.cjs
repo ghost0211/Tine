@@ -47,15 +47,18 @@ for (const signed of [true, false]) {
     const verify = () => verifyAssets({root, assets, signed, version:'1.0.0', repo:'example/Tine', tag:'v1.0.0'});
     const result = verify();
     if (signed) {
-      assert.ok(result.platforms['darwin-aarch64'].url.endsWith('aarch64.app.tar.gz'));
+      if (targets['macos-aarch64']) {
+        assert.ok(result.platforms['darwin-aarch64'].url.endsWith('aarch64.app.tar.gz'));
+      }
       assert.ok(result.platforms['windows-x86_64'].url.endsWith('.exe'));
       assert.ok(result.platforms['windows-x86_64-msi'].url.endsWith('.msi'));
+      assert.ok(result.platforms['linux-x86_64'].url.endsWith('.AppImage'));
       assert.ok(result.platforms['linux-x86_64-deb'].url.endsWith('.deb'));
       const signature = assets.pop();
       assert.throws(verify, /signature/);
       assets.push(signature);
     } else assert.equal(result,null);
-    fs.writeFileSync(path.join(released, 'macos-x86_64.dmg'), 'wrong build');
+    fs.writeFileSync(path.join(released, 'windows-x86_64.msi'), 'wrong build');
     assert.throws(verify, /mismatched/);
     fs.rmSync(path.join(root,'workflow-artifacts','release-artifacts-linux-x86_64','Tine.deb'));
     assert.throws(verify, /Expected one/);
