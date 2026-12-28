@@ -142,16 +142,24 @@ fn reveal_command(path: &std::path::Path) -> (String, Vec<std::ffi::OsString>) {
 
 #[cfg(target_os = "macos")]
 fn reveal_command(path: &std::path::Path) -> (String, Vec<std::ffi::OsString>) {
-    let mut args = vec![std::ffi::OsString::from("-R")];
-    args.push(path.as_os_str().to_os_string());
-    ("open".to_string(), args)
+    (
+        "open".to_string(),
+        vec![
+            std::ffi::OsString::from("-R"),
+            path.as_os_str().to_os_string(),
+        ],
+    )
 }
 
 #[cfg(target_os = "windows")]
 fn reveal_command(path: &std::path::Path) -> (String, Vec<std::ffi::OsString>) {
-    let mut args = vec![std::ffi::OsString::from("/select,")];
-    args.push(path.as_os_str().to_os_string());
-    ("explorer.exe".to_string(), args)
+    (
+        "explorer.exe".to_string(),
+        vec![
+            std::ffi::OsString::from("/select,"),
+            path.as_os_str().to_os_string(),
+        ],
+    )
 }
 
 #[tauri::command]
