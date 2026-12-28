@@ -1230,7 +1230,13 @@ pub(crate) fn format_command_for_log(exe: &Path, args: &[&str]) -> String {
         .unwrap_or_else(|| exe.to_string_lossy().into_owned());
     let mut parts = Vec::with_capacity(args.len() + 1);
     parts.push(exe_name);
-    for arg in args {
+    let identity_write = args.starts_with(&["config", "--global", "--replace-all", "--"])
+        && matches!(args.get(4), Some(&"user.name" | &"user.email"));
+    for (index, arg) in args.iter().enumerate() {
+        if identity_write && index >= 5 {
+            parts.push("<redacted>".into());
+            break;
+        }
         let sanitized = redact_text(arg);
         if sanitized.contains(' ') {
             parts.push(format!("\"{sanitized}\""));

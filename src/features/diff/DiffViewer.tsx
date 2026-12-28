@@ -228,7 +228,7 @@ export function DiffViewer({
   useEffect(() => {
     updateRepoRuntimeSurface(repoId, {
       diffTargetKey: keyStr,
-      diffPatchId: patch.patchId,
+      diffPatchId: error ? null : (diff?.wholeFilePatchId ?? patch.patchId),
       diffSelectedLineCount: patch.count,
       diffSelection: patch.selection,
       diffIsStaged: patch.staged,
@@ -240,6 +240,8 @@ export function DiffViewer({
     patch.selection,
     patch.enabled,
     patch.patchId,
+    diff?.wholeFilePatchId,
+    error,
     patch.staged,
     repoId,
   ]);

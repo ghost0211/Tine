@@ -272,6 +272,7 @@ export interface PatchRequest {
 }
 
 export interface FileDiff {
+  wholeFilePatchId?: string | null;
   patchId: string | null;
   oldPath: string | null;
   newPath: string | null;
@@ -2058,7 +2059,14 @@ export type UpdateCheckStatus =
   | "available"
   | "error";
 
+export interface UpdateSelection {
+  checkId: string;
+  channel: UpdateChannel;
+  version: string;
+}
+
 export interface AvailableUpdateInfo {
+  checkId: string | null;
   version: string;
   currentVersion: string;
   date: string | null;

@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +33,7 @@ jobs:
       tag_name: ${{ steps.meta.outputs.tag_name }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       is_dry_run: ${{ steps.meta.outputs.is_dry_run }}
+      signed: ${{ steps.meta.outputs.signed }}
       release_id: ${{ steps.draft.outputs.release_id }}
       release_url: ${{ steps.draft.outputs.release_url }}
     steps:
@@ -47,6 +48,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Test release guards
+        run: node --test .github/scripts/check-release.cjs
+
       - name: Validate version metadata
         id: meta
         env:
@@ -54,6 +58,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          SIGNED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           node <<'EOF'
           const fs = require('node:fs');
@@ -165,7 +170,12 @@ jobs:
 
           console.log(`Validated release version: ${cargoVersion} (tag=${tagName}, prerelease=${isPrerelease}, dry_run=${isDryRun})`);
 
+          const signed = process.env.SIGNED === 'true';
+          if (signed && !tauriConf.plugins?.updater?.pubkey?.trim()) {
+            throw new Error('Configure the Tauri updater public key before signing a release.');
+          }
           const outputLines = [
+            `signed=${signed}`,
             `version=${cargoVersion}`,
             `tag_name=${tagName}`,
             `is_prerelease=${isPrerelease}`,
@@ -317,6 +327,7 @@ jobs:
               prerelease: isPrerelease,
             });
           } else {
+            require('./.github/scripts/release.cjs').checkTag(baseTagName);
             const releases = ghApiPaginate(`repos/${repo}/releases?per_page=100`);
             const existingPublished = releases.find((r) => !r.draft && r.tag_name === baseTagName);
             if (existingPublished) {
@@ -461,8 +472,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.verify.outputs.release_id }}
-          uploadUpdaterJson: ${{ steps.signing.outputs.enabled == 'true' }}
-          updaterJsonPreferNsis: true
+          # The publish job generates one manifest after all four uploads.
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: true
           args: --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }} --config ${{ steps.signing.outputs.config_path }}
 
       - name: Stage build artifacts for publish verification
@@ -488,7 +500,7 @@ jobs:
           fs.mkdirSync(stageDir, { recursive: true });
 
           const allowedBundleDirs = new Set(['deb', 'appimage', 'msi', 'nsis', 'dmg', 'macos']);
-          const allowedExtRe = /(\.deb|\.AppImage|\.AppImage\.sig|\.msi|\.msi\.sig|\.exe|\.exe\.sig|\.dmg|\.app\.tar\.gz|\.app\.tar\.gz\.sig)$/;
+          const allowedExtRe = /(\.deb|\.deb\.sig|\.AppImage|\.AppImage\.sig|\.msi|\.msi\.sig|\.exe|\.exe\.sig|\.dmg|\.app\.tar\.gz|\.app\.tar\.gz\.sig)$/;
 
           let copied = 0;
           for (const entry of fs.readdirSync(bundleRoot, { withFileTypes: true })) {
@@ -541,6 +553,10 @@ jobs:
       - name: Download draft release assets and generate SHA256SUMS.txt
         id: checksums
         env:
+          SIGNED: ${{ needs.verify.outputs.signed }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG_NAME: ${{ needs.verify.outputs.tag_name }}
+          IS_DRY_RUN: ${{ needs.verify.outputs.is_dry_run }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_ID: ${{ needs.verify.outputs.release_id }}
@@ -600,25 +616,18 @@ jobs:
 
           fs.writeFileSync('SHA256SUMS.txt', `${checksumLines.join('\n')}\n`, 'utf8');
 
-          const latestJsonAsset = assets.find((a) => a.name === 'latest.json');
+          const tag = process.env.IS_DRY_RUN === 'true'
+            ? process.env.TAG_NAME + '-dry-run-' + process.env.GITHUB_RUN_NUMBER
+            : process.env.TAG_NAME;
+          const { verifyAssets, assetSnapshot } = require('./.github/scripts/release.cjs');
+          const manifest = verifyAssets({
+            assets, signed: process.env.SIGNED === 'true', version: process.env.VERSION, repo, tag,
+          });
+          fs.writeFileSync('verified-assets.json', assetSnapshot(assets));
           let updaterPlatforms = 'not configured';
-          if (latestJsonAsset) {
-            const latestPath = path.join(assetDir, 'latest.json');
-            execFileSync(
-              'curl',
-              [
-                '-fsSL',
-                '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`,
-                '-H', 'Accept: application/octet-stream',
-                '-o', latestPath,
-                `https://api.github.com/repos/${repo}/releases/assets/${latestJsonAsset.id}`,
-              ],
-              { stdio: 'inherit' }
-            );
-            const manifest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
-            const platforms = Object.keys(manifest.platforms || {}).sort();
-            updaterPlatforms = platforms.length > 0 ? platforms.join(', ') : 'empty';
-            console.log(`Verified latest.json updater platforms: ${updaterPlatforms}`);
+          if (manifest) {
+            fs.writeFileSync(path.join(assetDir, 'latest.json'), JSON.stringify(manifest));
+            updaterPlatforms = Object.keys(manifest.platforms).sort().join(', ');
           }
 
           fs.appendFileSync(
@@ -740,6 +749,10 @@ jobs:
             '```',
           ].join('\n');
 
+          const release = ghApi(`repos/${repo}/releases/${releaseId}`);
+          const expectedTag = isDryRun ? tagName + '-dry-run-' + process.env.GITHUB_RUN_NUMBER : tagName;
+          if (!release.draft || release.tag_name !== expectedTag) throw new Error('Draft changed during build');
+          if (!isDryRun) require('./.github/scripts/release.cjs').checkTag(tagName);
           const existingAssets = ghApiPaginate(`repos/${repo}/releases/${releaseId}/assets?per_page=100`);
 
           // Populate latest.json notes from CHANGELOG.md when updater signing is enabled
@@ -791,8 +804,15 @@ jobs:
             { stdio: 'inherit' }
           );
 
-          // Publish release or keep as draft on dry_run
+          const { assetSnapshot, checkTag } = require('./.github/scripts/release.cjs');
+          const finalAssets = ghApiPaginate(`repos/${repo}/releases/${releaseId}/assets?per_page=100`);
+          if (assetSnapshot(finalAssets) !== fs.readFileSync('verified-assets.json', 'utf8')) {
+            throw new Error('Draft assets changed after verification');
+          }
+          if (!isDryRun) checkTag(tagName);
+          // Pin the target even when workflow_dispatch creates the tag at publication.
           const updated = ghApi(`repos/${repo}/releases/${releaseId}`, 'PATCH', {
+            target_commitish: sha,
             body: releaseBody,
             prerelease: isPrerelease,
             draft: isDryRun,

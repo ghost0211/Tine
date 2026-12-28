@@ -294,6 +294,7 @@ export const enCore = {
   "changes.disabled.historyUnavailable":
     "File history is unavailable for this file.",
   "changes.disabled.blameUnavailable": "Blame is unavailable for this file.",
+  "changes.disabled.noFileSnapshot": "No verifiable file diff. Review the file and use its list button.",
   "changes.stale.stageSelectionChanged":
     "The selected file changed before staging could run.",
   "changes.stale.unstageSelectionChanged":

@@ -81,6 +81,7 @@ export function GitPanel({ disabled }: GitPanelProps) {
     retry: false,
   });
 
+  const [identityBase, setIdentityBase] = useState(identity);
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [identityDirty, setIdentityDirty] = useState(false);
@@ -91,11 +92,12 @@ export function GitPanel({ disabled }: GitPanelProps) {
   );
 
   useEffect(() => {
-    if (!identity) return;
+    if (!identity || identityDirty) return;
+    setIdentityBase(identity);
     setUserName(identity.name ?? "");
     setUserEmail(identity.email ?? "");
     setIdentityDirty(false);
-  }, [identity]);
+  }, [identity, identityDirty]);
 
   const handleBrowseExecutable = async () => {
     if (!isDesktop || disabled) return;
@@ -202,12 +204,12 @@ export function GitPanel({ disabled }: GitPanelProps) {
 
   const handleSaveIdentity = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isDesktop || savingIdentity) return;
+    if (!isDesktop || savingIdentity || !identityBase) return;
     setSavingIdentity(true);
     setIdentitySaveError(null);
     setIdentitySaved(false);
     try {
-      const updated = await ipc.setGlobalGitIdentity(userName, userEmail);
+      const updated = await ipc.setGlobalGitIdentity(identityBase, userName, userEmail);
       queryClient.setQueryData(
         ["globalGitIdentity", gitEnv?.executable ?? ""],
         updated,
@@ -218,7 +220,12 @@ export function GitPanel({ disabled }: GitPanelProps) {
       setIdentitySaved(true);
       void queryClient.invalidateQueries({ queryKey: ["commandLog"] });
     } catch (err) {
-      setIdentitySaveError(normalizeAppError(err).message);
+      const error = normalizeAppError(err);
+      setIdentitySaveError(error.message);
+      if (error.code === "staleSnapshot") {
+        await refetchIdentity();
+        setIdentityDirty(false);
+      }
     } finally {
       setSavingIdentity(false);
     }

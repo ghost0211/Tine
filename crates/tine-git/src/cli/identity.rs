@@ -136,29 +136,70 @@ pub(crate) async fn get_global_git_identity_with_env(
     Ok(GlobalGitIdentity { name, email })
 }
 
-/// Validates and updates global Git `user.name` and `user.email` via `GitCommandRunner`.
-/// Empty (after trimming) values unset the corresponding global key.
-/// Never modifies any repository `.git/config` and logs commands to `CommandLogStore`.
+/// Compare edited fields with the version displayed to the user. An unchanged
+/// field must never be written back from an old form, even if it was blank.
 pub async fn set_global_git_identity(
     runner: &GitCommandRunner,
+    expected: &GlobalGitIdentity,
     name: &str,
     email: &str,
 ) -> Result<GlobalGitIdentity> {
-    set_global_git_identity_with_env(runner, name, email, &[]).await
+    static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = WRITE.lock().await;
+    save_identity(runner, expected, name, email, &[]).await
 }
 
-pub(crate) async fn set_global_git_identity_with_env(
+async fn save_identity(
     runner: &GitCommandRunner,
+    expected: &GlobalGitIdentity,
     name: &str,
     email: &str,
     envs: &[(&str, &str)],
 ) -> Result<GlobalGitIdentity> {
-    let validated_name = validate_identity_field(name, "user.name", MAX_GIT_IDENTITY_NAME_CHARS)?;
-    let validated_email =
-        validate_identity_field(email, "user.email", MAX_GIT_IDENTITY_EMAIL_CHARS)?;
-
-    write_global_config_value(runner, "user.name", &validated_name, envs).await?;
-    write_global_config_value(runner, "user.email", &validated_email, envs).await?;
+    let edit_name = name != expected.name.as_deref().unwrap_or_default();
+    let edit_email = email != expected.email.as_deref().unwrap_or_default();
+    let name = edit_name
+        .then(|| validate_identity_field(name, "user.name", MAX_GIT_IDENTITY_NAME_CHARS))
+        .transpose()?;
+    let email = edit_email
+        .then(|| validate_identity_field(email, "user.email", MAX_GIT_IDENTITY_EMAIL_CHARS))
+        .transpose()?;
+    let current = get_global_git_identity_with_env(runner, envs).await?;
+    if (edit_name && expected.name != current.name)
+        || (edit_email && expected.email != current.email)
+    {
+        return Err(GitError::StaleSnapshot {
+            message: "Global Git identity changed. Review the current values before retrying."
+                .into(),
+        });
+    }
+    if let Some(value) = &name {
+        write_global_config_value(runner, "user.name", value, envs).await?;
+    }
+    if let Some(value) = &email {
+        let result = async {
+            if edit_name
+                && read_global_config_value(runner, "user.email", envs).await? != current.email
+            {
+                return Err(GitError::StaleSnapshot {
+                    message: "Global email changed during save.".into(),
+                });
+            }
+            write_global_config_value(runner, "user.email", value, envs).await
+        }
+        .await;
+        if let Err(error) = result {
+            if edit_name {
+                // Git writes one key per command. Never overwrite a concurrent edit with a blind rollback.
+                return Err(GitError::StaleSnapshot {
+                    message: format!(
+                        "Name saved but email was not saved. Review the global identity. {error}"
+                    ),
+                });
+            }
+            return Err(error);
+        }
+    }
     get_global_git_identity_with_env(runner, envs).await
 }
 
@@ -168,6 +209,16 @@ mod tests {
     use crate::cli::CommandLogStore;
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    async fn set_global_git_identity_with_env(
+        runner: &GitCommandRunner,
+        name: &str,
+        email: &str,
+        envs: &[(&str, &str)],
+    ) -> Result<GlobalGitIdentity> {
+        let current = get_global_git_identity_with_env(runner, envs).await?;
+        save_identity(runner, &current, name, email, envs).await
+    }
 
     #[test]
     fn validates_identity_fields_against_control_newline_and_length() {
@@ -235,6 +286,32 @@ mod tests {
                 name: Some("Grace Hopper".into()),
                 email: Some("grace@navy.mil".into()),
             }
+        );
+
+        write_global_config_value(&runner, "user.email", "outside@example.org", &envs)
+            .await
+            .unwrap();
+        let changed = save_identity(&runner, &updated, "New Person", "grace@navy.mil", &envs)
+            .await
+            .unwrap();
+        assert_eq!(changed.email.as_deref(), Some("outside@example.org"));
+        assert!(matches!(
+            save_identity(&runner, &updated, "Grace Hopper", "", &envs).await,
+            Err(GitError::StaleSnapshot { .. })
+        ));
+        assert_eq!(
+            get_global_git_identity_with_env(&runner, &envs)
+                .await
+                .unwrap(),
+            changed
+        );
+        assert!(
+            log_store
+                .list()
+                .iter()
+                .all(|entry| !entry.command.contains("Grace")
+                    && !entry.command.contains("Person")
+                    && !entry.command.contains('@'))
         );
 
         // Leading dash value is safely handled via `--`

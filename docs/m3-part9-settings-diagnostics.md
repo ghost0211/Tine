@@ -119,7 +119,7 @@
 ### 全局 Git 身份管理（`crates/tine-git/src/cli/identity.rs`）
 
 - `get_global_git_identity()`：通过受控 `GitCommandRunner` 执行 `git config --global --null --get` 读取全局 `user.name` 与 `user.email`（未配置键返回 `None`）。
-- `set_global_git_identity(name, email)`：严格拒绝控制字符、NUL 与换行符；非空值执行 `--global` 写入、空字符串执行 `--global --unset-all` 清除；绝不触碰任何仓库本地 `.git/config`，所有写命令均记录到内置 Command Log，并在 `GitPanel` 中明确提示仓库本地配置优先于全局配置。
+- `set_global_git_identity(expected, name, email)` 只写入相对表单初始值发生变化的字段。若同一字段在外部已更改，保存会中止并重新读取配置。拒绝控制字符，清空字段会执行 `--global --unset-all`，仓库本地配置保持原样。命令日志隐藏身份值，诊断导出也会遮蔽旧记录中的身份命令和错误输出。
 
 ---
 
@@ -127,12 +127,13 @@
 
 - **后端支持（`crates/tine-git/src/cli/diff.rs`、`src/patch.rs`、`src/history/diff.rs`、`src-tauri/src/commands/{mod,history}.rs`）**：
   - `get_file_diff` 与 `get_historical_file_diff` 新增可选参数 `contextLines`（钳制 `1..=20`，默认 `3`）与 `ignoreWhitespace`（默认 `false`，启用时传入 `-w`），完全兼容旧调用方。
-  - `FileDiff` 新增 `ignoreWhitespace: bool`；当 `ignoreWhitespace == true` 时后端强制置 `patchId = None`。
+  - `FileDiff` 新增 `ignoreWhitespace: bool`；当 `ignoreWhitespace == true` 时后端强制置 `patchId = None`。整文件暂存与取消暂存命令另用未过滤的 `wholeFilePatchId` 校验。快照不可用时，命令面板会提示改用文件列表。
   - `apply_selection` 显式拒绝 `ignoreWhitespace == true` 的任何 patch 写请求，并接受 `contextLines` 使自定义上下文（1–20 行）下的行/块级暂存与 `patchId` 快照校验保持 100% 一致；`stage_files` / `unstage_files` 同步接受 `contextLines` 以匹配 Command Palette 的 `expectedPatchId` 校验。
 - **前端集成（`DiffViewer.tsx`、`usePatchControls.tsx`、`ChangesPanel.tsx`、`HistoryChangesPane.tsx`）**：
   - 将 `contextLines` 与 `ignoreWhitespace` 纳入工作区与历史 Diff 的 TanStack Query Key，修改设置即刻刷新视图。
   - 启用 `ignoreWhitespace` 时在工作区 Diff 顶部显示醒目的本地化安全提示条，并禁用所有行/块级 Stage、Unstage 与 Discard 操作。
   - 启用 `wordWrap` 时在 Unified 与 Side-by-Side 视图动态启用 `@tanstack/react-virtual` `measureElement`、`ResizeObserver`（按 `clientWidth` 变化触发）以及 `remeasureDiffVirtualRows`（在 `virtualizer.measure()` 清空缓存后立即重测已挂载 `[data-index]` 节点的真实 `offsetHeight`），确保多行折行零重叠；关闭时仅调用 `virtualizer.measure()` 恢复固定行高并保持零额外测量开销。
+  - 整文件丢弃前，`prepare_discard` 记录指定路径的分支、索引状态与文件内容摘要。确认后在仓库写锁内重新核对，发生变化时保留文件并提示复查。
   - `confirmBeforeDiscard` 同步接入 `ChangesPanel.tsx`（整文件丢弃）与 `usePatchControls.tsx`（行/块级丢弃），关闭确认后仍完整保留繁忙锁、冲突文件、子模块 gitlink 与快照一致性保护。
 
 ---

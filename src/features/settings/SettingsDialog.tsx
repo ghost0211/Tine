@@ -64,10 +64,11 @@ import { ACTIVE_SETTINGS_CATEGORIES } from "./settingsRegistry";
 import { UpdatesPanel } from "./UpdatesPanel";
 
 interface SettingsDialogProps {
+  prepareInstall: () => Promise<void>;
   onClose: () => void;
 }
 
-export function SettingsDialog({ onClose }: SettingsDialogProps) {
+export function SettingsDialog({ onClose, prepareInstall }: SettingsDialogProps) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
 
@@ -404,7 +405,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
       case "diff":
         return <DiffPanel disabled={!canSave} />;
       case "updates":
-        return <UpdatesPanel disabled={!canSave} />;
+        return <UpdatesPanel disabled={!canSave} prepareInstall={prepareInstall} />;
       case "diagnostics":
         return <DiagnosticsPanel />;
       default:

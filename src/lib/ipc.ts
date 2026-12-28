@@ -15,6 +15,7 @@ import type {
   ShortcutSettings,
   UpdateChannel,
   UpdateCheckResult,
+  UpdateSelection,
   UpdateInstallResult,
   UpdateProgressEvent,
   UpdaterConfigStatus,
@@ -223,10 +224,11 @@ export const ipc = {
     call<GlobalGitIdentity>("get_global_git_identity"),
 
   setGlobalGitIdentity: (
+    expected: GlobalGitIdentity,
     name: string,
     email: string,
   ): Promise<GlobalGitIdentity> =>
-    call<GlobalGitIdentity>("set_global_git_identity", { name, email }),
+    call<GlobalGitIdentity>("set_global_git_identity", { expected, name, email }),
 
   openRepo: (path: string): Promise<OpenedRepo> =>
     call<OpenedRepo>("open_repo", { path }),
@@ -417,12 +419,11 @@ export const ipc = {
   unstageAll: (repoId: string): Promise<void> =>
     call<void>("unstage_all", { repoId }),
 
-  discardFiles: (
-    repoId: string,
-    trackedPaths: string[],
-    untrackedPaths: string[],
-  ): Promise<void> =>
-    call<void>("discard_files", { repoId, trackedPaths, untrackedPaths }),
+  prepareDiscard: (repoId: string, path: string, untracked: boolean) =>
+    call<string>("prepare_discard", { repoId, path, untracked }),
+
+  discardFiles: (repoId: string, path: string, untracked: boolean, snapshot: string) =>
+    call<void>("discard_files", { repoId, path, untracked, snapshot }),
 
   createCommit: (
     repoId: string,
@@ -1184,17 +1185,26 @@ export const ipc = {
 
   checkForUpdates: (
     channel?: UpdateChannel | null,
+    automatic = false,
   ): Promise<UpdateCheckResult> =>
     call<UpdateCheckResult>("check_for_updates", {
       channel: channel ?? null,
+      automatic,
     }),
 
-  downloadAndInstallUpdate: (
+  cancelUpdate: (checkId: string) => call<void>("cancel_update", { checkId }),
+
+  installUpdate: (selection: UpdateSelection) =>
+    call<UpdateInstallResult>("install_update", { selection }),
+
+  downloadUpdate: (
+    selection: UpdateSelection,
     onProgress: (event: UpdateProgressEvent) => void,
-  ): Promise<UpdateInstallResult> => {
+  ): Promise<void> => {
     const channel = new Channel<UpdateProgressEvent>();
     channel.onmessage = onProgress;
-    return call<UpdateInstallResult>("download_and_install_update", {
+    return call<void>("download_update", {
+      selection,
       onProgress: channel,
     });
   },

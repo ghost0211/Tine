@@ -67,6 +67,7 @@ import {
   type ScopedCommandHandlerMap,
 } from "@/commands/commandRegistry";
 import type { CommandExecutionSnapshot, CommandId } from "@/commands/commandTypes";
+import { automaticNotice, checkDue } from "@/lib/updatePolicy";
 import { repoStateLabel } from "@/lib/format";
 import {
   attachSystemLanguageListener,
@@ -211,6 +212,31 @@ export function App() {
     message: string;
     tone: "success" | "warning";
   } | null>(null);
+  const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const updates = useSettingsStore((s) => s.persistedUpdates);
+  useEffect(() => {
+    if (!isDesktop || !settingsLoaded || !updates.autoCheck) return;
+    let cancelled = false;
+    const check = async () => {
+      const key = `tine.lastUpdateCheck.${updates.channel}`;
+      let last: string | null = null;
+      try { last = localStorage.getItem(key); } catch { /* Storage is optional. */ }
+      if (!checkDue(last, Date.now())) return;
+      const status = await ipc.getUpdaterConfigStatus();
+      if (cancelled || !status.configured || !status.autoCheck) return;
+      const result = await ipc.checkForUpdates(updates.channel, true);
+      if (cancelled || result.status === "error" || result.status === "unconfigured") return;
+      try { localStorage.setItem(key, String(Date.now())); } catch { /* Session only. */ }
+      const version = automaticNotice(result, useSettingsStore.getState().updates);
+      if (version) {
+        setNotice({ message: translateStatic("settings.updates.availableTitle", { version }), tone: "success" });
+      }
+    };
+    // Background failures must not interfere with opening a local repository.
+    const timer = window.setTimeout(() => void check().catch(() => {}), 4000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDesktop, settingsLoaded, updates.autoCheck, updates.channel]);
+
   const pendingLeave = useConflictGuardStore((s) => s.pendingLeave);
   const confirmLeave = useConflictGuardStore((s) => s.confirmLeave);
   const cancelLeave = useConflictGuardStore((s) => s.cancelLeave);
@@ -220,7 +246,7 @@ export function App() {
   const lastSavedConfigRef = useRef<string | null>(null);
   const savingConfigRef = useRef<Promise<void> | null>(null);
   const configSaveTimerRef = useRef<number | null>(null);
-  const flushConfigRef = useRef<() => Promise<void>>(async () => {});
+  const flushConfigRef = useRef<(strict?: boolean) => Promise<void>>(async () => {});
   const previousActiveRepoRef = useRef<string | null>(null);
 
   useRepoWatch(activeRepoId);
@@ -574,7 +600,7 @@ export function App() {
         void flush();
       }, 350);
     };
-    const flush = async () => {
+    const flush = async (strict = false) => {
       // A quit-time flush must wait for the in-flight write and then
       // re-read the stores, even when the earlier effect has unmounted.
       while (savingConfigRef.current) await savingConfigRef.current;
@@ -598,13 +624,16 @@ export function App() {
       });
       savingConfigRef.current = write;
       await write;
+      if (strict && lastSavedConfigRef.current !== serialized) {
+        throw new Error(useRepoConfigStore.getState().notice ?? translateStatic("settings.saveFailed"));
+      }
     };
-    flushConfigRef.current = async () => {
+    flushConfigRef.current = async (strict = false) => {
       if (configSaveTimerRef.current !== null) {
         window.clearTimeout(configSaveTimerRef.current);
         configSaveTimerRef.current = null;
       }
-      await flush();
+      await flush(strict);
     };
     schedule();
     return () => {
@@ -1627,6 +1656,18 @@ export function App() {
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsDialog
+            prepareInstall={async () => {
+              const checkDrafts = () => {
+                if (Object.keys(useConflictGuardStore.getState().dirty).length) {
+                  throw new Error(translateStatic("settings.updates.unsavedConflicts"));
+                }
+              };
+              checkDrafts();
+              await Promise.all([flushConfigRef.current(true), useSettingsStore.getState().flushPendingSave()]);
+              const error = useSettingsStore.getState().saveError;
+              if (error) throw new Error(error);
+              checkDrafts();
+            }}
             onClose={() => useSettingsStore.getState().closeSettings()}
           />
         </Suspense>

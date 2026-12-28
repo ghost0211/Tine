@@ -317,6 +317,7 @@ export const zhCNSettings: Record<SettingsTranslationKey, string> = {
   "settings.updates.channel.stableDesc": "仅接收推荐的正式稳定版本",
   "settings.updates.channel.prerelease": "预发布版 (Pre-release)",
   "settings.updates.channel.prereleaseDesc": "包含 Beta 与 Release Candidate 预览版本",
+  "settings.updates.unsavedConflicts": "请先保存或放弃所有冲突编辑草稿，再安装更新。",
   "settings.updates.checkNow": "检查更新",
   "settings.updates.checking": "正在检查更新…",
   "settings.updates.upToDateTitle": "已是最新版本",

@@ -28,6 +28,7 @@ import type {
 import { useSettingsStore } from "@/stores/settingsStore";
 
 interface UpdatesPanelProps {
+  prepareInstall: () => Promise<void>;
   disabled: boolean;
 }
 
@@ -37,7 +38,7 @@ interface DownloadState {
   contentLength: number | null;
 }
 
-export function UpdatesPanel({ disabled }: UpdatesPanelProps) {
+export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
   const { t, locale } = useI18n();
   const isDesktop = ipc.isDesktop();
 
@@ -69,38 +70,56 @@ export function UpdatesPanel({ disabled }: UpdatesPanelProps) {
     useState<UpdateInstallResult | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
 
-  const downloadActiveRef = useRef(false);
-  downloadActiveRef.current = Boolean(downloadState);
-
-  // Clear stale check results when switching release channel (unless a download/install is in flight).
+  const generation = useRef(0);
+  const ticket = useRef<string | null>(null);
   useEffect(() => {
-    if (downloadActiveRef.current) return;
     setCheckResult(null);
     setCheckError(null);
     setInstallError(null);
+    setInstallResult(null);
+    setChecking(false);
+    setDownloadState(null);
+    return () => {
+      generation.current++;
+      if (ticket.current) void ipc.cancelUpdate(ticket.current).catch(() => {});
+      ticket.current = null;
+    };
   }, [updates.channel]);
 
   const currentVersion =
-    checkResult?.currentVersion ?? configStatus?.currentVersion ?? "0.1.0";
+    checkResult?.currentVersion ?? configStatus?.currentVersion ?? "…";
 
   const handleCheckForUpdates = async () => {
     if (!isDesktop || checking || downloadState) return;
+    const id = ++generation.current;
+    setCheckResult(null);
     setChecking(true);
     setCheckError(null);
     setInstallError(null);
     setInstallResult(null);
     try {
+      await useSettingsStore.getState().flushPendingSave();
+      if (id !== generation.current) return;
       const result = await ipc.checkForUpdates(updates.channel);
+      if (id !== generation.current || result.channel !== useSettingsStore.getState().updates.channel) {
+        if (result.available?.checkId) void ipc.cancelUpdate(result.available.checkId).catch(() => {});
+        return;
+      }
+      ticket.current = result.available?.checkId ?? null;
       setCheckResult(result);
     } catch (err) {
-      setCheckError(normalizeAppError(err).message);
+      if (id === generation.current) setCheckError(normalizeAppError(err).message);
     } finally {
-      setChecking(false);
+      if (id === generation.current) setChecking(false);
     }
   };
 
   const handleDownloadAndInstall = async () => {
-    if (!isDesktop || downloadState) return;
+    const available = checkResult?.available;
+    if (!isDesktop || checking || downloadState || !available?.checkId || available.channel !== updates.channel) return;
+    const id = generation.current;
+    const selection = { checkId: available.checkId, channel: available.channel, version: available.version };
+    const current = () => id === generation.current && selection.channel === useSettingsStore.getState().updates.channel;
     setInstallError(null);
     setInstallResult(null);
     setDownloadState({
@@ -109,8 +128,11 @@ export function UpdatesPanel({ disabled }: UpdatesPanelProps) {
       contentLength: null,
     });
     try {
-      const result = await ipc.downloadAndInstallUpdate(
+      await prepareInstall();
+      if (!current()) return;
+      await ipc.downloadUpdate(selection,
         (event: UpdateProgressEvent) => {
+          if (!current()) return;
           if (event.event === "started") {
             setDownloadState({
               phase: "downloading",
@@ -138,11 +160,20 @@ export function UpdatesPanel({ disabled }: UpdatesPanelProps) {
           }
         },
       );
-      setInstallResult(result);
+      if (!current()) return;
+      await prepareInstall();
+      if (!current()) return;
+      setDownloadState((prev) => prev && { ...prev, phase: "installing" });
+      const result = await ipc.installUpdate(selection);
+      if (current()) setInstallResult(result);
     } catch (err) {
-      setInstallError(normalizeAppError(err).message);
+      if (current()) {
+        setInstallError(normalizeAppError(err).message);
+        void ipc.cancelUpdate(selection.checkId).catch(() => {});
+        ticket.current = null;
+      }
     } finally {
-      setDownloadState(null);
+      if (current()) setDownloadState(null);
     }
   };
 
@@ -192,7 +223,7 @@ export function UpdatesPanel({ disabled }: UpdatesPanelProps) {
       </div>
 
       {/* Preferences (respect readOnly) */}
-      <fieldset disabled={disabled} className="space-y-5">
+      <fieldset disabled={disabled || Boolean(downloadState)} className="space-y-5">
         {/* Release Channel */}
         <section className="space-y-2.5">
           <div>
@@ -526,7 +557,7 @@ export function UpdatesPanel({ disabled }: UpdatesPanelProps) {
               </div>
             )}
 
-            {!installResult && (
+            {!installResult && !installError && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"

@@ -25,10 +25,15 @@
 - **优雅降级与无密钥本地构建保障**：
   - `src-tauri/tauri.conf.json` 配置 `plugins.updater.endpoints` 指向 `https://github.com/ghost0211/Tine/releases/latest/download/latest.json`，并将 `pubkey` 默认留空、`bundle.createUpdaterArtifacts` 保持 `false`。
   - 当未嵌入 `pubkey` 时，`get_updater_config_status` 返回 `configured: false` 与明确的 `unconfiguredReason`，`check_for_updates` 优雅返回 `status: "unconfigured"` 而非崩溃；同时确保贡献者在本地无 `TAURI_SIGNING_PRIVATE_KEY` 环境下执行 `pnpm tauri build --bundles deb` 一次通过。
-- **暴露的 3 个 IPC 命令**：
+- **更新检查与安装的 5 个 IPC 命令**
   - `get_updater_config_status() -> UpdaterConfigStatus`
-  - `check_for_updates({ channel? }) -> UpdateCheckResult`（返回 `unconfigured | upToDate | available | error`）
-  - `download_and_install_update({ onProgress: Channel<UpdateProgressEvent> }) -> UpdateInstallResult`（推送 `started` / `progress` / `finished` / `installing` 流式进度事件）
+  - `check_for_updates({ channel?, automatic? }) -> UpdateCheckResult`（返回 `unconfigured | upToDate | available | error`）
+  - `cancel_update({ checkId })` 使对应的手动检查结果失效。
+  - `download_update({ selection, onProgress })` 推送下载进度，后端保留通过签名验证的安装包。
+  - `install_update({ selection }) -> UpdateInstallResult` 复核检查 ID、版本和当前通道，取得所有打开仓库的写锁后才启动安装。
+- 稳定通道读取默认更新端点。预发布通道从 GitHub 最近 100 条公开发行记录中筛选附带 `latest.json` 的版本标签，按 SemVer 选择最高版本，核对清单版本与标签。
+- 桌面启动加载设置后延迟 4 秒检查。启用自动检查且已配置签名公钥时，每个通道在成功检查后的 24 小时内跳过重复检查。后台检查只提示可用版本，跳过的版本不提醒，也不会替换手动选择。
+- 切换通道或关闭面板会使旧操作失效。下载前和安装前都会检查未保存的冲突编辑，等待工作区和偏好设置写入完成。
 
 ### 前端界面（`src/features/settings/UpdatesPanel.tsx`）
 
@@ -58,13 +63,14 @@
 ### 触发方式与权限
 
 - **触发**：推送匹配 `v*` 的 Git Tag，或手动 `workflow_dispatch`（输入：`prerelease` 布尔默认 `false`、`dry_run` 布尔默认 `false`）。
-- **权限与并发**：顶层最小权限 `contents: read`，仅发布相关作业声明 `contents: write`；并发组 `release-${{ github.ref }}` 设置 `cancel-in-progress: false` 避免发版中途被取消。
+- **权限与并发**：顶层最小权限 `contents: read`，仅发布相关作业声明 `contents: write`；并发组 `release-${{ github.repository }}` 设置 `cancel-in-progress: false` 避免发版中途被取消。
 
 ### 三阶段流水线
 
 1. **`verify`（校验与草稿准备）**：
    - 严格校验 `Cargo.toml`（`[workspace.package]`）、`crates/tine-git/Cargo.toml`、`src-tauri/Cargo.toml`、`package.json`、`src-tauri/tauri.conf.json` 的 SemVer 一致性，并在 Tag 推送时校验与 Git Tag 完全一致。
    - 运行完整质量门禁：`pnpm typecheck`、`pnpm test`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace`（`TINE_REQUIRE_GIT_LFS: "1"`，与 `ci.yml` 完全对齐）。
+   - 手动发布和标签推送都要核对已有远端标签指向的提交，包括附注标签。未创建标签时，正式发布会将目标固定到本次构建的提交。
    - 单点创建或复用草稿 GitHub Release（避免 4 路并行构建矩阵竞态）：
      - `dry_run == true`：始终创建隔离草稿 `vX.Y.Z-dry-run-<run_number>`，绝不干扰真实 `vX.Y.Z` 草稿或已发布版本；
      - 正式发版：分页查询现有 Release（`gh api --paginate --slurp`），拒绝覆盖已发布版本；若复用同一 Tag 的失败草稿，先分页删除全部残留旧资产（包括旧 `latest.json` 与 `.sig`）再启动构建。
@@ -72,10 +78,10 @@
    - `ubuntu-22.04`（`x86_64-unknown-linux-gnu`）：安装 `libwebkit2gtk-4.1-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf`、`git-lfs`，构建 `.deb` 与 `.AppImage`。
    - `windows-latest`（`x86_64-pc-windows-msvc`）：构建 `.msi` 与 NSIS `.exe`。
    - `macos-latest`（`aarch64-apple-darwin` & `x86_64-apple-darwin`）：分别并行构建 Apple Silicon 与 Intel `.app` / `.dmg` 及更新归档。
-   - 调用 `tauri-apps/tauri-action@v1`（`releaseId`、`updaterJsonPreferNsis: true`），通过临时 `--config` JSON 动态切换 `bundle.createUpdaterArtifacts` 与 `uploadUpdaterJson`（检测到 `TAURI_SIGNING_PRIVATE_KEY` 时启用签名并生成 `latest.json`，未配置时无错构建全部安装包），同时上传工作流构建产物供审计与 `dry_run` 下载。
+   - 各平台通过 `tauri-apps/tauri-action@v1` 上传安装包，设置 `uploadUpdaterJson: false`。启用签名时必须配置公钥，并同时上传更新包和签名文件。
 3. **`publish`（校验和、发行说明与发布）**：
-   - 下载工作流产物与草稿 Release 实际资产（精确匹配 GitHub Release 资产文件名），计算并排序输出 `SHA256SUMS.txt`。
-   - 从 `CHANGELOG.md` 提取 `[<version>]` 段落作为发行说明（未命中时生成干净回退文案，且 `dry_run` 链接指向 `GITHUB_SHA` 避免 404）；若存在 `latest.json`，自动将提取的发行说明回填至其 `notes` 字段并重新上传。
+   - 按平台和安装包格式核对四组工作流产物与草稿资产的 SHA-256，缺失、内容不符或签名文件不匹配时终止发布。生成 `SHA256SUMS.txt`，发布前复查标签和资产列表。
+   - 从 `CHANGELOG.md` 提取 `[<version>]` 段落作为发行说明（未命中时生成干净回退文案，且 `dry_run` 链接指向 `GITHUB_SHA` 避免 404）；启用签名时统一生成 `latest.json`，写入各平台下载地址、签名和发行说明。
    - 幂等上传 `SHA256SUMS.txt`，随后根据 `dry_run` 决定发布 Release（`draft: false`）或保持草稿（`draft: true`），并在 `$GITHUB_STEP_SUMMARY` 输出完整发布摘要与校验和表。
 
 ---
@@ -137,3 +143,14 @@
 | --- | --- | --- | --- |
 | 空闲 WelcomeScreen | **153.9 MiB / 23 threads** | **390.2 MiB / 46 threads** | `0` 残留 / `0` panic |
 | 活动仓库 + Diff + Settings 稳态（Session 2） | **166.6 MiB / 26 threads** | **474.9 MiB / 59 threads**（WebProcess 259.5 MiB / 22 threads；NetworkProcess 48.8 MiB / 11 threads） | `0` 残留（运行中与退出后）/ `0` panic 或致命错误 |
+
+## 8. 交付审核后的回归验证
+
+本节记录修复后的复测结果。第 6、7 节保留首次交付时的测试数据。
+
+| 检查项 | 复测结果 |
+| --- | --- |
+| 前端与 Rust | 36 个前端测试文件共 245 项通过，启用 Git LFS 的 Rust 工作区测试 341 项通过。类型检查、格式检查和 Clippy 通过。 |
+| 发布脚本 | `node --test .github/scripts/check-release.cjs` 的 4 项测试通过。6 段工作流脚本通过语法检查。用模拟资产运行发布阶段，覆盖有无签名文件的草稿与正式发布路径，并确认校验后替换资产会阻止发布。 |
+| Linux DEB | 在隔离的 Xvfb 桌面复测。外部修改使旧丢弃确认和忽略空白模式下的旧暂存命令失效，刷新后可正常暂存。保存全局用户名时保留外部更新的邮箱和仓库本地配置。诊断导出未包含测试身份明文。 |
+| 待发布环境验证 | 当前构建未嵌入更新公钥，已验证未配置提示和通道保存。真实签名升级、GitHub Actions 发布矩阵和其他平台安装仍需在发布环境验证。 |

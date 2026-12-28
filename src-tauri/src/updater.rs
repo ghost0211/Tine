@@ -32,6 +32,7 @@ pub enum UpdateCheckStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableUpdateInfo {
+    pub check_id: Option<String>,
     pub version: String,
     pub current_version: String,
     pub date: Option<String>,
@@ -84,6 +85,96 @@ pub struct UpdateInstallResult {
     pub message: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSelection {
+    pub check_id: String,
+    pub version: String,
+    pub channel: UpdateChannel,
+}
+
+impl UpdateSelection {
+    fn accepts(&self, requested: &Self, channel: UpdateChannel, generation: Option<&str>) -> bool {
+        self == requested && self.channel == channel && generation == Some(&self.check_id)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct UpdateSlot {
+    pub generation: Option<String>,
+    pub pending: Option<(UpdateSelection, tauri_plugin_updater::Update)>,
+    pub verified: Option<Vec<u8>>,
+}
+
+impl UpdateSlot {
+    pub fn begin(&mut self, id: &str) {
+        *self = Self {
+            generation: Some(id.to_owned()),
+            ..Self::default()
+        };
+    }
+
+    pub fn matches(&self, selection: &UpdateSelection, channel: UpdateChannel) -> bool {
+        self.pending.as_ref().is_some_and(|(ticket, update)| {
+            ticket.accepts(selection, channel, self.generation.as_deref())
+                && update.version == selection.version
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+}
+
+fn newest_manifest(releases: &[Release]) -> Option<(Version, String)> {
+    releases
+        .iter()
+        .filter(|r| !r.draft && r.assets.iter().any(|a| a.name == "latest.json"))
+        .filter_map(|r| {
+            let tag = &r.tag_name;
+            let version = Version::parse(tag.strip_prefix('v')?).ok()?;
+            Some((
+                version,
+                format!("https://github.com/ghost0211/Tine/releases/download/{tag}/latest.json"),
+            ))
+        })
+        .max_by(|a, b| a.0.cmp_precedence(&b.0))
+}
+
+/// GitHub's /latest excludes RCs. Discover only public version tags with a
+/// manifest, then let the updater verify downloads against the embedded key.
+pub async fn preview_manifest() -> Result<(Version, String), String> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Match the provider enabled by tauri-plugin-updater for its own HTTPS client.
+        #[allow(
+            deprecated,
+            reason = "Tauri updater 2.14 uses rustls ring with rustls-no-provider"
+        )]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let releases = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent(concat!("Tine/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get("https://api.github.com/repos/ghost0211/Tine/releases?per_page=100")
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?
+        .json::<Vec<Release>>()
+        .await
+        .map_err(|e| e.to_string())?;
+    newest_manifest(&releases).ok_or_else(|| "No published update manifest found.".into())
+}
+
 pub fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -105,7 +196,7 @@ pub fn parse_semver(raw: &str) -> Result<Version, String> {
 /// - `Stable` channel ignores any candidate with a non-empty pre-release identifier.
 /// - `Prerelease` channel accepts both newer stable and newer pre-release builds.
 pub fn should_offer_update(current: &Version, candidate: &Version, channel: UpdateChannel) -> bool {
-    if candidate <= current {
+    if !candidate.cmp_precedence(current).is_gt() {
         return false;
     }
     if channel == UpdateChannel::Stable && !candidate.pre.is_empty() {
@@ -310,6 +401,7 @@ pub fn evaluate_release_candidate(
         current_version: current.to_string(),
         channel,
         available: Some(AvailableUpdateInfo {
+            check_id: None,
             version: candidate.to_string(),
             current_version: current.to_string(),
             date,
@@ -325,6 +417,60 @@ pub fn evaluate_release_candidate(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn expired_or_mismatched_install_tickets_are_rejected() {
+        let ticket = UpdateSelection {
+            check_id: "one".into(),
+            channel: UpdateChannel::Stable,
+            version: "1.1.0".into(),
+        };
+        let mut slot = UpdateSlot::default();
+        slot.begin("one");
+        let accepts =
+            |s: &UpdateSelection, channel| ticket.accepts(s, channel, slot.generation.as_deref());
+        assert!(accepts(&ticket, UpdateChannel::Stable));
+        assert!(!accepts(&ticket, UpdateChannel::Prerelease));
+        assert!(!accepts(
+            &UpdateSelection {
+                version: "1.1.1".into(),
+                ..ticket.clone()
+            },
+            UpdateChannel::Stable
+        ));
+        slot.verified = Some(vec![1]);
+        slot.begin("two");
+        assert!(!ticket.accepts(&ticket, UpdateChannel::Stable, slot.generation.as_deref()));
+        assert!(slot.verified.is_none());
+    }
+
+    #[test]
+    fn preview_includes_rc_and_newer_stable_but_not_drafts_or_unsigned_releases() {
+        let published = |tag: &str| Release {
+            tag_name: tag.into(),
+            draft: false,
+            assets: vec![Asset {
+                name: "latest.json".into(),
+            }],
+        };
+        let mut releases = vec![
+            published("v1.0.0"),
+            published("v1.1.0-rc.1"),
+            published("v2.0.0"),
+            published("v3.0.0"),
+        ];
+        releases[2].draft = true;
+        releases[3].assets.clear();
+        let (version, url) = newest_manifest(&releases).unwrap();
+        assert!(url.ends_with("/v1.1.0-rc.1/latest.json"));
+        assert!(!should_offer_update(
+            &Version::new(1, 0, 0),
+            &version,
+            UpdateChannel::Stable
+        ));
+        releases.push(published("v1.1.0"));
+        assert_eq!(newest_manifest(&releases).unwrap().0, Version::new(1, 1, 0));
+    }
+
     use super::*;
 
     fn encode_base64(input: &[u8]) -> String {

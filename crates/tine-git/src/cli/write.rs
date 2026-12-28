@@ -143,6 +143,103 @@ pub async fn unstage_all(runner: &GitCommandRunner, workdir: &Path, has_head: bo
     }
 }
 
+/// Bind a destructive confirmation to a single literal path, HEAD, index and
+/// raw worktree bytes. A filtered Git diff can hide edits or binary content.
+pub async fn discard_snapshot(
+    runner: &GitCommandRunner,
+    workdir: &Path,
+    path: &str,
+    untracked: bool,
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    validate_repo_relative_path(path)?;
+    let out = runner
+        .run_read(
+            workdir,
+            &[
+                "--literal-pathspecs",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--no-ahead-behind",
+                "--no-renames",
+                "-uall",
+                "--",
+                path,
+            ],
+        )
+        .await?;
+    let status = parse_status_v2_z(&out.stdout);
+    let entries = if untracked {
+        &status.untracked
+    } else {
+        &status.unstaged
+    };
+    if !status.conflicted.is_empty()
+        || !matches!(entries.as_slice(), [entry] if entry.path == path && !entry.is_submodule)
+    {
+        return Err(GitError::StaleSnapshot {
+            message: "File status changed. Review the changes before discarding.".into(),
+        });
+    }
+    let file = workdir.join(path);
+    tokio::task::spawn_blocking(move || {
+        let mut hash = Sha256::new();
+        hash.update(out.stdout);
+        match std::fs::symlink_metadata(&file) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && !untracked => {
+                hash.update(b"missing")
+            }
+            Err(err) => return Err(err.into()),
+            Ok(meta) if meta.is_symlink() => {
+                hash.update(b"link");
+                hash.update(std::fs::read_link(file)?.as_os_str().as_encoded_bytes());
+            }
+            Ok(meta) if meta.is_file() => {
+                hash.update(b"file");
+                let mut input = std::fs::File::open(file)?;
+                let mut buf = [0; 65536];
+                loop {
+                    let n = input.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                }
+            }
+            _ => {
+                return Err(GitError::InvalidInput {
+                    message: "Discard requires a single file.".into(),
+                });
+            }
+        }
+        Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    })
+    .await
+    .map_err(|e| GitError::Internal(e.to_string()))?
+}
+
+pub async fn discard_checked(
+    runner: &GitCommandRunner,
+    workdir: &Path,
+    path: String,
+    untracked: bool,
+    expected: &str,
+) -> Result<()> {
+    if discard_snapshot(runner, workdir, &path, untracked).await? != expected {
+        return Err(GitError::StaleSnapshot {
+            message: "File changed after discard was requested. Review it and try again.".into(),
+        });
+    }
+    if untracked {
+        discard_files(runner, workdir, &[], &[path]).await
+    } else {
+        discard_files(runner, workdir, &[path], &[]).await
+    }
+}
+
 pub async fn discard_files(
     runner: &GitCommandRunner,
     workdir: &Path,

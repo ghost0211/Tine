@@ -11,8 +11,9 @@ use crate::settings::UpdateChannel;
 use crate::state::AppState;
 use crate::updater::{
     AvailableUpdateInfo, UpdateCheckResult, UpdateCheckStatus, UpdateInstallResult,
-    UpdateProgressEvent, UpdaterConfigStatus, inspect_updater_plugin_config, is_version_skipped,
-    now_millis, parse_semver, should_offer_update,
+    UpdateProgressEvent, UpdateSelection, UpdateSlot, UpdaterConfigStatus,
+    inspect_updater_plugin_config, is_version_skipped, now_millis, parse_semver, preview_manifest,
+    should_offer_update,
 };
 
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -47,6 +48,7 @@ pub async fn check_for_updates(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     channel: Option<String>,
+    automatic: Option<bool>,
 ) -> Result<UpdateCheckResult, SerializableError> {
     let state_arc = Arc::clone(&state);
     let status = build_config_status(&app, &state_arc);
@@ -62,9 +64,13 @@ pub async fn check_for_updates(
         None => status.channel,
     };
 
+    let automatic = automatic.unwrap_or(false);
+    let check_id = (!automatic).then(|| uuid::Uuid::new_v4().to_string());
+    if let Some(id) = &check_id {
+        slot(&state)?.begin(id);
+    }
     let checked_at_ms = now_millis();
     if !status.configured {
-        state.clear_pending_update();
         return Ok(UpdateCheckResult {
             status: UpdateCheckStatus::Unconfigured,
             current_version: status.current_version,
@@ -75,17 +81,42 @@ pub async fn check_for_updates(
         });
     }
 
-    let builder = app
+    if automatic && (!status.auto_check || effective_channel != status.channel) {
+        return Err(stale());
+    }
+    let preview =
+        if effective_channel == UpdateChannel::Prerelease {
+            if !status.endpoints.iter().any(|s| {
+                s == "https://github.com/ghost0211/Tine/releases/latest/download/latest.json"
+            }) {
+                return Err(GitError::InvalidInput {
+                    message: "Preview updates require the Tine GitHub Releases endpoint.".into(),
+                }
+                .to_serializable());
+            }
+            Some(
+                preview_manifest()
+                    .await
+                    .map_err(|e| GitError::Internal(redact_text(&e)).to_serializable())?,
+            )
+        } else {
+            None
+        };
+    let mut builder = app
         .updater_builder()
         .timeout(UPDATE_CHECK_TIMEOUT)
         .version_comparator(move |current, remote| {
             should_offer_update(&current, &remote.version, effective_channel)
         });
 
+    if let Some((_, url)) = &preview {
+        builder = builder
+            .endpoints(vec![url.parse().map_err(|_| stale())?])
+            .map_err(|_| stale())?;
+    }
     let updater = match builder.build() {
         Ok(u) => u,
         Err(err) => {
-            state.clear_pending_update();
             return Ok(UpdateCheckResult {
                 status: UpdateCheckStatus::Error,
                 current_version: status.current_version,
@@ -109,13 +140,33 @@ pub async fn check_for_updates(
                 .as_ref()
                 .is_some_and(|v| is_version_skipped(v, status.skipped_version.as_deref()));
 
-            state.set_pending_update(update);
+            if preview
+                .as_ref()
+                .is_some_and(|(v, _)| parsed.as_ref() != Some(v))
+            {
+                return Err(stale());
+            }
+            if let Some(id) = &check_id {
+                let mut slot = slot(&state)?;
+                if slot.generation.as_ref() != Some(id) {
+                    return Err(stale());
+                }
+                slot.pending = Some((
+                    UpdateSelection {
+                        check_id: id.clone(),
+                        version: version.clone(),
+                        channel: effective_channel,
+                    },
+                    update,
+                ));
+            }
 
             Ok(UpdateCheckResult {
                 status: UpdateCheckStatus::Available,
                 current_version: current_version.clone(),
                 channel: effective_channel,
                 available: Some(AvailableUpdateInfo {
+                    check_id,
                     version,
                     current_version,
                     date,
@@ -128,57 +179,72 @@ pub async fn check_for_updates(
                 checked_at_ms,
             })
         }
-        Ok(None) => {
-            state.clear_pending_update();
-            Ok(UpdateCheckResult {
-                status: UpdateCheckStatus::UpToDate,
-                current_version: status.current_version,
-                channel: effective_channel,
-                available: None,
-                message: None,
-                checked_at_ms,
-            })
-        }
-        Err(err) => {
-            state.clear_pending_update();
-            Ok(UpdateCheckResult {
-                status: UpdateCheckStatus::Error,
-                current_version: status.current_version,
-                channel: effective_channel,
-                available: None,
-                message: Some(redact_text(&err.to_string())),
-                checked_at_ms,
-            })
-        }
+        Ok(None) => Ok(UpdateCheckResult {
+            status: UpdateCheckStatus::UpToDate,
+            current_version: status.current_version,
+            channel: effective_channel,
+            available: None,
+            message: None,
+            checked_at_ms,
+        }),
+        Err(err) => Ok(UpdateCheckResult {
+            status: UpdateCheckStatus::Error,
+            current_version: status.current_version,
+            channel: effective_channel,
+            available: None,
+            message: Some(redact_text(&err.to_string())),
+            checked_at_ms,
+        }),
     }
 }
 
-#[tauri::command]
-pub async fn download_and_install_update(
-    app: AppHandle,
-    state: State<'_, Arc<AppState>>,
-    on_progress: Channel<UpdateProgressEvent>,
-) -> Result<UpdateInstallResult, SerializableError> {
-    state.check_exit()?;
-
-    let state_arc = Arc::clone(&state);
-    let status = build_config_status(&app, &state_arc);
-    if !status.configured {
-        return Err(GitError::InvalidInput {
-            message: status
-                .unconfigured_reason
-                .unwrap_or_else(|| "Auto-updater is not configured in this build.".into()),
-        }
-        .to_serializable());
+fn stale() -> SerializableError {
+    GitError::StaleSnapshot {
+        message: "Update selection expired. Check for updates again.".into(),
     }
+    .to_serializable()
+}
 
-    let update = state.take_pending_update().ok_or_else(|| {
-        GitError::InvalidInput {
-            message: "No checked update is ready to install. Run 'Check for Updates' first.".into(),
+fn slot(state: &AppState) -> Result<std::sync::MutexGuard<'_, UpdateSlot>, SerializableError> {
+    state.updates.lock().map_err(|_| stale())
+}
+
+fn current_channel(state: &AppState) -> Result<UpdateChannel, SerializableError> {
+    Ok(state
+        .settings_store()
+        .map_err(|e| e.to_serializable())?
+        .get_or_load()
+        .settings
+        .updates
+        .channel)
+}
+
+#[tauri::command]
+pub fn cancel_update(
+    state: State<'_, Arc<AppState>>,
+    check_id: String,
+) -> Result<(), SerializableError> {
+    let mut slot = slot(&state)?;
+    if slot.generation.as_ref() == Some(&check_id) {
+        *slot = UpdateSlot::default();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn download_update(
+    state: State<'_, Arc<AppState>>,
+    selection: UpdateSelection,
+    on_progress: Channel<UpdateProgressEvent>,
+) -> Result<(), SerializableError> {
+    state.check_exit()?;
+    let update = {
+        let slot = slot(&state)?;
+        if !slot.matches(&selection, current_channel(&state)?) {
+            return Err(stale());
         }
-        .to_serializable()
-    })?;
-
+        slot.pending.as_ref().ok_or_else(stale)?.1.clone()
+    };
     let version = update.version.clone();
     let started = Arc::new(AtomicBool::new(false));
     let downloaded = Arc::new(AtomicU64::new(0));
@@ -192,8 +258,8 @@ pub async fn download_and_install_update(
     let version_finish = version.clone();
     let progress_finish = on_progress.clone();
 
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             move |chunk_length, content_length| {
                 if !started_cb.swap(true, Ordering::SeqCst) {
                     let _ = progress_chunk.send(UpdateProgressEvent::Started {
@@ -216,9 +282,6 @@ pub async fn download_and_install_update(
                     version: version_finish.clone(),
                     downloaded_bytes: total,
                 });
-                let _ = progress_finish.send(UpdateProgressEvent::Installing {
-                    version: version_finish.clone(),
-                });
             },
         )
         .await
@@ -230,6 +293,29 @@ pub async fn download_and_install_update(
             .to_serializable()
         })?;
 
+    let mut slot = slot(&state)?;
+    if !slot.matches(&selection, current_channel(&state)?) {
+        return Err(stale());
+    }
+    slot.verified = Some(bytes);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn install_update(
+    state: State<'_, Arc<AppState>>,
+    selection: UpdateSelection,
+) -> Result<UpdateInstallResult, SerializableError> {
+    let mut slot = slot(&state)?;
+    if !slot.matches(&selection, current_channel(&state)?) {
+        return Err(stale());
+    }
+    let bytes = slot.verified.take().ok_or_else(stale)?;
+    let (_, update) = slot.pending.take().ok_or_else(stale)?;
+    let version = update.version.clone();
+    state
+        .install_while_idle(|| update.install(bytes))?
+        .map_err(|e| GitError::Internal(redact_text(&e.to_string())).to_serializable())?;
     Ok(UpdateInstallResult {
         version: version.clone(),
         installed: true,

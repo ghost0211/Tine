@@ -1399,3 +1399,57 @@ async fn diff_options_context_lines_and_ignore_whitespace_safety() {
     assert!(git(p, &["diff", "--cached"]).contains("line 25 CHANGED"));
     assert!(!git(p, &["diff", "--cached"]).contains("line   2  "));
 }
+
+#[tokio::test]
+async fn discard_rejects_changed_contents_index_head_and_replaced_untracked_files() {
+    use tine_git::cli::write::{discard_checked, discard_snapshot};
+    let repo = init_sample_repo();
+    let root = repo.path();
+    let runner = test_runner();
+    for (path, untracked) in [("README.md", false), ("new file", true)] {
+        let file = root.join(path);
+        fs::write(&file, "first").unwrap();
+        let token = discard_snapshot(&runner, root, path, untracked)
+            .await
+            .unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, "other").unwrap();
+        assert!(
+            discard_checked(&runner, root, path.into(), untracked, &token)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "other");
+        let token = discard_snapshot(&runner, root, path, untracked)
+            .await
+            .unwrap();
+        git(root, &["commit", "--allow-empty", "-m", "new head"]);
+        assert!(
+            discard_checked(&runner, root, path.into(), untracked, &token)
+                .await
+                .is_err()
+        );
+        if !untracked {
+            let token = discard_snapshot(&runner, root, path, false).await.unwrap();
+            fs::write(&file, "index").unwrap();
+            git(root, &["add", path]);
+            fs::write(&file, "other").unwrap();
+            assert!(
+                discard_checked(&runner, root, path.into(), false, &token)
+                    .await
+                    .is_err()
+            );
+        }
+        let token = discard_snapshot(&runner, root, path, untracked)
+            .await
+            .unwrap();
+        discard_checked(&runner, root, path.into(), untracked, &token)
+            .await
+            .unwrap();
+        if untracked {
+            assert!(!file.exists());
+        } else {
+            assert_eq!(fs::read_to_string(file).unwrap(), "index");
+        }
+    }
+}

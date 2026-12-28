@@ -434,7 +434,7 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 详细架构、词典统计、双语检索与验证结果见 [M3 Part 8 文档](m3-part8-i18n.md)。
 
 1. **零依赖类型安全框架（`src/i18n/**`）**：基于 `useSyncExternalStore` 提供 `useI18n` / `t` / `tForLocale`、安全 `{param}` 插值、StrictMode 安全系统语言监听（`attachSystemLanguageListener`）与 `document.documentElement.lang` 同步；支持 `system` / `en` / `zh-CN` 偏好及 `Intl` 区域化日期、相对时间、数字与字节格式化。
-2. **5 大模块化双语词典**：`common`（142）、`core`（371）、`git`（1,289）、`commands`（312）与 `settings`（307）共 **2,421** 个唯一键，编译期与单测确保 100% 键名与占位符一致；全应用壳层、9 大设置面板与全部 10 个 Git 业务目录（45 个文件）均完成迁移并支持实时切换。
+2. **5 大模块化双语词典**：`common`（142）、`core`（372）、`git`（1,289）、`commands`（312）与 `settings`（308）共 **2,423** 个唯一键，编译期与单测确保 100% 键名与占位符一致；全应用壳层、9 大设置面板与全部 10 个 Git 业务目录（45 个文件）均完成迁移并支持实时切换。
 3. **双语 Command Palette 与 66 命令体系**：扩展至 **66** 个强类型命令（新增语言、Git、诊断与更新入口），在 `zh-CN` 词典保留中英文双语关键词，并在 `commandPaletteModel.ts` 中加入 CJK 标题紧凑匹配打分规则。
 
 ### 4.15 全局设置完善、Git 路径/身份、Diff 偏好与本地诊断（M3 Part 9 实现）
@@ -450,9 +450,9 @@ M3 Part 1 已按本节落地，详细实现、配置格式、测试和实测数�
 
 详细架构、打包审计、CI 流水线与 v1.0.0 验证结果见 [M3 Part 10 文档](m3-part10-release-v1.md) 及 [维护者发布指南](release-guide.md)。
 
-1. **应用内自动更新（`src-tauri/src/updater.rs` & `UpdatesPanel.tsx`）**：集成 `tauri-plugin-updater` 与 `semver`，暴露 `get_updater_config_status`、`check_for_updates` 与 `download_and_install_update`（`Channel<UpdateProgressEvent>`），支持 `stable`/`prerelease` 通道过滤与跳过版本；未配置 `pubkey` 时优雅降级为 `unconfigured`，确保本地无密钥打包正常。
+1. **应用内自动更新（`src-tauri/src/updater.rs` & `UpdatesPanel.tsx`）**：集成 `tauri-plugin-updater` 与 `semver`，通过 `get_updater_config_status`、`check_for_updates`、`cancel_update`、`download_update` 与 `install_update` 分阶段检查、下载和安装。启动时按通道检查更新并尊重跳过版本。安装前核对版本、通道和检查 ID，确认没有未保存的冲突编辑或忙碌的仓库。未配置 `pubkey` 时优雅降级为 `unconfigured`，确保本地无密钥打包正常。
 2. **多平台打包元数据与图标**：在 `src-tauri/tauri.conf.json` 中补齐发布者（`ghost0211`）、分类、许可证、Linux DEB/AppImage、Windows WebView2/NSIS/WiX（固定 `upgradeCode`）与 macOS 最小系统版本/Hardened Runtime，并补充 `src-tauri/icons/icon.icns`；同步提升全仓版本至 `1.0.0`。
-3. **CI 多平台发布流水线（`.github/workflows/release.yml`）**：串联 `verify`（多清单版本校验 + 前端/Rust 全量门禁 + 隔离 dry-run 草稿或清理旧资产的草稿复用）、4 路并行 `build` 矩阵（Linux `ubuntu-22.04`、Windows `windows-latest`、macOS `aarch64` & `x86_64`，`tauri-apps/tauri-action@v1` + 动态 `--config` 签名切换）与 `publish`（`SHA256SUMS.txt`、自动提取 `CHANGELOG.md` 并回填 `latest.json` `notes`）。
+3. **CI 多平台发布流水线（`.github/workflows/release.yml`）**：串联 `verify`（多清单版本校验 + 前端/Rust 全量门禁 + 隔离 dry-run 草稿或清理旧资产的草稿复用）、4 路并行 `build` 矩阵（Linux `ubuntu-22.04`、Windows `windows-latest`、macOS `aarch64` & `x86_64`，`tauri-apps/tauri-action@v1` + 动态 `--config` 签名切换）与 `publish`（核对标签提交与各平台产物，生成 `SHA256SUMS.txt`，启用签名时统一生成含发行说明的 `latest.json`）。
 
 ## 5. 前端架构设计
 

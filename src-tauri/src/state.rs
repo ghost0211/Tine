@@ -265,7 +265,7 @@ pub struct AppState {
     config_dir: RwLock<Option<PathBuf>>,
     log_dir: RwLock<Option<PathBuf>>,
     file_logging_active: AtomicBool,
-    pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
+    pub(crate) updates: Mutex<crate::updater::UpdateSlot>,
     config_store: RwLock<Option<SharedConfigStore>>,
     settings_store: RwLock<Option<SharedSettingsStore>>,
     initial_os_theme: RwLock<Option<String>>,
@@ -384,7 +384,7 @@ impl AppState {
             config_dir: RwLock::new(None),
             log_dir: RwLock::new(None),
             file_logging_active: AtomicBool::new(false),
-            pending_update: Mutex::new(None),
+            updates: Mutex::default(),
             config_store: RwLock::new(None),
             settings_store: RwLock::new(None),
             initial_os_theme: RwLock::new(None),
@@ -437,23 +437,20 @@ impl AppState {
             .unwrap_or(0)
     }
 
-    pub fn set_pending_update(&self, update: tauri_plugin_updater::Update) {
-        if let Ok(mut slot) = self.pending_update.lock() {
-            *slot = Some(update);
-        }
-    }
-
-    pub fn take_pending_update(&self) -> Option<tauri_plugin_updater::Update> {
-        self.pending_update
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take())
-    }
-
-    pub fn clear_pending_update(&self) {
-        if let Ok(mut slot) = self.pending_update.lock() {
-            slot.take();
-        }
+    /// Prevent new tabs or Git writes between the final check and installer launch.
+    pub fn install_while_idle<T>(
+        &self,
+        install: impl FnOnce() -> T,
+    ) -> std::result::Result<T, SerializableError> {
+        self.check_exit()?;
+        let repos = self.repos.read().map_err(|_| {
+            GitError::Internal("repository registry lock poisoned".into()).to_serializable()
+        })?;
+        let _leases = repos
+            .values()
+            .map(|ctx| ctx.try_write_owned())
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(install())
     }
 
     /// Detects Git honoring `custom_path` (if configured) and updates the active executable
@@ -1761,6 +1758,11 @@ mod tests {
         drop(guard_b);
 
         assert!(state.check_exit().is_err());
+        assert!(
+            state
+                .install_while_idle(|| panic!("busy installer"))
+                .is_err()
+        );
         let batch = [open_b.repo_id.clone(), open_a.repo_id.clone()];
         assert_eq!(
             state.close_repos(&batch).unwrap_err().code,
@@ -1776,6 +1778,9 @@ mod tests {
 
         drop(guard_a);
         state.check_exit().unwrap();
+        state
+            .install_while_idle(|| assert!(ctx_a.try_write().is_err()))
+            .unwrap();
         assert!(state.close_repo(&open_a.repo_id).is_ok());
         assert!(state.get_repo(&open_a.repo_id).is_err());
     }

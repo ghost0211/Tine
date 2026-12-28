@@ -4921,6 +4921,8 @@ version = "1.0.0"
 dependencies = [
  "ignore",
  "notify",
+ "reqwest",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

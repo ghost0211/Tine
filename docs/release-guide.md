@@ -84,7 +84,7 @@ Embed the public key from `~/.tauri/tine.key.pub` and the GitHub Releases update
 
 Why keep `"createUpdaterArtifacts": false` in `src-tauri/tauri.conf.json`?
 - Local contributor builds (such as `pnpm tauri build --bundles deb`) succeed without needing `TAURI_SIGNING_PRIVATE_KEY`.
-- During CI releases, `.github/workflows/release.yml` dynamically merges `{"bundle":{"createUpdaterArtifacts":true}}` via `--config` whenever `TAURI_SIGNING_PRIVATE_KEY` is set, causing `tauri-apps/tauri-action` to generate signed updater bundles and merge them into `latest.json`.
+- When `TAURI_SIGNING_PRIVATE_KEY` is set, the workflow requires an embedded public key and enables `bundle.createUpdaterArtifacts`. Each build uploads its installers and signatures. The publish job creates one `latest.json` after verifying all four builds.
 
 ## 5. Dry-Run & Tagged Releases
 
@@ -117,10 +117,12 @@ git tag -a v1.1.0-rc.1 -m "Release v1.1.0-rc.1"
 git push origin v1.1.0-rc.1
 ```
 
+For manual production runs and tag pushes, an existing tag must resolve to the build commit. The workflow checks this before cleaning a draft and again before publishing. When a manual run creates a tag, the release targets the build SHA.
+
 Pipeline stages on tag push:
 1. **`verify`**: Validates tag matches `Cargo.toml` (including workspace member crates), `package.json`, and `src-tauri/tauri.conf.json`, runs `pnpm typecheck`, `pnpm test`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` (with `TINE_REQUIRE_GIT_LFS=1`), then creates a draft GitHub Release (or reuses an existing draft for that tag after clearing stale assets).
 2. **`build`**: 4 parallel matrix builds (`ubuntu-22.04` `.deb`/`.AppImage`, `windows-latest` `.msi`/NSIS `.exe`, `macos-latest` `aarch64-apple-darwin` & `x86_64-apple-darwin` `.dmg` + updater bundles) upload assets to that draft release via `tauri-apps/tauri-action@v1`.
-3. **`publish`**: Downloads build artifacts and draft release assets, computes `SHA256SUMS.txt`, extracts release notes from `CHANGELOG.md` (and populates `latest.json`'s `notes` field when updater signing is enabled), uploads `SHA256SUMS.txt`, and marks the release ready.
+3. **`publish`**: Compares draft assets against each matrix build by SHA-256, generates `SHA256SUMS.txt`, and extracts release notes from `CHANGELOG.md`. Signed builds also require matching signature files for each update package. The workflow rechecks the asset list before publishing. Run `node --test .github/scripts/check-release.cjs` locally to exercise the checks.
 
 If a release build fails partway through, fix the issue and re-run the workflow — the existing draft release for that tag is cleaned of stale assets and reused safely.
 

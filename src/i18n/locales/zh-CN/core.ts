@@ -290,6 +290,7 @@ export const zhCNCore: Record<CoreTranslationKey, string> = {
   "changes.disabled.selectFileShort": "请先选择一个文件。",
   "changes.disabled.historyUnavailable": "该文件不支持查看文件历史。",
   "changes.disabled.blameUnavailable": "该文件不支持查看 Blame。",
+  "changes.disabled.noFileSnapshot": "当前差异无法验证文件版本。请复核文件后使用列表中的操作按钮。",
   "changes.stale.stageSelectionChanged": "执行暂存前选中的文件已发生变化。",
   "changes.stale.unstageSelectionChanged": "执行取消暂存前选中的文件已发生变化。",
   "changes.stale.historySelectionChanged": "打开文件历史前选中的文件已发生变化。",

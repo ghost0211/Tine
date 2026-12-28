@@ -247,15 +247,28 @@ fn redact_command_entries(entries: &[CommandLogEntry]) -> Vec<RedactedCommandLog
     entries
         .iter()
         .take(MAX_DIAGNOSTIC_COMMAND_LOGS)
-        .map(|entry| RedactedCommandLogEntry {
-            id: entry.id,
-            timestamp_ms: entry.timestamp_ms,
-            has_repo_path: entry.repo_path.is_some(),
-            command: redact_diagnostic_text(&entry.command),
-            exit_code: entry.exit_code,
-            duration_ms: entry.duration_ms,
-            stderr_preview: entry.stderr_preview.as_deref().map(redact_diagnostic_text),
-            succeeded: entry.succeeded,
+        .map(|entry| {
+            // Also protect logs produced by older runners, including quoted names.
+            let identity = entry.command.contains("config --global")
+                && (entry.command.contains("user.name") || entry.command.contains("user.email"));
+            RedactedCommandLogEntry {
+                id: entry.id,
+                timestamp_ms: entry.timestamp_ms,
+                has_repo_path: entry.repo_path.is_some(),
+                command: if identity {
+                    "git config --global <identity>".into()
+                } else {
+                    redact_diagnostic_text(&entry.command)
+                },
+                exit_code: entry.exit_code,
+                duration_ms: entry.duration_ms,
+                stderr_preview: if identity {
+                    None
+                } else {
+                    entry.stderr_preview.as_deref().map(redact_diagnostic_text)
+                },
+                succeeded: entry.succeeded,
+            }
         })
         .collect()
 }
@@ -580,6 +593,15 @@ mod tests {
         assert_eq!(parsed["settingsSummary"]["hasCustomGitPath"], true);
         assert_eq!(parsed["latestLogTail"]["truncated"], true);
         assert!(parsed["latestLogTail"]["content"].as_str().unwrap().len() <= MAX_LOG_TAIL_BYTES);
+    }
+
+    #[test]
+    fn identity_arguments_and_diagnostics_are_not_exported() {
+        let mut logs = sample_input(PathBuf::new()).command_log_entries;
+        logs[0].command = "git config --global --replace-all -- user.name Private Name".into();
+        logs[0].stderr_preview = Some("Private Mail".into());
+        let json = serde_json::to_string(&redact_command_entries(&logs)).unwrap();
+        assert!(!json.contains("Private"));
     }
 
     #[test]

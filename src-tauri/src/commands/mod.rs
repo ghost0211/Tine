@@ -25,7 +25,7 @@ use tine_git::cli::identity::{
 use tine_git::cli::refs::{self, RefAction, RemoteInfo};
 use tine_git::cli::status::get_status as cli_get_status;
 use tine_git::cli::write::{
-    create_commit as cli_create_commit, discard_files as cli_discard_files,
+    create_commit as cli_create_commit, discard_checked, discard_snapshot,
     stage_all as cli_stage_all, stage_files as cli_stage_files, unstage_all as cli_unstage_all,
     unstage_files as cli_unstage_files,
 };
@@ -83,10 +83,11 @@ pub async fn get_global_git_identity(
 #[tauri::command]
 pub async fn set_global_git_identity(
     state: State<'_, Arc<AppState>>,
+    expected: GlobalGitIdentity,
     name: String,
     email: String,
 ) -> Result<GlobalGitIdentity, SerializableError> {
-    cli_set_global_git_identity(&state.runner(), &name, &email)
+    cli_set_global_git_identity(&state.runner(), &expected, &name, &email)
         .await
         .map_err(|e| e.to_serializable())
 }
@@ -291,6 +292,52 @@ pub async fn get_graph_next_page(
         .map_err(|e| e.to_serializable())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayDiff {
+    #[serde(flatten)]
+    diff: FileDiff,
+    // A whole-file operation must verify the unfiltered patch, even in -w mode.
+    whole_file_patch_id: Option<String>,
+}
+
+async fn display_diff(
+    runner: &tine_git::cli::GitCommandRunner,
+    repo_path: &std::path::Path,
+    workdir: Option<&std::path::Path>,
+    target: &DiffTarget,
+    force_large: bool,
+    options: DiffOptions,
+) -> Result<DisplayDiff, SerializableError> {
+    let whole_file_patch_id =
+        if options.ignore_whitespace && !matches!(target, DiffTarget::CommitFile { .. }) {
+            cli_get_file_diff_with_options(
+                runner,
+                repo_path,
+                workdir,
+                target,
+                false,
+                DiffOptions {
+                    ignore_whitespace: false,
+                    ..options
+                },
+            )
+            .await
+            .map_err(|e| e.to_serializable())?
+            .patch_id
+        } else {
+            None
+        };
+    let diff =
+        cli_get_file_diff_with_options(runner, repo_path, workdir, target, force_large, options)
+            .await
+            .map_err(|e| e.to_serializable())?;
+    Ok(DisplayDiff {
+        diff,
+        whole_file_patch_id,
+    })
+}
+
 #[tauri::command]
 pub async fn get_file_diff(
     state: State<'_, Arc<AppState>>,
@@ -299,13 +346,13 @@ pub async fn get_file_diff(
     force_large: Option<bool>,
     context_lines: Option<u8>,
     ignore_whitespace: Option<bool>,
-) -> Result<FileDiff, SerializableError> {
+) -> Result<DisplayDiff, SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let repo_path = ctx.repo_path();
     let workdir = ctx.handle.workdir().map(PathBuf::from);
     let runner = state.runner();
     let options = DiffOptions::sanitized(context_lines, ignore_whitespace);
-    let mut diff = cli_get_file_diff_with_options(
+    let mut display = display_diff(
         &runner,
         &repo_path,
         workdir.as_deref(),
@@ -313,9 +360,8 @@ pub async fn get_file_diff(
         force_large.unwrap_or(false),
         options,
     )
-    .await
-    .map_err(|e| e.to_serializable())?;
-    if let Some(ref mut lfs_meta) = diff.lfs_diff {
+    .await?;
+    if let Some(ref mut lfs_meta) = display.diff.lfs_diff {
         let media_dir =
             tine_git::lfs::resolve_lfs_media_dir(&runner, &repo_path, &ctx.common_git_dir).await;
         if let Some(ref oid) = lfs_meta.previous_oid {
@@ -339,7 +385,7 @@ pub async fn get_file_diff(
             );
         }
     }
-    Ok(diff)
+    Ok(display)
 }
 
 #[tauri::command]
@@ -520,17 +566,31 @@ pub async fn unstage_all(
 }
 
 #[tauri::command]
+pub async fn prepare_discard(
+    state: State<'_, Arc<AppState>>,
+    repo_id: String,
+    path: String,
+    untracked: bool,
+) -> Result<String, SerializableError> {
+    let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
+    let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
+    discard_snapshot(&state.runner(), &workdir, &path, untracked)
+        .await
+        .map_err(|e| e.to_serializable())
+}
+
+#[tauri::command]
 pub async fn discard_files(
     state: State<'_, Arc<AppState>>,
     repo_id: String,
-    tracked_paths: Vec<String>,
-    untracked_paths: Vec<String>,
+    path: String,
+    untracked: bool,
+    snapshot: String,
 ) -> Result<(), SerializableError> {
     let ctx = state.get_repo(&repo_id).map_err(|e| e.to_serializable())?;
     let workdir = ctx.require_workdir().map_err(|e| e.to_serializable())?;
     let _guard = ctx.try_write()?;
-    let runner = state.runner();
-    cli_discard_files(&runner, &workdir, &tracked_paths, &untracked_paths)
+    discard_checked(&state.runner(), &workdir, path, untracked, &snapshot)
         .await
         .map_err(|e| e.to_serializable())
 }
@@ -773,10 +833,30 @@ mod tests {
         .unwrap()
         .patch_id
         .unwrap();
+        let ignored = display_diff(
+            &runner,
+            root,
+            Some(root),
+            &untracked,
+            false,
+            DiffOptions::sanitized(Some(5), Some(true)),
+        )
+        .await
+        .unwrap();
+        assert!(ignored.diff.patch_id.is_none());
+        let raw = ignored.whole_file_patch_id.unwrap();
+        check_selected_patch(&runner, root, untracked.clone(), &raw, Some(5), None)
+            .await
+            .unwrap();
         check_selected_patch(&runner, root, untracked.clone(), &expected, None, None)
             .await
             .unwrap();
         std::fs::write(&file, "other\n").unwrap();
+        assert!(
+            check_selected_patch(&runner, root, untracked.clone(), &raw, Some(5), None)
+                .await
+                .is_err()
+        );
         assert!(
             check_selected_patch(&runner, root, untracked, &expected, None, None)
                 .await

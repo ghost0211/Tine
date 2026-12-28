@@ -162,7 +162,7 @@ export function ChangesPanel({
   const latestChangesScrollRef = useRef(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingDiscardItem, setPendingDiscardItem] =
-    useState<SelectedChange | null>(null);
+    useState<(SelectedChange & { snapshot: string }) | null>(null);
   const confirmBeforeDiscard = useSettingsStore(
     (s) => s.general.confirmBeforeDiscard,
   );
@@ -367,12 +367,12 @@ export function ChangesPanel({
   );
 
   const runAction = useCallback(
-    async (key: string, fn: () => Promise<void>, refreshGraph = false) => {
+    async (key: string, fn: () => Promise<void>, refreshGraph = false, refresh = true) => {
       setBusyKey(key);
       useUiStore.getState().setRepoError(repoId, null);
       try {
         await fn();
-        await invalidateAfterMutation(refreshGraph);
+        if (refresh) await invalidateAfterMutation(refreshGraph);
       } catch (err) {
         reportError(err);
       } finally {
@@ -414,40 +414,23 @@ export function ChangesPanel({
     );
   };
 
-  const executeDiscardItem = useCallback(
-    async (item: SelectedChange) => {
-      if (busyKey !== null || committing) return;
-      if (item.entry.isSubmodule) {
-        reportError(new Error(t("changes.submoduleNoDiscardError")));
-        return;
-      }
-      if (conflicted.some((entry) => entry.path === item.entry.path)) {
-        return;
-      }
-      const tracked = item.section === "unstaged" ? [item.entry.path] : [];
-      const untrackedPaths =
-        item.section === "untracked" ? [item.entry.path] : [];
-      await runAction(`discard:${item.entry.path}`, () =>
-        ipc.discardFiles(repoId, tracked, untrackedPaths),
-      );
-    },
-    [busyKey, committing, conflicted, repoId, reportError, runAction, t],
-  );
-
   const handleDiscardItem = (item: SelectedChange) => {
-    if (busyKey !== null || committing) return;
+    if (busyKey !== null || committing || item.section === "staged") return;
     if (item.entry.isSubmodule) {
       reportError(new Error(t("changes.submoduleNoDiscardError")));
       return;
     }
-    if (conflicted.some((entry) => entry.path === item.entry.path)) {
-      return;
-    }
-    if (confirmBeforeDiscard) {
-      setPendingDiscardItem(item);
-      return;
-    }
-    void executeDiscardItem(item);
+    const path = item.entry.path;
+    if (conflicted.some((entry) => entry.path === path)) return;
+    const untracked = item.section === "untracked";
+    void runAction(`discard:${path}`, async () => {
+      const snapshot = await ipc.prepareDiscard(repoId, path, untracked);
+      if (confirmBeforeDiscard) {
+        setPendingDiscardItem({ ...item, snapshot });
+        return;
+      }
+      await ipc.discardFiles(repoId, path, untracked, snapshot);
+    }, false, !confirmBeforeDiscard);
   };
 
   const handleToggleAmend = async (checked: boolean) => {
@@ -719,7 +702,7 @@ export function ChangesPanel({
         },
       },
       "changes.stageSelected": {
-        getAvailability: () => {
+        getAvailability: (snapshot) => {
           if (isBare) return { enabled: false, reason: t("changes.disabled.bareShort") };
           if (busyKey !== null || committing) {
             return { enabled: false, reason: t("changes.disabled.busy") };
@@ -730,10 +713,13 @@ export function ChangesPanel({
           if (selected.section === "staged") {
             return { enabled: false, reason: t("changes.disabled.alreadyStaged") };
           }
+          if (snapshot && !snapshot.diffPatchId) {
+            return { enabled: false, reason: t("changes.disabled.noFileSnapshot") };
+          }
           return { enabled: true, reason: null };
         },
         validateSnapshot: (snapshot) => {
-          if (!selected || !snapshot.changesSelection) {
+          if (!selected || !snapshot.changesSelection || !snapshot.diffPatchId) {
             return t("changes.stale.stageSelectionChanged");
           }
           if (
@@ -755,7 +741,7 @@ export function ChangesPanel({
         },
       },
       "changes.unstageSelected": {
-        getAvailability: () => {
+        getAvailability: (snapshot) => {
           if (isBare) return { enabled: false, reason: t("changes.disabled.bareShort") };
           if (busyKey !== null || committing) {
             return { enabled: false, reason: t("changes.disabled.busy") };
@@ -766,10 +752,13 @@ export function ChangesPanel({
           if (selected.section !== "staged") {
             return { enabled: false, reason: t("changes.disabled.notStaged") };
           }
+          if (snapshot && !snapshot.diffPatchId) {
+            return { enabled: false, reason: t("changes.disabled.noFileSnapshot") };
+          }
           return { enabled: true, reason: null };
         },
         validateSnapshot: (snapshot) => {
-          if (!selected || !snapshot.changesSelection) {
+          if (!selected || !snapshot.changesSelection || !snapshot.diffPatchId) {
             return t("changes.stale.unstageSelectionChanged");
           }
           if (
@@ -1515,7 +1504,10 @@ export function ChangesPanel({
           onClose={() => setPendingDiscardItem(null)}
           onSubmit={() => {
             const target = pendingDiscardItem;
-            void executeDiscardItem(target).finally(() => {
+            if (busyKey !== null || committing) return;
+            void runAction(`discard:${target.entry.path}`, () =>
+              ipc.discardFiles(repoId, target.entry.path, target.section === "untracked", target.snapshot),
+            ).finally(() => {
               setPendingDiscardItem(null);
             });
           }}

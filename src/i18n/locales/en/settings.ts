@@ -345,6 +345,7 @@ export const enSettings = {
   "settings.updates.channel.prerelease": "Pre-release",
   "settings.updates.channel.prereleaseDesc":
     "Includes beta and release candidate builds",
+  "settings.updates.unsavedConflicts": "Save or discard all conflict drafts before installing the update.",
   "settings.updates.checkNow": "Check for Updates",
   "settings.updates.checking": "Checking for updates…",
   "settings.updates.upToDateTitle": "You're up to date",

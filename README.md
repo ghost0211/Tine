@@ -32,7 +32,7 @@
   - [x] **M3 Part 5**：Git LFS 大文件管理（可选外部依赖检测与降级引导、纯 Rust 指针解析、本地安全初始化、`.gitattributes` 追踪规则与重规范化保护、1,000+ 文件虚拟化列表与详情、Fetch/Pull/Checkout/历史只读下载、每仓库代理隔离与 `sync_with_proxy` 修复、Local Changes / Diff / History / Conflict 集成）（[实现与验证记录](docs/m3-part5-lfs.md)）
   - [x] **M3 Part 6**：全局设置中心与主题系统（独立 `settings.json` 原子持久化与兼容保护、System / Light / Dark 三模式语义化主题、全应用与 CodeMirror 6 动态明暗适配、可配置 UI / 代码字体字号与虚拟列表/提交图自适应）（[实现与验证记录](docs/m3-part6-settings-theme.md)）
   - [x] **M3 Part 7**：自定义快捷键体系与命令面板（59 个强类型应用与 Git 命令注册表、跨平台快捷键解析与 8 层上下文优先级保护、可搜索 Command Palette 与快照过期校验、Keyboard Shortcuts 录制器与上下文感知冲突解决、外观与快捷键分区协同持久化、全仓动态快捷键提示与高频 Git 键盘导航）（[实现与验证记录](docs/m3-part7-shortcuts-command-palette.md)）
-  - [x] **M3 Part 8**：双语国际化（零依赖编译期类型安全 EN / zh-CN 框架、5 大模块化命名空间共 2,421 个双语翻译键、全应用实时语言切换与 `Intl` 区域格式化、66 个命令体系与双语 CJK 优化 Command Palette）（[实现与验证记录](docs/m3-part8-i18n.md)）
+  - [x] **M3 Part 8**：双语国际化（零依赖编译期类型安全 EN / zh-CN 框架、5 大模块化命名空间共 2,423 个双语翻译键、全应用实时语言切换与 `Intl` 区域格式化、66 个命令体系与双语 CJK 优化 Command Palette）（[实现与验证记录](docs/m3-part8-i18n.md)）
   - [x] **M3 Part 9**：全局设置完善、Git 路径/身份、Diff 偏好与本地诊断（7 分区并发 `settings.json` 与全部 9 大设置分类、自定义 Git 路径探测与全局身份管理、Diff 上下文/忽略空白安全锁/折行、`tracing-appender` 7 日滚动日志与脱敏诊断包导出）（[实现与验证记录](docs/m3-part9-settings-diagnostics.md)）
   - [x] **M3 Part 10**：自动更新、多平台发布自动化与 v1.0.0 打包（`tauri-plugin-updater` 通道检查与下载进度、全平台 `tauri.conf.json` 打包元数据与 `icon.icns`、GitHub Actions Linux/Windows/macOS 发布矩阵与 `SHA256SUMS.txt`、`v1.0.0` 版本同步与发行文档）（[实现与验证记录](docs/m3-part10-release-v1.md)）
 
@@ -123,7 +123,7 @@
 ### M3 Part 8 已完成功能
 
 - **零依赖类型安全双语框架（`src/i18n/**`）**：基于 React `useSyncExternalStore` 提供响应式语言切换、安全 `{param}` 插值、`document.documentElement.lang` 同步与 StrictMode 安全的系统语言变化监听（支持 `Follow System` / `English` / `简体中文`，自动将 `zh*` 区域映射为 `zh-CN`）。
-- **5 大模块化词典（2,421 键 100% 对等）**：拆分 `common`（142）、`core`（371）、`git`（1,289）、`commands`（312）与 `settings`（307）共 **2,421** 个唯一键；编译期与自动化测试保证 100% 键名与 `{placeholder}` 占位符一致，全应用壳层、9 大设置面板与全部 10 个 Git 功能目录（45 个文件）均完成迁移并支持实时语言切换。
+- **5 大模块化词典（2,423 键 100% 对等）**：拆分 `common`（142）、`core`（372）、`git`（1,289）、`commands`（312）与 `settings`（308）共 **2,423** 个唯一键；编译期与自动化测试保证 100% 键名与 `{placeholder}` 占位符一致，全应用壳层、9 大设置面板与全部 10 个 Git 功能目录（45 个文件）均完成迁移并支持实时语言切换。
 - **双语 Command Palette 与 66 命令体系**：新增 7 个语言/设置/诊断/更新全局命令（总计 **66** 个强类型命令）；简体中文模式下所有命令同时保留中文关键词与英文别名，支持中/英/混合检索及 CJK 标题紧凑匹配优化排序，并集成 `Intl` 区域感知日期、相对时间、数字与字节格式化。
 
 详细架构、词典分布、命令扩展与验证记录见 [M3 Part 8 文档](docs/m3-part8-i18n.md)。
