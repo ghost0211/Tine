@@ -323,3 +323,14 @@ pub async fn install_update(
         message: format!("Tine {version} has been installed. Restart Tine to apply the update."),
     })
 }
+
+#[tauri::command]
+pub fn restart_app(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), SerializableError> {
+    state.check_exit()?;
+    state.shutdown_rebases();
+    state.shutdown_history_sessions();
+    app.restart()
+}

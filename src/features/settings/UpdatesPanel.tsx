@@ -8,15 +8,18 @@ import {
   Info,
   Loader2,
   RefreshCw,
+  RotateCw,
   ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   formatLocalizedBytes,
   formatLocalizedDateTime,
   useI18n,
+  type ResolvedLocale,
+  type TranslateFn,
 } from "@/i18n";
 import { ipc, normalizeAppError } from "@/lib/ipc";
 import type {
@@ -24,6 +27,9 @@ import type {
   UpdateCheckResult,
   UpdateInstallResult,
   UpdateProgressEvent,
+  UpdaterConfigStatus,
+  UpdateSelection,
+  UpdateSettings,
 } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -32,150 +38,374 @@ interface UpdatesPanelProps {
   disabled: boolean;
 }
 
-interface DownloadState {
+export interface DownloadState {
   phase: "downloading" | "installing";
   downloadedBytes: number;
   contentLength: number | null;
 }
 
-export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
-  const { t, locale } = useI18n();
-  const isDesktop = ipc.isDesktop();
+export interface UpdatesControllerState {
+  checking: boolean;
+  checkResult: UpdateCheckResult | null;
+  checkError: string | null;
+  downloadState: DownloadState | null;
+  installResult: UpdateInstallResult | null;
+  installError: string | null;
+  restarting: boolean;
+  restartError: string | null;
+}
 
-  const updates = useSettingsStore((s) => s.updates);
-  const updateUpdates = useSettingsStore((s) => s.updateUpdates);
+export interface UpdatesControllerDeps {
+  isDesktop: () => boolean;
+  getChannel: () => UpdateChannel;
+  flushPendingSave: () => Promise<void>;
+  consumeAutoCheckOnOpen: () => boolean;
+  prepareInstall: () => Promise<void>;
+  checkForUpdates: (channel: UpdateChannel) => Promise<UpdateCheckResult>;
+  cancelUpdate: (checkId: string) => Promise<void>;
+  downloadUpdate: (
+    selection: UpdateSelection,
+    onProgress: (event: UpdateProgressEvent) => void,
+  ) => Promise<void>;
+  installUpdate: (selection: UpdateSelection) => Promise<UpdateInstallResult>;
+  restartApp: () => Promise<void>;
+}
 
-  const { data: configStatus } = useQuery({
-    queryKey: [
-      "updaterConfigStatus",
-      updates.channel,
-      updates.autoCheck,
-      updates.skippedVersion ?? "",
-    ],
-    queryFn: () => ipc.getUpdaterConfigStatus(),
-    enabled: isDesktop,
-    staleTime: 30_000,
-    retry: false,
-  });
+export interface UpdatesController {
+  getSnapshot: () => UpdatesControllerState;
+  subscribe: (listener: () => void) => () => void;
+  syncChannel: (channel: UpdateChannel) => void;
+  dispose: () => void;
+  hasAbortedAutoCheck: () => boolean;
+  maybeRunAutoCheckOnOpen: () => boolean;
+  checkForUpdates: (options?: { fromAutoCheck?: boolean }) => Promise<void>;
+  downloadAndInstall: () => Promise<void>;
+  restartApp: () => Promise<void>;
+}
 
-  const [checking, setChecking] = useState(false);
-  const [checkResult, setCheckResult] = useState<UpdateCheckResult | null>(
-    null,
-  );
-  const [checkError, setCheckError] = useState<string | null>(null);
-  const [downloadState, setDownloadState] = useState<DownloadState | null>(
-    null,
-  );
-  const [installResult, setInstallResult] =
-    useState<UpdateInstallResult | null>(null);
-  const [installError, setInstallError] = useState<string | null>(null);
+function initialControllerState(): UpdatesControllerState {
+  return {
+    checking: false,
+    checkResult: null,
+    checkError: null,
+    downloadState: null,
+    installResult: null,
+    installError: null,
+    restarting: false,
+    restartError: null,
+  };
+}
 
-  const generation = useRef(0);
-  const ticket = useRef<string | null>(null);
-  useEffect(() => {
-    setCheckResult(null);
-    setCheckError(null);
-    setInstallError(null);
-    setInstallResult(null);
-    setChecking(false);
-    setDownloadState(null);
-    return () => {
-      generation.current++;
-      if (ticket.current) void ipc.cancelUpdate(ticket.current).catch(() => {});
-      ticket.current = null;
-    };
-  }, [updates.channel]);
+export function createUpdatesController(
+  deps: UpdatesControllerDeps,
+): UpdatesController {
+  let state: UpdatesControllerState = initialControllerState();
+  const listeners = new Set<() => void>();
+  let generation = 0;
+  let ticket: string | null = null;
+  let activeChannel: UpdateChannel | null = null;
+  let autoCheckGeneration: number | null = null;
+  let abortedAutoCheck = false;
 
-  const currentVersion =
-    checkResult?.currentVersion ?? configStatus?.currentVersion ?? "…";
-
-  const handleCheckForUpdates = async () => {
-    if (!isDesktop || checking || downloadState) return;
-    const id = ++generation.current;
-    setCheckResult(null);
-    setChecking(true);
-    setCheckError(null);
-    setInstallError(null);
-    setInstallResult(null);
-    try {
-      await useSettingsStore.getState().flushPendingSave();
-      if (id !== generation.current) return;
-      const result = await ipc.checkForUpdates(updates.channel);
-      if (id !== generation.current || result.channel !== useSettingsStore.getState().updates.channel) {
-        if (result.available?.checkId) void ipc.cancelUpdate(result.available.checkId).catch(() => {});
-        return;
-      }
-      ticket.current = result.available?.checkId ?? null;
-      setCheckResult(result);
-    } catch (err) {
-      if (id === generation.current) setCheckError(normalizeAppError(err).message);
-    } finally {
-      if (id === generation.current) setChecking(false);
+  const emit = () => {
+    for (const listener of listeners) {
+      listener();
     }
   };
 
-  const handleDownloadAndInstall = async () => {
-    const available = checkResult?.available;
-    if (!isDesktop || checking || downloadState || !available?.checkId || available.channel !== updates.channel) return;
-    const id = generation.current;
-    const selection = { checkId: available.checkId, channel: available.channel, version: available.version };
-    const current = () => id === generation.current && selection.channel === useSettingsStore.getState().updates.channel;
-    setInstallError(null);
-    setInstallResult(null);
-    setDownloadState({
-      phase: "downloading",
-      downloadedBytes: 0,
-      contentLength: null,
+  const setState = (
+    update:
+      | Partial<UpdatesControllerState>
+      | ((prev: UpdatesControllerState) => UpdatesControllerState),
+  ) => {
+    state =
+      typeof update === "function" ? update(state) : { ...state, ...update };
+    emit();
+  };
+
+  const checkForUpdates = async (options?: { fromAutoCheck?: boolean }) => {
+    if (
+      !deps.isDesktop() ||
+      state.checking ||
+      state.downloadState ||
+      state.restarting
+    ) {
+      return;
+    }
+    const channel = deps.getChannel();
+    const id = ++generation;
+    if (options?.fromAutoCheck) {
+      autoCheckGeneration = id;
+    }
+    if (ticket) {
+      void deps.cancelUpdate(ticket).catch(() => {});
+      ticket = null;
+    }
+    setState({
+      checking: true,
+      checkResult: null,
+      checkError: null,
+      installError: null,
+      installResult: null,
+      restartError: null,
     });
     try {
-      await prepareInstall();
-      if (!current()) return;
-      await ipc.downloadUpdate(selection,
-        (event: UpdateProgressEvent) => {
-          if (!current()) return;
-          if (event.event === "started") {
-            setDownloadState({
+      await deps.flushPendingSave();
+      if (id !== generation) return;
+      const result = await deps.checkForUpdates(channel);
+      if (id !== generation || result.channel !== deps.getChannel()) {
+        if (result.available?.checkId) {
+          void deps.cancelUpdate(result.available.checkId).catch(() => {});
+        }
+        return;
+      }
+      ticket = result.available?.checkId ?? null;
+      setState({ checkResult: result });
+    } catch (err) {
+      if (id === generation) {
+        setState({ checkError: normalizeAppError(err).message });
+      }
+    } finally {
+      if (id === generation) {
+        if (autoCheckGeneration === id) {
+          autoCheckGeneration = null;
+        }
+        setState({ checking: false });
+      }
+    }
+  };
+
+  const downloadAndInstall = async () => {
+    const available = state.checkResult?.available;
+    const channel = deps.getChannel();
+    if (
+      !deps.isDesktop() ||
+      state.checking ||
+      state.downloadState ||
+      state.restarting ||
+      !available?.checkId ||
+      available.channel !== channel
+    ) {
+      return;
+    }
+    const id = generation;
+    const selection: UpdateSelection = {
+      checkId: available.checkId,
+      channel: available.channel,
+      version: available.version,
+    };
+    const isCurrent = () =>
+      id === generation && selection.channel === deps.getChannel();
+    setState({
+      installError: null,
+      installResult: null,
+      restartError: null,
+      downloadState: {
+        phase: "downloading",
+        downloadedBytes: 0,
+        contentLength: null,
+      },
+    });
+    try {
+      await deps.prepareInstall();
+      if (!isCurrent()) return;
+      await deps.downloadUpdate(selection, (event: UpdateProgressEvent) => {
+        if (!isCurrent()) return;
+        if (event.event === "started") {
+          setState({
+            downloadState: {
               phase: "downloading",
               downloadedBytes: 0,
               contentLength: event.contentLength,
-            });
-          } else if (event.event === "progress") {
-            setDownloadState({
+            },
+          });
+        } else if (event.event === "progress") {
+          setState({
+            downloadState: {
               phase: "downloading",
               downloadedBytes: event.downloadedBytes,
               contentLength: event.contentLength,
-            });
-          } else if (event.event === "finished") {
-            setDownloadState((prev) => ({
+            },
+          });
+        } else if (event.event === "finished") {
+          setState((prev) => ({
+            ...prev,
+            downloadState: {
               phase: "downloading",
               downloadedBytes: event.downloadedBytes,
-              contentLength: prev?.contentLength ?? event.downloadedBytes,
-            }));
-          } else if (event.event === "installing") {
-            setDownloadState((prev) => ({
+              contentLength:
+                prev.downloadState?.contentLength ?? event.downloadedBytes,
+            },
+          }));
+        } else if (event.event === "installing") {
+          setState((prev) => ({
+            ...prev,
+            downloadState: {
               phase: "installing",
-              downloadedBytes: prev?.downloadedBytes ?? 0,
-              contentLength: prev?.contentLength ?? null,
-            }));
-          }
-        },
-      );
-      if (!current()) return;
-      await prepareInstall();
-      if (!current()) return;
-      setDownloadState((prev) => prev && { ...prev, phase: "installing" });
-      const result = await ipc.installUpdate(selection);
-      if (current()) setInstallResult(result);
+              downloadedBytes: prev.downloadState?.downloadedBytes ?? 0,
+              contentLength: prev.downloadState?.contentLength ?? null,
+            },
+          }));
+        }
+      });
+      if (!isCurrent()) return;
+      await deps.prepareInstall();
+      if (!isCurrent()) return;
+      setState((prev) => ({
+        ...prev,
+        downloadState: prev.downloadState
+          ? { ...prev.downloadState, phase: "installing" }
+          : null,
+      }));
+      const result = await deps.installUpdate(selection);
+      if (isCurrent()) {
+        ticket = null;
+        setState({ installResult: result });
+      }
     } catch (err) {
-      if (current()) {
-        setInstallError(normalizeAppError(err).message);
-        void ipc.cancelUpdate(selection.checkId).catch(() => {});
-        ticket.current = null;
+      if (isCurrent()) {
+        setState({ installError: normalizeAppError(err).message });
+        void deps.cancelUpdate(selection.checkId).catch(() => {});
+        ticket = null;
       }
     } finally {
-      if (current()) setDownloadState(null);
+      if (isCurrent()) {
+        setState({ downloadState: null });
+      }
     }
   };
+
+  const restartApp = async () => {
+    if (
+      !deps.isDesktop() ||
+      state.restarting ||
+      state.checking ||
+      state.downloadState !== null ||
+      !state.installResult?.restartRequired
+    ) {
+      return;
+    }
+    const id = generation;
+    setState({ restarting: true, restartError: null });
+    try {
+      await deps.prepareInstall();
+      if (id !== generation) return;
+      await deps.restartApp();
+    } catch (err) {
+      if (id === generation) {
+        setState({ restartError: normalizeAppError(err).message });
+      }
+    } finally {
+      if (id === generation) {
+        setState({ restarting: false });
+      }
+    }
+  };
+
+  return {
+    getSnapshot: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    syncChannel: (channel) => {
+      if (activeChannel !== null && activeChannel !== channel) {
+        abortedAutoCheck = false;
+        generation++;
+        autoCheckGeneration = null;
+        if (ticket) {
+          void deps.cancelUpdate(ticket).catch(() => {});
+          ticket = null;
+        }
+        state = initialControllerState();
+        emit();
+      }
+      activeChannel = channel;
+    },
+    dispose: () => {
+      if (autoCheckGeneration !== null && autoCheckGeneration === generation) {
+        abortedAutoCheck = true;
+      }
+      generation++;
+      autoCheckGeneration = null;
+      if (ticket) {
+        void deps.cancelUpdate(ticket).catch(() => {});
+        ticket = null;
+      }
+      if (state.checking || state.downloadState || state.restarting) {
+        state = {
+          ...state,
+          checking: false,
+          downloadState: null,
+          restarting: false,
+        };
+      }
+    },
+    hasAbortedAutoCheck: () => abortedAutoCheck,
+    maybeRunAutoCheckOnOpen: () => {
+      const wasAborted = abortedAutoCheck;
+      abortedAutoCheck = false;
+      const consumed = deps.consumeAutoCheckOnOpen();
+      if (!consumed && !wasAborted) return false;
+      if (
+        !deps.isDesktop() ||
+        state.checking ||
+        state.downloadState !== null ||
+        state.restarting
+      ) {
+        return false;
+      }
+      void checkForUpdates({ fromAutoCheck: true });
+      return true;
+    },
+    checkForUpdates,
+    downloadAndInstall,
+    restartApp,
+  };
+}
+
+export interface UpdatesPanelViewProps {
+  t: TranslateFn;
+  locale: ResolvedLocale;
+  isDesktop: boolean;
+  disabled: boolean;
+  updates: UpdateSettings;
+  configStatus?: UpdaterConfigStatus | null;
+  state: UpdatesControllerState;
+  onUpdateUpdates: (patch: Partial<UpdateSettings>) => void;
+  onCheckForUpdates: () => void;
+  onDownloadAndInstall: () => void;
+  onRestartApp: () => void;
+}
+
+export function UpdatesPanelView({
+  t,
+  locale,
+  isDesktop,
+  disabled,
+  updates,
+  configStatus,
+  state,
+  onUpdateUpdates,
+  onCheckForUpdates,
+  onDownloadAndInstall,
+  onRestartApp,
+}: UpdatesPanelViewProps) {
+  const {
+    checking,
+    checkResult,
+    checkError,
+    downloadState,
+    installResult,
+    installError,
+    restarting,
+    restartError,
+  } = state;
+
+  const currentVersion =
+    checkResult?.currentVersion ?? configStatus?.currentVersion ?? "…";
 
   const downloadPercent =
     downloadState &&
@@ -188,6 +418,8 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
           ),
         )
       : null;
+
+  const busy = Boolean(downloadState) || restarting;
 
   const channels: readonly {
     value: UpdateChannel;
@@ -223,7 +455,7 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
       </div>
 
       {/* Preferences (respect readOnly) */}
-      <fieldset disabled={disabled || Boolean(downloadState)} className="space-y-5">
+      <fieldset disabled={disabled || busy} className="space-y-5">
         {/* Release Channel */}
         <section className="space-y-2.5">
           <div>
@@ -249,7 +481,7 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
                   role="radio"
                   aria-checked={active}
                   data-update-channel={option.value}
-                  onClick={() => updateUpdates({ channel: option.value })}
+                  onClick={() => onUpdateUpdates({ channel: option.value })}
                   className={`flex flex-col gap-1.5 rounded-lg border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50 ${
                     active
                       ? "border-accent bg-selected shadow-xs"
@@ -297,7 +529,7 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
             checked={updates.autoCheck}
             data-testid="settings-updates-autocheck-toggle"
             onChange={(event) =>
-              updateUpdates({ autoCheck: event.target.checked })
+              onUpdateUpdates({ autoCheck: event.target.checked })
             }
             className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border-strong disabled:cursor-not-allowed"
           />
@@ -313,7 +545,7 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
             </span>
             <button
               type="button"
-              onClick={() => updateUpdates({ skippedVersion: null })}
+              onClick={() => onUpdateUpdates({ skippedVersion: null })}
               data-testid="settings-updates-clear-skipped"
               className="inline-flex items-center gap-1 rounded border border-warning-border bg-surface px-2 py-0.5 text-micro font-medium text-text hover:bg-control-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -329,8 +561,8 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            disabled={!isDesktop || checking || Boolean(downloadState)}
-            onClick={() => void handleCheckForUpdates()}
+            disabled={!isDesktop || checking || busy}
+            onClick={onCheckForUpdates}
             data-testid="settings-check-updates-button"
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -533,27 +765,80 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
             )}
 
             {installResult && (
-              <div className="flex items-center gap-2 rounded-md border border-success-border bg-success-soft px-3 py-2 text-caption text-success-text">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-success-icon" />
-                <span>
-                  {t("settings.updates.restartPrompt", {
-                    version: installResult.version,
-                  })}
-                </span>
+              <div
+                data-testid="updates-install-success"
+                className="space-y-2.5 rounded-md border border-success-border bg-success-soft px-3 py-2.5 text-caption text-success-text"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success-icon" />
+                    <span className="min-w-0 break-words">
+                      {t("settings.updates.restartPrompt", {
+                        version: installResult.version,
+                      })}
+                    </span>
+                  </div>
+                  {installResult.restartRequired && (
+                    <button
+                      type="button"
+                      disabled={restarting}
+                      onClick={onRestartApp}
+                      data-testid="updates-restart-now-button"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-caption font-semibold text-accent-fg transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {restarting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RotateCw className="h-3.5 w-3.5" />
+                      )}
+                      {restarting
+                        ? t("settings.updates.restarting")
+                        : t("settings.updates.restartNow")}
+                    </button>
+                  )}
+                </div>
+
+                {restartError && (
+                  <div
+                    role="alert"
+                    data-testid="updates-restart-error"
+                    className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-2.5 py-2 text-caption text-danger-text"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
+                    <span className="min-w-0 break-words">
+                      {t("settings.updates.restartFailed", {
+                        error: restartError,
+                      })}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
             {installError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-caption text-danger-text"
+                data-testid="updates-install-error"
+                className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-caption text-danger-text"
               >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
-                <span className="min-w-0 break-words">
-                  {t("settings.updates.installFailed", {
-                    error: installError,
-                  })}
-                </span>
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-icon" />
+                  <span className="min-w-0 break-words">
+                    {t("settings.updates.installFailed", {
+                      error: installError,
+                    })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isDesktop || checking || busy}
+                  onClick={onCheckForUpdates}
+                  data-testid="updates-install-retry-button"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-danger-border bg-surface px-2.5 py-1 text-caption font-medium text-text transition hover:bg-control-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  {t("common.retry")}
+                </button>
               </div>
             )}
 
@@ -561,8 +846,9 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
-                  disabled={Boolean(downloadState)}
-                  onClick={() => void handleDownloadAndInstall()}
+                  disabled={busy}
+                  onClick={onDownloadAndInstall}
+                  data-testid="updates-download-install-button"
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-caption font-semibold text-accent-fg transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -572,14 +858,16 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
                   type="button"
                   disabled={
                     disabled ||
-                    Boolean(downloadState) ||
-                    updates.skippedVersion === checkResult.available.version
+                    busy ||
+                    updates.skippedVersion?.replace(/^v/i, "") ===
+                      checkResult.available.version.replace(/^v/i, "")
                   }
                   onClick={() =>
-                    updateUpdates({
+                    onUpdateUpdates({
                       skippedVersion: checkResult.available!.version,
                     })
                   }
+                  data-testid="updates-skip-version-button"
                   className="rounded-md border border-border-strong bg-control-bg px-2.5 py-1.5 text-caption font-medium text-text-secondary transition hover:bg-control-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {t("settings.updates.skipVersion")}
@@ -590,5 +878,86 @@ export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
         )}
       </section>
     </div>
+  );
+}
+
+export function UpdatesPanel({ disabled, prepareInstall }: UpdatesPanelProps) {
+  const { t, locale } = useI18n();
+  const isDesktop = ipc.isDesktop();
+
+  const updates = useSettingsStore((s) => s.updates);
+  const updateUpdates = useSettingsStore((s) => s.updateUpdates);
+  const autoCheckUpdatesOnOpen = useSettingsStore(
+    (s) => s.autoCheckUpdatesOnOpen,
+  );
+
+  const { data: configStatus } = useQuery({
+    queryKey: [
+      "updaterConfigStatus",
+      updates.channel,
+      updates.autoCheck,
+      updates.skippedVersion ?? "",
+    ],
+    queryFn: () => ipc.getUpdaterConfigStatus(),
+    enabled: isDesktop,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const prepareInstallRef = useRef(prepareInstall);
+  prepareInstallRef.current = prepareInstall;
+
+  const controllerRef = useRef<UpdatesController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createUpdatesController({
+      isDesktop: () => ipc.isDesktop(),
+      getChannel: () => useSettingsStore.getState().updates.channel,
+      flushPendingSave: () => useSettingsStore.getState().flushPendingSave(),
+      consumeAutoCheckOnOpen: () =>
+        useSettingsStore.getState().consumeAutoCheckUpdatesOnOpen(),
+      prepareInstall: () => prepareInstallRef.current(),
+      checkForUpdates: (channel) => ipc.checkForUpdates(channel),
+      cancelUpdate: (checkId) => ipc.cancelUpdate(checkId),
+      downloadUpdate: (selection, onProgress) =>
+        ipc.downloadUpdate(selection, onProgress),
+      installUpdate: (selection) => ipc.installUpdate(selection),
+      restartApp: () => ipc.restartApp(),
+    });
+  }
+  const controller = controllerRef.current;
+
+  const state = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+
+  useEffect(() => {
+    controller.syncChannel(updates.channel);
+    return () => {
+      controller.dispose();
+    };
+  }, [controller, updates.channel]);
+
+  useEffect(() => {
+    if (autoCheckUpdatesOnOpen || controller.hasAbortedAutoCheck()) {
+      controller.maybeRunAutoCheckOnOpen();
+    }
+  }, [controller, autoCheckUpdatesOnOpen, isDesktop]);
+
+  return (
+    <UpdatesPanelView
+      t={t}
+      locale={locale}
+      isDesktop={isDesktop}
+      disabled={disabled}
+      updates={updates}
+      configStatus={configStatus}
+      state={state}
+      onUpdateUpdates={updateUpdates}
+      onCheckForUpdates={() => void controller.checkForUpdates()}
+      onDownloadAndInstall={() => void controller.downloadAndInstall()}
+      onRestartApp={() => void controller.restartApp()}
+    />
   );
 }

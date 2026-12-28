@@ -33,27 +33,32 @@ Additional release prep steps:
 
 Tine uses Tauri 2's minisign-based updater signatures to verify downloaded update bundles before installation.
 
-Generate a key pair once (on a trusted maintainer machine):
+> **Already configured for official releases:** `plugins.updater.pubkey` (along with `endpoints` and `windows.installMode: "passive"`) is already embedded in `src-tauri/tauri.conf.json`. You only need to generate a new key pair when setting up a fork or rotating signing keys.
+
+To generate a key pair on a trusted maintainer machine:
 
 ```bash
-mkdir -p ~/.tauri
-pnpm tauri signer generate -w ~/.tauri/tine.key
+mkdir -p ~/.tauri && chmod 700 ~/.tauri
+pnpm tauri signer generate --ci -w ~/.tauri/tine.key >/dev/null
+chmod 600 ~/.tauri/tine.key
 ```
 
 This writes two files:
-- `~/.tauri/tine.key` — **Private key** (sensitive; NEVER commit to Git).
+- `~/.tauri/tine.key` — **Private key** (sensitive; keep outside the repository with `chmod 600` and NEVER commit to Git).
 - `~/.tauri/tine.key.pub` — **Public key** (safe to embed in `src-tauri/tauri.conf.json`).
 
-Choose a strong password when prompted (or pass `-p <PASSWORD>`) and back up both the private key file and password in a secure secrets vault. Losing the private key prevents existing installations from verifying future automatic updates.
+Passing `--ci` generates the key non-interactively with an empty password (omit `--ci` or pass `-p <PASSWORD>` if you want password-protected key encryption). Back up the private key file (and password, if set) in a secure secrets vault—losing the private key prevents existing installations from verifying future automatic updates.
 
-## 3. GitHub Actions Secrets Setup
+## 3. GitHub Actions Secrets Setup (1-Step Activation)
+
+Because `plugins.updater.pubkey` is already configured in `src-tauri/tauri.conf.json`, enabling signed in-app auto-updates in GitHub Actions only requires adding the private key secret.
 
 In the GitHub repository, navigate to **Settings → Secrets and variables → Actions → New repository secret** and configure:
 
 | Secret Name | Required | Value |
 |---|---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | Optional (required for auto-updater) | Full contents of `~/.tauri/tine.key` |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Optional | Password set during `pnpm tauri signer generate` (omit if empty) |
+| `TAURI_SIGNING_PRIVATE_KEY` | Optional (required for signed auto-updates) | Full contents of `~/.tauri/tine.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Optional | Password set during `pnpm tauri signer generate` (leave unset/empty if generated with `--ci`) |
 
 Notes:
 - `GITHUB_TOKEN` is injected automatically by GitHub Actions; the workflow scopes `contents: write` only to the release jobs.
@@ -61,7 +66,7 @@ Notes:
 
 ## 4. Configuring `src-tauri/tauri.conf.json` for Auto-Updates
 
-Embed the public key from `~/.tauri/tine.key.pub` and the GitHub Releases updater endpoint in `src-tauri/tauri.conf.json`:
+`src-tauri/tauri.conf.json` already embeds the official updater public key (`plugins.updater.pubkey`), the GitHub Releases manifest endpoint, and `"windows": { "installMode": "passive" }`. If you rotate keys or fork Tine, update `plugins.updater.pubkey` with the trimmed contents of `~/.tauri/tine.key.pub`:
 
 ```json
 {

@@ -16,6 +16,7 @@ interface AboutDialogProps {
   onOpenDiagnostics: () => void;
   gitEnv?: GitEnvironment | null;
   diagnosticsInfo?: DiagnosticsInfo | null;
+  availableUpdateVersion?: string | null;
 }
 
 function DiagnosticsFetcher({
@@ -44,6 +45,7 @@ export function AboutDialog({
   onOpenDiagnostics,
   gitEnv,
   diagnosticsInfo: diagnosticsInfoProp,
+  availableUpdateVersion = null,
 }: AboutDialogProps) {
   const { t } = useI18n();
   const queryClient = useContext(QueryClientContext);
@@ -64,6 +66,9 @@ export function AboutDialog({
     diagnosticsInfoProp !== undefined ? diagnosticsInfoProp : queriedDiagnostics;
   const appVersion = diagnosticsInfo?.appVersion ?? TINE_FALLBACK_VERSION;
   const resolvedGitEnv = diagnosticsInfo?.gitEnv ?? gitEnv ?? null;
+  const normalizedUpdateVersion = availableUpdateVersion
+    ? availableUpdateVersion.replace(/^v/i, "")
+    : null;
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -143,7 +148,7 @@ export function AboutDialog({
               className="h-11 w-11 shrink-0"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="about-tine-title"
                   className="text-base font-semibold text-text-strong"
@@ -153,6 +158,22 @@ export function AboutDialog({
                 <span className="rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 font-mono text-micro font-medium text-accent-text">
                   v{appVersion}
                 </span>
+                {normalizedUpdateVersion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenUpdates();
+                    }}
+                    data-testid="about-update-available-pill"
+                    className="inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-micro font-semibold text-accent-fg transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                  >
+                    <Download className="h-3 w-3 shrink-0" />
+                    {t("about.updateAvailablePill", {
+                      version: normalizedUpdateVersion,
+                    })}
+                  </button>
+                )}
               </div>
               <p className="mt-0.5 text-caption text-text-muted">
                 {t("about.description")}

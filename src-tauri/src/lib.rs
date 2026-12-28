@@ -121,6 +121,7 @@ pub fn run() {
             commands::updater::download_update,
             commands::updater::install_update,
             commands::updater::cancel_update,
+            commands::updater::restart_app,
             commands::reveal_repo_path,
             commands::open_repo,
             commands::close_repo,

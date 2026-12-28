@@ -359,6 +359,9 @@ export const enSettings = {
   "settings.updates.installing": "Installing update…",
   "settings.updates.restartPrompt":
     "Update installed. Restart Tine to finish applying v{version}.",
+  "settings.updates.restartNow": "Restart Now",
+  "settings.updates.restarting": "Restarting…",
+  "settings.updates.restartFailed": "Failed to restart Tine: {error}",
   "settings.updates.skipVersion": "Skip This Version",
   "settings.updates.skippedNotice": "Version v{version} is currently skipped.",
   "settings.updates.clearSkipped": "Clear Skipped Version",

@@ -590,4 +590,55 @@ mod tests {
         assert!(configured.pubkey_configured);
         assert!(configured.unconfigured_reason.is_none());
     }
+
+    #[test]
+    fn bundled_tauri_conf_has_valid_updater_configuration() {
+        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("src-tauri/tauri.conf.json must be valid JSON");
+        assert_eq!(
+            conf.pointer("/bundle/createUpdaterArtifacts")
+                .and_then(Value::as_bool),
+            Some(false),
+            "createUpdaterArtifacts must stay false in repo config so local unsigned builds work"
+        );
+        let updater_cfg = conf.pointer("/plugins/updater");
+        let pubkey = updater_cfg
+            .and_then(|v| v.get("pubkey"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        assert!(
+            is_valid_updater_pubkey(pubkey),
+            "plugins.updater.pubkey must be a valid base64 minisign public key"
+        );
+        assert_eq!(
+            updater_cfg
+                .and_then(|v| v.pointer("/windows/installMode"))
+                .and_then(Value::as_str),
+            Some("passive")
+        );
+        let parsed_cfg: tauri_plugin_updater::Config = serde_json::from_value(
+            updater_cfg
+                .cloned()
+                .expect("plugins.updater must exist in src-tauri/tauri.conf.json"),
+        )
+        .expect("plugins.updater must deserialize cleanly into tauri_plugin_updater::Config");
+        assert!(!parsed_cfg.endpoints.is_empty());
+        assert_eq!(parsed_cfg.pubkey, pubkey);
+        assert!(parsed_cfg.windows.is_some());
+
+        let status = inspect_updater_plugin_config(
+            updater_cfg,
+            conf.get("version")
+                .and_then(Value::as_str)
+                .unwrap_or("1.0.0")
+                .to_string(),
+            UpdateChannel::Stable,
+            true,
+            None,
+        );
+        assert!(status.configured);
+        assert!(status.endpoints_configured);
+        assert!(status.pubkey_configured);
+        assert!(status.unconfigured_reason.is_none());
+    }
 }

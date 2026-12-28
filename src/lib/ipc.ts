@@ -1205,6 +1205,8 @@ export const ipc = {
   installUpdate: (selection: UpdateSelection) =>
     call<UpdateInstallResult>("install_update", { selection }),
 
+  restartApp: (): Promise<void> => call<void>("restart_app"),
+
   downloadUpdate: (
     selection: UpdateSelection,
     onProgress: (event: UpdateProgressEvent) => void,

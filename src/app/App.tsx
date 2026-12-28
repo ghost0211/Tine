@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Command,
   Copy,
+  Download,
   Loader2,
   RefreshCw,
   Settings,
@@ -80,6 +81,7 @@ import type {
   AppError,
   RebaseOutcome,
   RebaseSessionUpdate,
+  UpdateChannel,
 } from "@/lib/types";
 import {
   getWorkspaceOrDefault,
@@ -219,8 +221,18 @@ export function App() {
     message: string;
     tone: "success" | "warning";
   } | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<{
+    version: string;
+    channel: UpdateChannel;
+    isPrerelease: boolean;
+  } | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const settingsCanSave = useSettingsStore(
+    (s) => s.loaded && !s.loading && s.canSave,
+  );
   const updates = useSettingsStore((s) => s.persistedUpdates);
+  const liveUpdates = useSettingsStore((s) => s.updates);
   useEffect(() => {
     if (!isDesktop || !settingsLoaded || !updates.autoCheck) return;
     let cancelled = false;
@@ -235,14 +247,33 @@ export function App() {
       if (cancelled || result.status === "error" || result.status === "unconfigured") return;
       try { localStorage.setItem(key, String(Date.now())); } catch { /* Session only. */ }
       const version = automaticNotice(result, useSettingsStore.getState().updates);
-      if (version) {
-        setNotice({ message: translateStatic("settings.updates.availableTitle", { version }), tone: "success" });
+      if (version && result.available) {
+        setAvailableUpdate({
+          version: version.replace(/^v/i, ""),
+          channel: result.channel,
+          isPrerelease: result.available.isPrerelease,
+        });
+        setUpdateBannerDismissed(false);
       }
     };
     // Background failures must not interfere with opening a local repository.
     const timer = window.setTimeout(() => void check().catch(() => {}), 4000);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [isDesktop, settingsLoaded, updates.autoCheck, updates.channel]);
+
+  useEffect(() => {
+    if (!availableUpdate) return;
+    const normalizedAvailable = availableUpdate.version.replace(/^v/i, "");
+    const normalizedSkipped =
+      liveUpdates.skippedVersion?.replace(/^v/i, "") ?? null;
+    if (
+      liveUpdates.channel !== availableUpdate.channel ||
+      normalizedSkipped === normalizedAvailable
+    ) {
+      setAvailableUpdate(null);
+      setUpdateBannerDismissed(false);
+    }
+  }, [availableUpdate, liveUpdates.channel, liveUpdates.skippedVersion]);
 
   const pendingLeave = useConflictGuardStore((s) => s.pendingLeave);
   const confirmLeave = useConflictGuardStore((s) => s.confirmLeave);
@@ -1048,7 +1079,7 @@ export function App() {
     },
     "app.checkForUpdates": {
       getAvailability: () => ({ enabled: true, reason: null }),
-      execute: () => useSettingsStore.getState().openSettings("updates"),
+      execute: () => useSettingsStore.getState().openUpdatesAndCheck(),
     },
     "repository.refresh": {
       getAvailability: () =>
@@ -1272,13 +1303,18 @@ export function App() {
           <button
             type="button"
             onClick={() => useSettingsStore.getState().openSettings()}
-            title={formatWithShortcut(t("app.settings"), settingsShortcut)}
-            aria-label={formatWithShortcut(
-              t("app.openSettings"),
-              settingsShortcut,
-            )}
+            title={
+              availableUpdate
+                ? `${formatWithShortcut(t("app.settings"), settingsShortcut)} · ${t("app.updateBanner.available", { version: availableUpdate.version })}`
+                : formatWithShortcut(t("app.settings"), settingsShortcut)
+            }
+            aria-label={
+              availableUpdate
+                ? `${formatWithShortcut(t("app.openSettings"), settingsShortcut)} (${t("app.updateBanner.available", { version: availableUpdate.version })})`
+                : formatWithShortcut(t("app.openSettings"), settingsShortcut)
+            }
             data-testid="open-settings-button"
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
+            className={`relative inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
               settingsOpen
                 ? "border-accent-border bg-accent-soft text-accent-text"
                 : "border-border bg-control-bg text-text-secondary hover:border-border-strong hover:bg-control-hover hover:text-text-strong"
@@ -1286,6 +1322,13 @@ export function App() {
           >
             <Settings className="h-3.5 w-3.5" />
             <span className="hidden 2xl:inline">{t("app.settings")}</span>
+            {availableUpdate && (
+              <span
+                aria-hidden="true"
+                data-testid="settings-update-indicator"
+                className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-chrome"
+              />
+            )}
           </button>
 
           {currentRepo && (
@@ -1318,6 +1361,65 @@ export function App() {
           )}
         </div>
       </header>
+
+      {/* Interactive startup update banner */}
+      {availableUpdate && !updateBannerDismissed && (
+        <div
+          role="status"
+          data-testid="update-available-banner"
+          className="flex flex-wrap items-center justify-between gap-2.5 border-b border-accent-border bg-accent-soft px-4 py-1.5 text-xs text-text"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Download className="h-3.5 w-3.5 shrink-0 text-accent-icon" />
+            <span className="font-semibold text-text-strong">
+              {t("app.updateBanner.available", {
+                version: availableUpdate.version,
+              })}
+            </span>
+            {availableUpdate.isPrerelease && (
+              <span className="rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-medium text-warning-text">
+                {t("settings.updates.prereleaseBadge")}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                useSettingsStore.getState().openUpdatesAndCheck()
+              }
+              data-testid="update-banner-view-button"
+              className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-semibold text-accent-fg transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            >
+              {t("app.updateBanner.viewAndUpdate")}
+            </button>
+            <button
+              type="button"
+              disabled={!settingsCanSave}
+              onClick={() =>
+                useSettingsStore
+                  .getState()
+                  .updateUpdates({ skippedVersion: availableUpdate.version })
+              }
+              data-testid="update-banner-skip-button"
+              className="rounded-md border border-border-strong bg-control-bg px-2.5 py-1 text-caption font-medium text-text-secondary transition hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {t("app.updateBanner.skipVersion")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpdateBannerDismissed(true)}
+              aria-label={t("app.updateBanner.laterAria")}
+              title={t("app.updateBanner.later")}
+              data-testid="update-banner-dismiss-button"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-caption font-medium text-text-muted transition hover:bg-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>{t("app.updateBanner.later")}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Repository operation status banner */}
       {currentRepo && rebaseState?.operation && !rebaseState.busy && (
@@ -1739,9 +1841,10 @@ export function App() {
         <Suspense fallback={null}>
           <AboutDialog
             gitEnv={gitEnv}
+            availableUpdateVersion={availableUpdate?.version ?? null}
             onClose={() => setAboutOpen(false)}
             onOpenUpdates={() =>
-              useSettingsStore.getState().openSettings("updates")
+              useSettingsStore.getState().openUpdatesAndCheck()
             }
             onOpenDiagnostics={() =>
               useSettingsStore.getState().openSettings("diagnostics")

@@ -43,6 +43,11 @@ export const enCore = {
   "app.rebaseOutcome.cancelled": "Rebase cancelled",
   "app.rebaseOutcome.aborted": "Rebase aborted",
   "app.rebaseOutcome.failed": "Rebase failed",
+  "app.updateBanner.available": "Tine v{version} is available",
+  "app.updateBanner.viewAndUpdate": "View & Update",
+  "app.updateBanner.skipVersion": "Skip This Version",
+  "app.updateBanner.later": "Later",
+  "app.updateBanner.laterAria": "Remind me later",
 
   // WelcomeScreen (including Git discovery / missing / outdated / custom path guidance)
   "welcome.title": "Welcome to Tine",
@@ -528,6 +533,7 @@ export const enCore = {
   "about.copyUrlAria": "Copy GitHub repository URL",
   "about.openUpdates": "Check for Updates…",
   "about.openDiagnostics": "Diagnostics…",
+  "about.updateAvailablePill": "Update v{version} available",
 } as const;
 
 export type CoreTranslationKey = keyof typeof enCore;

@@ -45,6 +45,11 @@ export const zhCNCore: Record<CoreTranslationKey, string> = {
   "app.rebaseOutcome.cancelled": "Rebase 已取消",
   "app.rebaseOutcome.aborted": "Rebase 已中止",
   "app.rebaseOutcome.failed": "Rebase 失败",
+  "app.updateBanner.available": "发现新版本 Tine v{version}",
+  "app.updateBanner.viewAndUpdate": "查看并更新",
+  "app.updateBanner.skipVersion": "跳过此版本",
+  "app.updateBanner.later": "稍后",
+  "app.updateBanner.laterAria": "稍后提醒",
 
   // WelcomeScreen (including Git discovery / missing / outdated / custom path guidance)
   "welcome.title": "欢迎使用 Tine",
@@ -508,4 +513,5 @@ export const zhCNCore: Record<CoreTranslationKey, string> = {
   "about.copyUrlAria": "复制 GitHub 仓库地址",
   "about.openUpdates": "检查更新…",
   "about.openDiagnostics": "诊断信息…",
+  "about.updateAvailablePill": "可更新至 v{version}",
 };

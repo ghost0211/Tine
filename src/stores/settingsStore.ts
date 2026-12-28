@@ -227,6 +227,7 @@ interface SettingsStoreState extends PartitionStatusState {
   saveError: string | null;
   settingsOpen: boolean;
   activeCategory: SettingsCategoryId;
+  autoCheckUpdatesOnOpen: boolean;
 
   loadSettings: (options?: { reload?: boolean }) => Promise<void>;
   updateAppearance: (
@@ -272,6 +273,8 @@ interface SettingsStoreState extends PartitionStatusState {
   revertUpdatesToPersisted: () => void;
   setSystemTheme: (next: ResolvedTheme) => void;
   openSettings: (category?: SettingsCategoryId) => void;
+  openUpdatesAndCheck: () => void;
+  consumeAutoCheckUpdatesOnOpen: () => boolean;
   closeSettings: () => void;
   setActiveCategory: (category: SettingsCategoryId) => void;
   clearLoadNotice: () => void;
@@ -1262,6 +1265,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   saveError: null,
   settingsOpen: false,
   activeCategory: "appearance",
+  autoCheckUpdatesOnOpen: false,
 
   loadSettings: async (options) => {
     const reload = options?.reload ?? false;
@@ -2111,7 +2115,23 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       activeCategory: category ?? state.activeCategory,
     })),
 
-  closeSettings: () => set({ settingsOpen: false }),
+  openUpdatesAndCheck: () =>
+    set({
+      settingsOpen: true,
+      activeCategory: "updates",
+      autoCheckUpdatesOnOpen: true,
+    }),
+
+  consumeAutoCheckUpdatesOnOpen: () => {
+    const pending = get().autoCheckUpdatesOnOpen;
+    if (pending) {
+      set({ autoCheckUpdatesOnOpen: false });
+    }
+    return pending;
+  },
+
+  closeSettings: () =>
+    set({ settingsOpen: false, autoCheckUpdatesOnOpen: false }),
 
   setActiveCategory: (category) => set({ activeCategory: category }),
 
@@ -2263,5 +2283,6 @@ export function __resetSettingsStoreForTests(
     saveError: null,
     settingsOpen: false,
     activeCategory: "appearance",
+    autoCheckUpdatesOnOpen: false,
   });
 }

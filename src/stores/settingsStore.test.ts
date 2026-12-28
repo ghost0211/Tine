@@ -964,4 +964,50 @@ describe("settingsStore", () => {
       defaultUpdateSettings(),
     );
   });
+
+  it("manages ephemeral autoCheckUpdatesOnOpen via openUpdatesAndCheck, consumeAutoCheckUpdatesOnOpen, and closeSettings without persisting", async () => {
+    const updateUpdates = vi.fn();
+    __setSettingsAdapterForTests(
+      createMockAdapter({
+        updateUpdatesSettings: updateUpdates,
+      }),
+    );
+
+    await useSettingsStore.getState().loadSettings();
+
+    // Default state is false, and ordinary openSettings("updates") leaves it false
+    expect(useSettingsStore.getState().autoCheckUpdatesOnOpen).toBe(false);
+    expect(useSettingsStore.getState().consumeAutoCheckUpdatesOnOpen()).toBe(false);
+
+    useSettingsStore.getState().openSettings("updates");
+    expect(useSettingsStore.getState().settingsOpen).toBe(true);
+    expect(useSettingsStore.getState().activeCategory).toBe("updates");
+    expect(useSettingsStore.getState().autoCheckUpdatesOnOpen).toBe(false);
+
+    // openUpdatesAndCheck opens Settings -> updates and arms the one-shot trigger
+    useSettingsStore.getState().closeSettings();
+    useSettingsStore.getState().openUpdatesAndCheck();
+    expect(useSettingsStore.getState().settingsOpen).toBe(true);
+    expect(useSettingsStore.getState().activeCategory).toBe("updates");
+    expect(useSettingsStore.getState().autoCheckUpdatesOnOpen).toBe(true);
+
+    // consumeAutoCheckUpdatesOnOpen returns true once and resets to false
+    expect(useSettingsStore.getState().consumeAutoCheckUpdatesOnOpen()).toBe(true);
+    expect(useSettingsStore.getState().autoCheckUpdatesOnOpen).toBe(false);
+    expect(useSettingsStore.getState().consumeAutoCheckUpdatesOnOpen()).toBe(false);
+
+    // closeSettings clears an unconsumed trigger
+    useSettingsStore.getState().openUpdatesAndCheck();
+    expect(useSettingsStore.getState().autoCheckUpdatesOnOpen).toBe(true);
+    useSettingsStore.getState().closeSettings();
+    expect(useSettingsStore.getState().settingsOpen).toBe(false);
+    expect(useSettingsStore.getState().autoCheckUpdatesOnOpen).toBe(false);
+    expect(useSettingsStore.getState().consumeAutoCheckUpdatesOnOpen()).toBe(false);
+
+    // Ephemeral UI flag must never trigger persistence IPC or pollute UpdateSettings
+    await useSettingsStore.getState().flushPendingSave();
+    expect(updateUpdates).not.toHaveBeenCalled();
+    expect("autoCheckUpdatesOnOpen" in useSettingsStore.getState().updates).toBe(false);
+    expect("autoCheckUpdatesOnOpen" in useSettingsStore.getState().persistedUpdates).toBe(false);
+  });
 });

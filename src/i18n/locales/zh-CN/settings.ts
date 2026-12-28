@@ -331,6 +331,9 @@ export const zhCNSettings: Record<SettingsTranslationKey, string> = {
   "settings.updates.installing": "正在安装更新…",
   "settings.updates.restartPrompt":
     "更新已安装，请重启 Tine 以完成应用 v{version}。",
+  "settings.updates.restartNow": "立即重启应用",
+  "settings.updates.restarting": "正在重启…",
+  "settings.updates.restartFailed": "重启 Tine 失败：{error}",
   "settings.updates.skipVersion": "跳过此版本",
   "settings.updates.skippedNotice": "当前已跳过版本 v{version}。",
   "settings.updates.clearSkipped": "取消跳过版本",
