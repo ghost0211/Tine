@@ -75,4 +75,68 @@ function verifyAssets({ root = '.', assets, signed, version, repo, tag }) {
   return signed ? { version, pub_date: new Date().toISOString(), platforms } : null;
 }
 
-module.exports = { assertTag, checkTag, verifyAssets, assetSnapshot, targets };
+function isUntaggedDraftName(tagName) {
+  if (tagName == null) return true;
+  if (typeof tagName !== 'string') return false;
+  const trimmed = tagName.trim();
+  return trimmed === '' || trimmed.startsWith('untagged-');
+}
+
+function findReusableDraft(releases, expectedTag, releaseName) {
+  return (
+    releases.find(r => r.draft && r.tag_name === expectedTag) ||
+    releases.find(r => r.draft && r.name === releaseName && isUntaggedDraftName(r.tag_name)) ||
+    null
+  );
+}
+
+// GitHub's PATCH /repos/{owner}/{repo}/releases/{release_id} API removes tag_name
+// from a draft release if omitted, so every create/update payload must include it.
+function buildReleasePayload({ tagName, targetCommitish, name, body, prerelease, draft }) {
+  if (typeof tagName !== 'string' || !tagName.trim()) {
+    throw new Error(`Release payload requires a non-empty tag_name, got ${JSON.stringify(tagName)}`);
+  }
+  return {
+    tag_name: tagName,
+    target_commitish: targetCommitish,
+    name,
+    body,
+    prerelease: Boolean(prerelease),
+    draft: Boolean(draft),
+  };
+}
+
+function assertDraftRelease(release, expectedTag, { releaseId, stage = 'build' } = {}) {
+  const id = releaseId ?? release?.id ?? 'unknown';
+  const draft = release?.draft;
+  const actualTag = release?.tag_name;
+  if (!release || !draft || actualTag !== expectedTag) {
+    throw new Error(
+      `Draft changed during ${stage} (draft=${draft}, tag_name=${JSON.stringify(actualTag)}, expected=${JSON.stringify(expectedTag)}, release_id=${id})`
+    );
+  }
+}
+
+function assertFinalizedRelease(release, { expectedTag, expectedDraft, releaseId } = {}) {
+  const id = releaseId ?? release?.id ?? 'unknown';
+  const draft = release?.draft;
+  const actualTag = release?.tag_name;
+  if (!release || draft !== expectedDraft || actualTag !== expectedTag) {
+    throw new Error(
+      `Finalized release mismatch (draft=${draft}, expected_draft=${expectedDraft}, tag_name=${JSON.stringify(actualTag)}, expected=${JSON.stringify(expectedTag)}, release_id=${id})`
+    );
+  }
+}
+
+module.exports = {
+  assertTag,
+  checkTag,
+  verifyAssets,
+  assetSnapshot,
+  targets,
+  isUntaggedDraftName,
+  findReusableDraft,
+  buildReleasePayload,
+  assertDraftRelease,
+  assertFinalizedRelease,
+};

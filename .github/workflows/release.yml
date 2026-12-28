@@ -295,6 +295,13 @@ jobs:
             return Array.isArray(parsed[0]) ? parsed.flat() : parsed;
           }
 
+          const {
+            assertDraftRelease,
+            buildReleasePayload,
+            checkTag,
+            findReusableDraft,
+          } = require('./.github/scripts/release.cjs');
+
           const repo = process.env.GITHUB_REPOSITORY;
           const sha = process.env.GITHUB_SHA;
           const runNumber = process.env.GITHUB_RUN_NUMBER;
@@ -312,22 +319,26 @@ jobs:
           ].join('\n');
           const releaseBody = extracted || fallbackBody;
 
+          const expectedTag = isDryRun ? `${baseTagName}-dry-run-${runNumber}` : baseTagName;
           let release;
 
           if (isDryRun) {
-            const dryRunTag = `${baseTagName}-dry-run-${runNumber}`;
             const dryRunName = `Tine ${baseTagName} (Dry Run #${runNumber})`;
-            console.log(`Creating isolated dry-run draft release ${dryRunTag}`);
-            release = ghApi(`repos/${repo}/releases`, 'POST', {
-              tag_name: dryRunTag,
-              target_commitish: sha,
-              name: dryRunName,
-              body: releaseBody,
-              draft: true,
-              prerelease: isPrerelease,
-            });
+            console.log(`Creating isolated dry-run draft release ${expectedTag}`);
+            release = ghApi(
+              `repos/${repo}/releases`,
+              'POST',
+              buildReleasePayload({
+                tagName: expectedTag,
+                targetCommitish: sha,
+                name: dryRunName,
+                body: releaseBody,
+                draft: true,
+                prerelease: isPrerelease,
+              })
+            );
           } else {
-            require('./.github/scripts/release.cjs').checkTag(baseTagName);
+            checkTag(baseTagName);
             const releases = ghApiPaginate(`repos/${repo}/releases?per_page=100`);
             const existingPublished = releases.find((r) => !r.draft && r.tag_name === baseTagName);
             if (existingPublished) {
@@ -336,35 +347,50 @@ jobs:
               );
             }
 
-            const existingDraft = releases.find((r) => r.draft && r.tag_name === baseTagName);
             const releaseName = `Tine ${baseTagName}`;
+            const existingDraft = findReusableDraft(releases, baseTagName, releaseName);
 
             if (existingDraft) {
-              console.log(`Reusing existing draft release #${existingDraft.id} for ${baseTagName}`);
+              console.log(
+                `Reusing existing draft release #${existingDraft.id} for ${baseTagName} (previous tag_name=${JSON.stringify(existingDraft.tag_name)})`
+              );
               const staleAssets = ghApiPaginate(`repos/${repo}/releases/${existingDraft.id}/assets?per_page=100`);
               for (const asset of staleAssets) {
                 console.log(`Deleting stale draft asset: ${asset.name} (#${asset.id})`);
                 ghApi(`repos/${repo}/releases/assets/${asset.id}`, 'DELETE');
               }
-              release = ghApi(`repos/${repo}/releases/${existingDraft.id}`, 'PATCH', {
-                name: releaseName,
-                body: releaseBody,
-                target_commitish: sha,
-                prerelease: isPrerelease,
-                draft: true,
-              });
+              // Always include tag_name on PATCH: GitHub's API clears a draft's tag_name if omitted.
+              release = ghApi(
+                `repos/${repo}/releases/${existingDraft.id}`,
+                'PATCH',
+                buildReleasePayload({
+                  tagName: baseTagName,
+                  targetCommitish: sha,
+                  name: releaseName,
+                  body: releaseBody,
+                  prerelease: isPrerelease,
+                  draft: true,
+                })
+              );
             } else {
               console.log(`Creating draft release for ${baseTagName}`);
-              release = ghApi(`repos/${repo}/releases`, 'POST', {
-                tag_name: baseTagName,
-                target_commitish: sha,
-                name: releaseName,
-                body: releaseBody,
-                draft: true,
-                prerelease: isPrerelease,
-              });
+              release = ghApi(
+                `repos/${repo}/releases`,
+                'POST',
+                buildReleasePayload({
+                  tagName: baseTagName,
+                  targetCommitish: sha,
+                  name: releaseName,
+                  body: releaseBody,
+                  draft: true,
+                  prerelease: isPrerelease,
+                })
+              );
             }
           }
+
+          assertDraftRelease(release, expectedTag, { releaseId: release?.id, stage: 'verify' });
+          console.log(`Prepared draft release #${release.id} (draft=${release.draft}, tag_name=${release.tag_name})`);
 
           fs.appendFileSync(
             process.env.GITHUB_OUTPUT,
@@ -475,6 +501,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.verify.outputs.release_id }}
+          releaseDraft: true
           # The publish job generates one manifest after all matrix uploads.
           uploadUpdaterJson: false
           uploadUpdaterSignatures: true
@@ -752,10 +779,21 @@ jobs:
             '```',
           ].join('\n');
 
+          const {
+            assertDraftRelease,
+            assertFinalizedRelease,
+            assetSnapshot,
+            buildReleasePayload,
+            checkTag,
+          } = require('./.github/scripts/release.cjs');
+
           const release = ghApi(`repos/${repo}/releases/${releaseId}`);
           const expectedTag = isDryRun ? tagName + '-dry-run-' + process.env.GITHUB_RUN_NUMBER : tagName;
-          if (!release.draft || release.tag_name !== expectedTag) throw new Error('Draft changed during build');
-          if (!isDryRun) require('./.github/scripts/release.cjs').checkTag(tagName);
+          const expectedName = isDryRun
+            ? `Tine ${tagName} (Dry Run #${process.env.GITHUB_RUN_NUMBER})`
+            : `Tine ${tagName}`;
+          assertDraftRelease(release, expectedTag, { releaseId, stage: 'build' });
+          if (!isDryRun) checkTag(tagName);
           const existingAssets = ghApiPaginate(`repos/${repo}/releases/${releaseId}/assets?per_page=100`);
 
           // Populate latest.json notes from CHANGELOG.md when updater signing is enabled
@@ -807,18 +845,30 @@ jobs:
             { stdio: 'inherit' }
           );
 
-          const { assetSnapshot, checkTag } = require('./.github/scripts/release.cjs');
           const finalAssets = ghApiPaginate(`repos/${repo}/releases/${releaseId}/assets?per_page=100`);
           if (assetSnapshot(finalAssets) !== fs.readFileSync('verified-assets.json', 'utf8')) {
             throw new Error('Draft assets changed after verification');
           }
           if (!isDryRun) checkTag(tagName);
-          // Pin the target even when workflow_dispatch creates the tag at publication.
-          const updated = ghApi(`repos/${repo}/releases/${releaseId}`, 'PATCH', {
-            target_commitish: sha,
-            body: releaseBody,
-            prerelease: isPrerelease,
-            draft: isDryRun,
+          // Pin tag_name and target_commitish explicitly: GitHub's PATCH release API
+          // removes tag_name from draft releases if omitted, and workflow_dispatch
+          // creates the tag at publication.
+          const updated = ghApi(
+            `repos/${repo}/releases/${releaseId}`,
+            'PATCH',
+            buildReleasePayload({
+              tagName: expectedTag,
+              targetCommitish: sha,
+              name: expectedName,
+              body: releaseBody,
+              prerelease: isPrerelease,
+              draft: isDryRun,
+            })
+          );
+          assertFinalizedRelease(updated, {
+            expectedTag,
+            expectedDraft: isDryRun,
+            releaseId,
           });
 
           const checksums = fs.readFileSync('SHA256SUMS.txt', 'utf8').trim();
