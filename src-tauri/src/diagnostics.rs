@@ -607,13 +607,12 @@ mod tests {
     #[test]
     fn export_rejects_directories_and_symlinks() {
         let dir = tempfile::tempdir().unwrap();
-        let log_dir = dir.path().join("logs");
 
         // Directory rejected
         assert!(
             export_diagnostic_bundle_to_path(
                 dir.path().to_str().unwrap(),
-                sample_input(log_dir.clone())
+                sample_input(dir.path().join("logs"))
             )
             .is_err()
         );
@@ -626,9 +625,11 @@ mod tests {
             fs::write(&real, b"keep").unwrap();
             let link = dir.path().join("link.json");
             symlink(&real, &link).unwrap();
-            let err =
-                export_diagnostic_bundle_to_path(link.to_str().unwrap(), sample_input(log_dir))
-                    .unwrap_err();
+            let err = export_diagnostic_bundle_to_path(
+                link.to_str().unwrap(),
+                sample_input(dir.path().join("logs")),
+            )
+            .unwrap_err();
             assert!(err.to_string().contains("symbolic link"));
             assert_eq!(fs::read_to_string(&real).unwrap(), "keep");
         }

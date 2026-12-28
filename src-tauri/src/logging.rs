@@ -55,13 +55,19 @@ pub fn create_daily_file_appender(log_dir: &Path) -> Result<RollingFileAppender,
 
     // Probe write permissions before building the appender so read-only directories
     // fail immediately and deterministically on every platform.
-    let probe_path = log_dir.join(format!(".tine-log-probe-{}", std::process::id()));
+    let probe_path = log_dir.join(format!(
+        ".tine-log-probe-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
     let probe_res = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&probe_path);
     match probe_res {
-        Ok(_) => {
+        Ok(file) => {
+            // Close the handle before unlinking so Windows does not fail with a sharing violation.
+            drop(file);
             let _ = fs::remove_file(&probe_path);
         }
         Err(err) => {
@@ -291,6 +297,16 @@ mod tests {
         let files = list_log_files(dir.path());
         assert_eq!(files.len(), MAX_DAILY_LOG_FILES);
         assert!(files.iter().any(|f| f.size_bytes > 0));
+        let leftover_probes: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".tine-log-probe-")
+            })
+            .collect();
+        assert!(leftover_probes.is_empty());
     }
 
     #[test]

@@ -2180,6 +2180,7 @@ mod tests {
                 .update_appearance(&sample_input("dark", 12, 12), Some(1))
                 .is_err()
         );
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), before);
 
         #[cfg(unix)]
         {
