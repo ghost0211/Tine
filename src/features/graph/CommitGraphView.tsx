@@ -635,31 +635,33 @@ export function CommitGraphView({ repoId, onOpenRepoPath, onNotice }: CommitGrap
           </button>
         </div>
 
-        <div className="relative w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-text-faint" />
+        <div className="flex w-72 items-center gap-1.5 rounded-md border border-input-border bg-input-bg px-2.5 py-1 transition focus-within:border-focus-ring focus-within:ring-1 focus-within:ring-focus-ring sm:w-80">
+          <Search className="h-3.5 w-3.5 shrink-0 text-text-faint" />
           <input
             ref={searchInputRef}
             type="text"
             data-tine-context="graph-search"
             value={graphSearch}
             onChange={(e) => setGraphSearch(e.target.value)}
-            placeholder={
-              searchShortcut
-                ? t("graph.searchPlaceholderShortcut", { shortcut: searchShortcut })
-                : t("graph.searchPlaceholder")
-            }
+            placeholder={t("graph.searchPlaceholder")}
             title={formatWithShortcut(t("graph.focusSearchTooltip"), searchShortcut)}
-            className="w-full rounded-md border border-input-border bg-input-bg py-1 pr-7 pl-8 text-xs text-text placeholder:text-text-faint outline-none focus:border-focus-ring"
+            className="min-w-0 flex-1 bg-transparent text-xs text-text placeholder:text-text-faint outline-none"
           />
-          {graphSearch && (
+          {graphSearch ? (
             <button
               type="button"
               onClick={() => setGraphSearch("")}
-              className="absolute top-1/2 right-2 -translate-y-1/2 text-text-faint hover:text-text-strong"
+              className="shrink-0 rounded text-text-faint hover:text-text-strong focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
               aria-label={t("graph.clearSearchAria")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
+          ) : (
+            searchShortcut && (
+              <kbd className="pointer-events-none shrink-0 rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-micro leading-none text-text-faint select-none">
+                {searchShortcut}
+              </kbd>
+            )
           )}
         </div>
       </div>

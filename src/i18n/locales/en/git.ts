@@ -84,8 +84,8 @@ export const enGit = {
   "graph.interactiveRebaseSelectBase": "Select a commit to use as the rebase base",
   "graph.interactiveRebaseBlocked":
     "Finish or abort the current repository operation first",
-  "graph.searchPlaceholder": "Filter subject, author, SHA…",
-  "graph.searchPlaceholderShortcut": "Filter subject, author, SHA… ({shortcut})",
+  "graph.searchPlaceholder": "Search subject, author, SHA…",
+  "graph.searchPlaceholderShortcut": "Search subject, author, SHA… ({shortcut})",
   "graph.focusSearchTooltip": "Focus commit search",
   "graph.clearSearchAria": "Clear search",
   "graph.colGraph": "Graph",

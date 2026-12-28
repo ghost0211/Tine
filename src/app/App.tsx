@@ -6,8 +6,6 @@ import {
   AlertTriangle,
   Command,
   Copy,
-  FolderKanban,
-  GitBranch,
   Loader2,
   RefreshCw,
   Settings,
@@ -51,6 +49,8 @@ import { RepoOperationBanner } from "@/features/rebase/RepoOperationBanner";
 import { RepoTabBar } from "@/features/repos/RepoTabBar";
 import { WelcomeScreen } from "@/features/repos/WelcomeScreen";
 import type { QuickSwitcherItem } from "@/features/repos/quickSwitcherModel";
+import { AppMenuBar } from "@/features/titlebar/AppMenuBar";
+import { WindowControls } from "@/features/titlebar/WindowControls";
 import {
   buildPersistedConfig,
   defaultRepoConfig,
@@ -134,6 +134,12 @@ const SettingsDialog = lazy(() =>
   })),
 );
 
+const AboutDialog = lazy(() =>
+  import("@/features/titlebar/AboutDialog").then((module) => ({
+    default: module.AboutDialog,
+  })),
+);
+
 const LEGACY_RECENT_REPOS_KEY = "tine:recent-repos:v1";
 
 function readLegacyRecentPaths(): string[] {
@@ -205,6 +211,7 @@ export function App() {
   const changesPanel = useRef<ChangesPanelHandle>(null);
   const [pathInput, setPathInput] = useState("");
   const [opening, setOpening] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [networkDialogRepoId, setNetworkDialogRepoId] = useState<string | null>(null);
   const [paletteSnapshot, setPaletteSnapshot] =
     useState<CommandExecutionSnapshot | null>(null);
@@ -426,6 +433,29 @@ export function App() {
     return () => {
       void unlisten.then((stop) => stop()).catch(() => {});
     };
+  }, [isDesktop]);
+
+  const { data: windowChromeInfo } = useQuery({
+    queryKey: ["windowChromeInfo"],
+    queryFn: () => ipc.getWindowChromeInfo(),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  const chromeInfo = windowChromeInfo ?? {
+    platform: isDesktop ? "unknown" : "web",
+    customTitlebar: false,
+  };
+
+  const handleRequestExit = useCallback(() => {
+    if (!isDesktop) return;
+    void getCurrentWindow()
+      .close()
+      .catch((err) => {
+        const error = normalizeAppError(err);
+        const ui = useUiStore.getState();
+        if (ui.activeRepoId) ui.setRepoError(ui.activeRepoId, error);
+        else ui.setLastError(error);
+      });
   }, [isDesktop]);
 
   const {
@@ -1143,9 +1173,50 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-bg text-text">
-      {/* Top tab & action bar */}
-      <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-chrome px-2 py-1 select-none">
+      {/* Plan A single-row integrated titlebar, menu bar, tabs & actions */}
+      <header
+        data-tauri-drag-region={chromeInfo.customTitlebar ? "" : undefined}
+        className={`flex shrink-0 items-center justify-between gap-1.5 border-b border-border bg-chrome select-none ${
+          chromeInfo.customTitlebar ? "h-11 py-0 pr-0 pl-2" : "min-h-11 px-2 py-1"
+        }`}
+      >
+        <div className="flex shrink-0 items-center gap-1.5 self-stretch">
+          <div
+            data-tauri-drag-region={chromeInfo.customTitlebar ? "deep" : undefined}
+            className="flex shrink-0 items-center gap-1.5 px-1"
+          >
+            <img
+              src="/tine-icon.svg"
+              alt={t("app.name")}
+              className="pointer-events-none h-5 w-5 shrink-0"
+            />
+            {openRepos.length === 0 && (
+              <span className="pointer-events-none text-sm font-semibold tracking-tight text-text-strong">
+                {t("app.name")}
+              </span>
+            )}
+          </div>
+
+          <AppMenuBar
+            onRequestExit={handleRequestExit}
+            onOpenAbout={() => setAboutOpen(true)}
+            onBlocked={(reason) => setNotice({ message: reason, tone: "warning" })}
+            onError={(err) => {
+              const error = normalizeAppError(err);
+              const ui = useUiStore.getState();
+              if (ui.activeRepoId) ui.setRepoError(ui.activeRepoId, error);
+              else ui.setLastError(error);
+            }}
+          />
+
+          <div
+            className="mx-0.5 h-4 w-px shrink-0 bg-border"
+            aria-hidden="true"
+          />
+        </div>
+
         <RepoTabBar
+          customTitlebar={chromeInfo.customTitlebar}
           onSwitch={handleSwitchTab}
           onCloseTab={handleCloseTab}
           onCloseMany={handleCloseMany}
@@ -1156,7 +1227,10 @@ export function App() {
           onOpenNetworkSettings={(repoId) => setNetworkDialogRepoId(repoId)}
         />
 
-        <div className="flex shrink-0 items-center gap-1.5 pl-1">
+        <div
+          data-tauri-drag-region={chromeInfo.customTitlebar ? "" : undefined}
+          className="flex shrink-0 items-center gap-1.5 self-stretch pl-1"
+        >
           {openRepos.map((repo) => {
             const active = repo.repoId === activeRepoId;
             return (
@@ -1169,6 +1243,13 @@ export function App() {
               />
             );
           })}
+
+          {currentRepo && stateTag && (
+            <span className="hidden rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-semibold text-warning-text md:inline">
+              {stateTag}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={openCommandPalette}
@@ -1187,15 +1268,7 @@ export function App() {
             <Command className="h-3.5 w-3.5" />
             <span className="hidden 2xl:inline">{t("app.commands")}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => useUiStore.getState().setRepoManagerOpen(true)}
-            title={t("app.repositoriesTooltip")}
-            aria-label={t("app.openRepoManagerAria")}
-            className="inline-flex items-center rounded-md border border-border bg-control-bg p-1.5 text-text-muted transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          >
-            <FolderKanban className="h-3.5 w-3.5" />
-          </button>
+
           <button
             type="button"
             onClick={() => useSettingsStore.getState().openSettings()}
@@ -1212,46 +1285,35 @@ export function App() {
             }`}
           >
             <Settings className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">{t("app.settings")}</span>
+            <span className="hidden 2xl:inline">{t("app.settings")}</span>
           </button>
+
           {currentRepo && (
-            <>
-              <div className="hidden items-center gap-1.5 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary sm:inline-flex">
-                <GitBranch className="h-3.5 w-3.5 text-accent-icon" />
-                <span className="max-w-[130px] truncate font-medium xl:max-w-[180px]">
-                  {currentRepo.info.headBranch ??
-                    (currentRepo.info.isDetached
-                      ? t("app.headDetached", {
-                          sha:
-                            currentRepo.info.headOid?.slice(0, 7) ??
-                            t("common.detached"),
-                        })
-                      : t("common.unborn"))}
-                </span>
-              </div>
-
-              {stateTag && (
-                <span className="hidden rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 text-micro font-semibold text-warning-text md:inline">
-                  {stateTag}
-                </span>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              title={formatWithShortcut(t("app.refresh"), refreshShortcut)}
+              aria-label={formatWithShortcut(
+                t("app.refreshRepo"),
+                refreshShortcut,
               )}
+              data-testid="refresh-repo-button"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-accent-icon" : ""}`}
+              />
+              <span className="hidden 2xl:inline">{t("app.refresh")}</span>
+            </button>
+          )}
 
-              <button
-                type="button"
-                onClick={handleRefresh}
-                className="inline-flex items-center gap-1 rounded-md border border-border bg-control-bg px-2 py-1 text-xs text-text-secondary transition hover:border-border-strong hover:bg-control-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-                title={formatWithShortcut(t("app.refresh"), refreshShortcut)}
-                aria-label={formatWithShortcut(
-                  t("app.refreshRepo"),
-                  refreshShortcut,
-                )}
-                data-testid="refresh-repo-button"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-accent-icon" : ""}`}
-                />
-                <span className="hidden xl:inline">{t("app.refresh")}</span>
-              </button>
+          {chromeInfo.customTitlebar && (
+            <>
+              <div
+                className="ml-0.5 h-4 w-px shrink-0 bg-border"
+                aria-hidden="true"
+              />
+              <WindowControls onRequestClose={handleRequestExit} />
             </>
           )}
         </div>
@@ -1669,6 +1731,21 @@ export function App() {
               checkDrafts();
             }}
             onClose={() => useSettingsStore.getState().closeSettings()}
+          />
+        </Suspense>
+      )}
+
+      {aboutOpen && (
+        <Suspense fallback={null}>
+          <AboutDialog
+            gitEnv={gitEnv}
+            onClose={() => setAboutOpen(false)}
+            onOpenUpdates={() =>
+              useSettingsStore.getState().openSettings("updates")
+            }
+            onOpenDiagnostics={() =>
+              useSettingsStore.getState().openSettings("diagnostics")
+            }
           />
         </Suspense>
       )}

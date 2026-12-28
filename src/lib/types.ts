@@ -2004,6 +2004,11 @@ export interface WindowThemeSyncResult {
   systemTheme: ResolvedTheme | null;
 }
 
+export interface WindowChromeInfo {
+  platform: string;
+  customTitlebar: boolean;
+}
+
 export interface LogFileInfo {
   name: string;
   sizeBytes: number;

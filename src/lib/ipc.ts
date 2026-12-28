@@ -101,6 +101,7 @@ import type {
   LfsRulesSnapshot,
   LfsTransferOutcome,
   ThemeMode,
+  WindowChromeInfo,
   WindowThemeSyncResult,
 } from "./types";
 
@@ -1167,6 +1168,13 @@ export const ipc = {
 
   syncWindowTheme: (theme: ThemeMode): Promise<WindowThemeSyncResult> =>
     call<WindowThemeSyncResult>("sync_window_theme", { theme }),
+
+  getWindowChromeInfo: async (): Promise<WindowChromeInfo> => {
+    if (!isTauri()) {
+      return { platform: "web", customTitlebar: false };
+    }
+    return call<WindowChromeInfo>("get_window_chrome_info");
+  },
 
   getDiagnosticsInfo: (): Promise<DiagnosticsInfo> =>
     call<DiagnosticsInfo>("get_diagnostics_info"),

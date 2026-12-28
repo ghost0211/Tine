@@ -13,6 +13,7 @@ pub mod worktree;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use tauri::State;
 use tine_git::cli::diff::{
     get_commit_detail as cli_get_commit_detail,
@@ -39,6 +40,27 @@ use tine_git::types::{
 use crate::state::{AppState, OpenedRepo};
 
 const DEFAULT_PAGE_SIZE: usize = 200;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowChromeInfo {
+    pub platform: String,
+    pub custom_titlebar: bool,
+}
+
+impl WindowChromeInfo {
+    pub fn current() -> Self {
+        Self {
+            platform: std::env::consts::OS.to_string(),
+            custom_titlebar: cfg!(target_os = "windows"),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_window_chrome_info() -> WindowChromeInfo {
+    WindowChromeInfo::current()
+}
 
 #[tauri::command]
 pub async fn detect_git_env(
@@ -811,6 +833,21 @@ pub async fn apply_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_chrome_info_current_matches_target_os() {
+        let info = WindowChromeInfo::current();
+        assert!(!info.platform.is_empty());
+        assert_eq!(info.platform, std::env::consts::OS);
+        assert_eq!(info.custom_titlebar, cfg!(target_os = "windows"));
+
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["platform"], std::env::consts::OS);
+        assert_eq!(json["customTitlebar"], cfg!(target_os = "windows"));
+
+        let roundtrip: WindowChromeInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(roundtrip, info);
+    }
 
     #[tokio::test]
     async fn selected_file_guard_checks_the_worktree_and_index_independently() {

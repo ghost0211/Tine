@@ -623,7 +623,7 @@ export function isNativeInteractiveControl(target: EventTarget | null): boolean 
     }
     if (
       el.closest(
-        'button, a[href], summary, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [role="tab"], [role="switch"], [role="menuitem"]',
+        'button, a[href], summary, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [role="tab"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]',
       )
     ) {
       return true;

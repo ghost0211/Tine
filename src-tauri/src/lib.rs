@@ -12,6 +12,19 @@ use std::sync::Arc;
 use state::AppState;
 use tauri::Manager;
 
+#[cfg(target_os = "windows")]
+fn configure_platform_window_chrome(window: &tauri::WebviewWindow) {
+    if let Err(err) = window.set_decorations(false) {
+        tracing::debug!("Failed to disable native window decorations on Windows: {err}");
+    }
+    if let Err(err) = window.set_shadow(true) {
+        tracing::debug!("Failed to enable undecorated window shadow on Windows: {err}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_platform_window_chrome(_window: &tauri::WebviewWindow) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = Arc::new(AppState::new());
@@ -28,7 +41,7 @@ pub fn run() {
             let log_outcome = logging::init_logging(app.path().app_log_dir().ok());
             state.set_log_state(log_outcome.log_dir, log_outcome.file_logging_active);
 
-            match app.path().app_config_dir() {
+            let initial_theme = match app.path().app_config_dir() {
                 Ok(dir) => {
                     state.init_config_store(dir);
                     if let Ok(settings_store) = state.settings_store() {
@@ -43,25 +56,31 @@ pub fn run() {
                                 tracing::warn!("Initial Git discovery failed: {err}");
                             }
                         });
-                        if let Some(window) = app.get_webview_window("main") {
-                            // Capture the real OS theme BEFORE applying any fixed window theme override,
-                            // so switching from fixed Dark/Light back to System knows the un-overridden OS theme.
-                            if let Ok(os_theme) = window.theme() {
-                                state.set_initial_os_theme(commands::settings::format_tauri_theme(
-                                    os_theme,
-                                ));
-                            }
-                            if let Some(tauri_theme) =
-                                loaded.settings.appearance.theme.to_tauri_theme()
-                                && let Err(err) = window.set_theme(Some(tauri_theme))
-                            {
-                                tracing::debug!("Initial window theme sync skipped: {err}");
-                            }
-                        }
+                        loaded.settings.appearance.theme.to_tauri_theme()
+                    } else {
+                        None
                     }
                 }
                 Err(err) => {
                     tracing::warn!("Unable to resolve application config directory: {err}");
+                    None
+                }
+            };
+
+            if let Some(window) = app.get_webview_window("main") {
+                // Capture the real OS theme BEFORE applying any fixed window theme override,
+                // so switching from fixed Dark/Light back to System knows the un-overridden OS theme.
+                if let Ok(os_theme) = window.theme() {
+                    state.set_initial_os_theme(commands::settings::format_tauri_theme(os_theme));
+                }
+                if let Some(tauri_theme) = initial_theme
+                    && let Err(err) = window.set_theme(Some(tauri_theme))
+                {
+                    tracing::debug!("Initial window theme sync skipped: {err}");
+                }
+                configure_platform_window_chrome(&window);
+                if let Err(err) = window.show() {
+                    tracing::debug!("Initial window show skipped: {err}");
                 }
             }
             Ok(())
@@ -89,6 +108,7 @@ pub fn run() {
             commands::settings::update_updates_settings,
             commands::settings::reset_updates_settings,
             commands::settings::sync_window_theme,
+            commands::get_window_chrome_info,
             commands::detect_git_env,
             commands::validate_git_path,
             commands::get_global_git_identity,

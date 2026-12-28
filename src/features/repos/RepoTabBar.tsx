@@ -299,6 +299,7 @@ function RepoTabContextMenu({
 }
 
 interface RepoTabBarProps {
+  customTitlebar?: boolean;
   onSwitch: (repoId: string) => void;
   onCloseTab: (repoId: string) => void;
   onCloseMany: (repoIds: string[], purpose: string) => void;
@@ -308,6 +309,7 @@ interface RepoTabBarProps {
 }
 
 export function RepoTabBar({
+  customTitlebar = false,
   onSwitch,
   onCloseTab,
   onCloseMany,
@@ -419,40 +421,38 @@ export function RepoTabBar({
   };
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
-      <div className="mr-1 hidden shrink-0 items-center gap-2 px-1.5 sm:flex">
-        <img src="/tine-icon.svg" alt={t("app.name")} className="h-5 w-5" />
-        <span className="hidden text-sm font-semibold tracking-tight text-text-strong md:inline">
-          {t("app.name")}
-        </span>
-      </div>
-
+    <div
+      data-tauri-drag-region={customTitlebar ? "" : undefined}
+      className="flex min-w-0 flex-1 items-center gap-1 self-stretch"
+    >
       {openRepos.length > 0 && (
         <button
           type="button"
           onClick={() => scrollTabs(-1)}
           aria-label={t("tabs.scrollLeftAria")}
           title={t("tabs.scrollLeft")}
-          className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong lg:inline-flex"
+          className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong xl:inline-flex"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </button>
       )}
 
-      <div
-        ref={scrollRef}
-        role="tablist"
-        aria-label={t("tabs.ariaLabel")}
-        onWheel={(event) => {
-          if (
-            Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
-            scrollRef.current
-          ) {
-            scrollRef.current.scrollLeft += event.deltaY;
-          }
-        }}
-        className="tine-tabs-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5"
-      >
+      {openRepos.length > 0 && (
+        <div
+          ref={scrollRef}
+          role="tablist"
+          aria-label={t("tabs.ariaLabel")}
+          data-tauri-drag-region="false"
+          onWheel={(event) => {
+            if (
+              Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+              scrollRef.current
+            ) {
+              scrollRef.current.scrollLeft += event.deltaY;
+            }
+          }}
+          className="tine-tabs-scroll flex min-w-0 shrink items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5"
+        >
         {openRepos.map((repo) => {
           const active = repo.repoId === activeRepoId;
           const runtime = repoRuntime[repo.repoId];
@@ -618,7 +618,8 @@ export function RepoTabBar({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
 
       {openRepos.length > 0 && (
         <button
@@ -626,7 +627,7 @@ export function RepoTabBar({
           onClick={() => scrollTabs(1)}
           aria-label={t("tabs.scrollRightAria")}
           title={t("tabs.scrollRight")}
-          className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong lg:inline-flex"
+          className="hidden shrink-0 rounded p-1 text-text-faint hover:bg-hover hover:text-text-strong xl:inline-flex"
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
@@ -635,7 +636,7 @@ export function RepoTabBar({
       <button
         type="button"
         onClick={onOpenAnother}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
         title={formatWithShortcut(t("tabs.openAnother"), openRepoShortcut)}
         aria-label={formatWithShortcut(t("tabs.openAnother"), openRepoShortcut)}
       >
@@ -644,12 +645,20 @@ export function RepoTabBar({
       <button
         type="button"
         onClick={onOpenQuickSwitcher}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-text-muted hover:bg-hover hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
         title={formatWithShortcut(t("tabs.quickSwitcher"), quickSwitchShortcut)}
         aria-label={formatWithShortcut(t("tabs.quickSwitcher"), quickSwitchShortcut)}
       >
         <Search className="h-3.5 w-3.5" />
       </button>
+
+      {/* Trailing flexible window-drag strip: Tauri v2 drag.js natively handles
+          single-click start_dragging and double-click internal_toggle_maximize. */}
+      <div
+        data-tauri-drag-region={customTitlebar ? "" : undefined}
+        data-testid="titlebar-drag-strip"
+        className="min-w-4 flex-1 self-stretch"
+      />
 
       {menu &&
         (() => {
