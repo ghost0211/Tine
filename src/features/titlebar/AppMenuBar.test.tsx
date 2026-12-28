@@ -24,7 +24,11 @@ import {
   useSettingsStore,
 } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
-import { AboutDialog, TINE_GITHUB_URL } from "./AboutDialog";
+import {
+  AboutDialog,
+  TINE_FALLBACK_VERSION,
+  TINE_GITHUB_URL,
+} from "./AboutDialog";
 import { AppMenuBar } from "./AppMenuBar";
 import {
   buildAppMenus,
@@ -479,7 +483,8 @@ describe("AboutDialog & WindowControls", () => {
         }),
       ),
     );
-    expect(zhHtml).toContain("v1.0.0");
+    expect(TINE_FALLBACK_VERSION).toMatch(/^\d+\.\d+\.\d+/);
+    expect(zhHtml).toContain(`v${TINE_FALLBACK_VERSION}`);
     expect(zhHtml).toContain("未检测到 Git");
     expect(zhHtml).toContain("检查更新…");
     expect(zhHtml).toContain("诊断信息…");

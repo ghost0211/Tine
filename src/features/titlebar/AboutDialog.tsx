@@ -1,6 +1,7 @@
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { Activity, Check, Copy, Download, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
+import { version as PACKAGE_VERSION } from "../../../package.json";
 import { trapCommandDialogTab } from "@/commands/commandContext";
 import { useI18n } from "@/i18n";
 import { ipc } from "@/lib/ipc";
@@ -8,7 +9,7 @@ import { isImeEvent } from "@/lib/shortcutParser";
 import type { DiagnosticsInfo, GitEnvironment } from "@/lib/types";
 
 export const TINE_GITHUB_URL = "https://github.com/ghost0211/Tine";
-export const TINE_FALLBACK_VERSION = "1.0.0";
+export const TINE_FALLBACK_VERSION = PACKAGE_VERSION;
 
 interface AboutDialogProps {
   onClose: () => void;

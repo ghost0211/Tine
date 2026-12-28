@@ -4917,7 +4917,7 @@ dependencies = [
 
 [[package]]
 name = "tine"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ignore",
  "notify",
@@ -4942,7 +4942,7 @@ dependencies = [
 
 [[package]]
 name = "tine-git"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "futures-util",
  "gix",

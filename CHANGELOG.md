@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
+### Added
+- **Single-Row Integrated Titlebar (Windows)**: Custom frameless titlebar on Windows (`set_decorations(false)` + native window shadow + Windows 11-style Minimize / Maximize / Restore / Close controls merged into the repository tab row), while preserving native OS window decorations on Linux.
+- **Compact Application Menu Bar & About Dialog**: Four compact feature menus (`File`, `Repository`, `View`, and `Help`) with responsive `☰` collapse on narrow windows, dynamic effective shortcut labels, active-state checkmarks, full keyboard navigation, and an `About Tine` dialog displaying version, Git environment, platform, license, repository URL copy action, and direct links to Updates and Diagnostics.
+- **Signed In-App Auto-Updater**: Activated signed auto-updates via `plugins.updater.pubkey`, Windows NSIS `passive` install mode, and signed `.sig` + `latest.json` release artifacts; added an interactive startup update banner, instant update check on `Help -> Check for Updates…`, and a guarded one-click `Restart Now` flow (`restart_app` blocks restart while Git write operations are in flight and cleanly shuts down rebase/history sessions before restarting).
+
+### Changed
+- **Commit Graph Search Input**: Polished the Commit Graph search bar with a concise placeholder and right-side `<kbd>` shortcut badge with zero clipping.
+
 ## [1.0.0] - 2026-12-27
 
 Initial public release of **Tine** — a fast, lightweight, cross-platform Git desktop client built with Tauri 2, Rust (`gix` + system `git` CLI), and React 19.
@@ -51,5 +61,6 @@ Initial public release of **Tine** — a fast, lightweight, cross-platform Git d
 - **Rolling Local Logs & Diagnostics**: Daily rolling disk-only application logs via `tracing-appender` in `app_log_dir()` (zero telemetry, retaining up to 7 daily files with graceful stderr fallback), one-click log directory reveal, and atomic sanitized JSON diagnostic bundle export (rejecting symlinks/non-regular files, redacting credentials, tokens, and POSIX/Windows home paths, including redacted `settings.json`/`repos.json` summaries, up to 100 recent Command Log entries, and bounded `<= 256 KiB` log tail).
 - **Auto-Updater & Multi-Platform Release Pipeline**: Integrated `tauri-plugin-updater` with `semver` channel filtering (`stable`/`prerelease`), skipped-version tracking, streaming `Channel` download progress, and graceful `unconfigured` fallback for unsigned local builds; complete cross-platform `tauri.conf.json` bundle metadata (`publisher`, `icons/icon.icns`, Linux DEB/AppImage, Windows WebView2/NSIS EN+SimpChinese/pinned WiX `upgradeCode`, macOS `minimumSystemVersion` & `hardenedRuntime`); automated GitHub Actions release pipeline (`verify` with workspace tests -> Linux `.deb`/`.AppImage` & Windows `.msi`/NSIS `.exe` `build` matrix -> `publish` with isolated dry-run drafts, stale-asset cleanup, `SHA256SUMS.txt`, and `latest.json` notes sync; macOS prebuilt installers are temporarily excluded from `v1.0.0` automated releases due to GitHub Actions macOS runner congestion) plus maintainer release guide.
 
-[Unreleased]: https://github.com/ghost0211/Tine/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/ghost0211/Tine/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/ghost0211/Tine/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ghost0211/Tine/releases/tag/v1.0.0
